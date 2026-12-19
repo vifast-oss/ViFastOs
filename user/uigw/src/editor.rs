@@ -6,7 +6,7 @@ use alloc::string::String;
 
 use vifast_gateway_core::fs::MAX_PATH_BYTES;
 use vifast_gateway_core::FsError;
-use vifast_ui_proto::{NodeId, Role};
+use vifast_ui_proto::{Action, NodeId, Role, Value};
 
 use crate::GuestDesktop;
 
@@ -200,15 +200,21 @@ impl GuestDesktop {
         }
     }
 
-    /// **`KT-842`** — lưu Editor xuống FS. Local giữ/giành writer lease rồi ghi **trực tiếp**
-    /// (0 cấp phát, khuôn fast-path terminal); Agent đi đường `Action::Invoke("save")` qua
-    /// Policy ⇒ `pending_confirm` (xem `DesktopBackend::handle`).
+    /// **`KT-842`** — lưu Editor xuống FS. **`KT-866`** — Local đi **cùng cổng** như mọi action
+    /// ghi: `Gateway::handle_envelope` (lease → policy `Allow` → backend → audit `Allowed`);
+    /// không còn ghi thẳng `backend_mut().write_file`. Agent đi đường `Action::Invoke("save")`
+    /// qua Policy ⇒ `pending_confirm` (xem `DesktopBackend::handle`).
     pub fn editor_save(&mut self) -> bool {
         if !self.editor.open {
             return false;
         }
         if self.pending.is_some() {
             self.editor.status = "blocked";
+            return false;
+        }
+        // **`KT-866`** (`D-06`/`AUD-07`) — audit read-only ⇒ từ chối lưu trước backend.
+        if self.gw.audit_read_only().is_some() {
+            self.editor.status = "read-only";
             return false;
         }
         self.ensure_local_lease();
@@ -251,20 +257,28 @@ impl GuestDesktop {
                 return true;
             }
         }
-        let result = self
-            .gw
-            .backend_mut()
-            .write_file(name, self.editor.text.as_bytes());
-        match result {
-            Ok(()) => {
-                self.editor.dirty = false;
-                self.editor.status = "saved";
-                true
-            }
-            Err(_) => {
-                self.editor.status = "write failed";
-                false
-            }
+        // **`KT-866`** (`AUD-02`/`AUD-09`) — Local save là một action ghi có policy/audit qua
+        // gateway (không ghi thẳng backend). Nội dung tệp chỉ đi trong `Action::Invoke.save`
+        // tới backend; summary audit tối thiểu (tên tệp + độ dài, xem `summarize_with_label`).
+        let Some(node) = self.editor.node else {
+            self.editor.status = "not found";
+            return false;
+        };
+        let action = Action::Invoke {
+            node,
+            name: String::from("save"),
+            arg: Value::Text(String::from(self.editor.text.as_str())),
+        };
+        if self.send_local_write(action, Some(node)) {
+            self.editor.dirty = false;
+            self.editor.status = "saved";
+            true
+        } else if self.gw.audit_read_only().is_some() {
+            self.editor.status = "read-only";
+            false
+        } else {
+            self.editor.status = "write failed";
+            false
         }
     }
 

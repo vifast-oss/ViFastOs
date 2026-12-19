@@ -147,6 +147,22 @@ pub const PS_REQ_TERM: u64 = 0x60A;
 #[cfg(feature = "product-desktop")]
 pub const TABLET_DMA_SLOT: usize = 44;
 
+/// **`KT-882`** (`DM-19`, v0.1-28) — ô cap `Untyped` **Device** của `virtio-rng` trong cspace
+/// `termsrv_desktop` (ô **48** trống; là `BootCaps.pci_mmio` của driver `vifast-rngsrv`).
+/// Driver `Rngsrv::new` tự `Retype(Frame, 21)` BAR từ cap này (leaf 5 cửa sổ MMIO64, kernel
+/// gán BAR bằng `pci::init_for_at_bars(VirtioKind::Rng, ...)`) — **không** thêm `Frame` BAR
+/// vào cspace và **không** nới `MAX_UNTYPEDS`.
+#[cfg(feature = "product-desktop")]
+pub const RNG_DEV_SLOT: usize = 48;
+/// Arena byte **thật** (không ghi) của `Untyped` Device RNG — nằm sau mọi PA window của ảnh
+/// desktop (`fs` PA kết thúc `0x8340_0000`; `gpu` bắt đầu `0x84F0_0000`). `Untyped` Device chỉ
+/// dùng cửa sổ PA nhãn (`Retype(Frame, 21)`) nên vùng này chỉ để thoả hình dạng `Untyped`.
+#[cfg(feature = "product-desktop")]
+const RNG_DEV_ARENA_BASE: u64 = 0x8360_0000;
+/// Cỡ arena `pci_mmio` RNG: 4 KiB (`Untyped` cần một trang byte).
+#[cfg(feature = "product-desktop")]
+const RNG_DEV_ARENA_BYTES: u32 = 4096;
+
 /// Trạng thái runtime của tác vụ thứ 7 (đặt vào static ở [`boot`], đọc bởi [`serve`]/[`halt`]).
 struct TermRt {
     task: Task,
@@ -198,6 +214,8 @@ pub fn build(
     #[cfg(feature = "product-desktop")] gpu_present: bool,
     #[cfg(feature = "product-desktop")] input_present: bool,
     #[cfg(feature = "product-desktop")] tablet_present: bool,
+    #[cfg(feature = "product-desktop")] ram: CapId,
+    #[cfg(feature = "product-desktop")] rng_dev: Option<CapId>,
 ) -> Option<TermsrvRig> {
     // (1) CNode riêng 64 ô + cspace self.
     let cnode = m.add_cnode(TERMSRV_CNODE_SLOTS);
@@ -212,7 +230,6 @@ pub fn build(
     // (đang dùng 9,10,13..16,20,28,29,30,35,45) ⇒ 0 đụng bố cục cũ. Ảnh không desktop: 0 đổi.
     #[cfg(feature = "product-desktop")]
     {
-        let ram = crate::proc_gpu::arena(m).ok()?;
         m.put_cap(cnode, crate::proc_gpu::RAM_UNTYPED_SLOT, ram)
             .ok()?;
         let irq_obj = m.add_kernel_object(ObjType::IrqControl);
@@ -251,6 +268,15 @@ pub fn build(
                 .add_boot_frame(crate::proc_gpu::TABLET_DMA_FRAME_PA, 12)
                 .ok()?;
             m.put_cap(cnode, TABLET_DMA_SLOT, tablet_dma).ok()?;
+        }
+        if let Some(rng_dev) = rng_dev {
+            // **`KT-882`** (`DM-19`) — `Untyped` Device cho `virtio-rng`: cấp **sớm** ở
+            // [`boot`] (trước khi loader cấp ~100 object cho `termsrv`). Lý do: `Meta.untyped`
+            // của General là `u8` (chỉ số object của `Untyped` chủ) ⇒ `Untyped` tạo sau object
+            // #256 không thể `Retype(Frame)` (bị `NotEnoughMemory` ở `push_meta`) — xem
+            // `vm/single.rs::retype_vm_frame`. `ram` (arena GPU) cũng vì thế được cấp sớm.
+            // PA nhãn = `bar_base(Rng)` (đã gán ở [`open_desktop_devices`], leaf 5 MMIO64).
+            m.put_cap(cnode, RNG_DEV_SLOT, rng_dev).ok()?;
         }
     }
     // (2) `NS_EP` — copy từ cnode gốc ô 28 để tiến trình tự `ns.register("term")`.
@@ -393,12 +419,24 @@ pub fn build(
 /// Thiết bị vắng (`NoDevice`) hay gán hỏng đều **không** chặn nạp `termsrv` — chương trình
 /// desktop tự dò qua ECAM và rút về serial-only; dòng evidence phân biệt từng trạng thái.
 #[cfg(feature = "product-desktop")]
-fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool, bool) {
-    use vifast_plat_riscv64::pci::{assign_at_for, VirtioKind};
+fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool, bool, bool) {
+    use vifast_plat_riscv64::pci::{assign_at_for, init_for_at_bars, PciError, VirtioKind};
     let gpu = crate::proc_gpu::open();
     let input = crate::proc_input::open_bars(assign_at_for(VirtioKind::Input));
     // **`KT-840`** — thiết bị input thứ hai (tablet), fail-soft: vắng ⇒ desktop không con trỏ.
     let tablet = crate::proc_input::open_tablet();
+    // **`KT-882`** (`DM-19`) — gán BAR cho `virtio-rng` ở S-mode (leaf 5 MMIO64; firmware-less
+    // `rv`). Vắng thiết bị ⇒ `nodev` + chạy tiếp (U-mode báo `no device`, auth từ chối mint);
+    // có thiết bị mà gán BAR hỏng ⇒ fail-closed có tên (cùng chính sách `proc_rng::open`).
+    let rng = match init_for_at_bars(VirtioKind::Rng, assign_at_for(VirtioKind::Rng)) {
+        Ok(_) => Ok(()),
+        Err(fail) if fail.error == PciError::NoDevice => Err("nodev"),
+        Err(fail) => {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(w, "# product term: desktop rng={}", fail.error.name());
+            crate::proc_rt::fail(platform, fail.error.name());
+        }
+    };
     let gpu_text = match &gpu {
         Ok(()) => "open",
         Err(crate::proc_gpu::GpuOpenError::NoDevice) => "nodev",
@@ -414,6 +452,10 @@ fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool, bool) {
         Err(crate::proc_input::InputOpenError::NoDevice) => "nodev",
         Err(e) => e.reason(),
     };
+    let rng_text = match &rng {
+        Ok(()) => "open",
+        Err(text) => *text,
+    };
     let mut w = PlatformWriter(platform);
     let _ = writeln!(
         w,
@@ -421,7 +463,8 @@ fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool, bool) {
         gpu_text, input_text
     );
     let _ = writeln!(w, "# product term: desktop tablet={}", tablet_text);
-    (gpu.is_ok(), input.is_ok(), tablet.is_ok())
+    let _ = writeln!(w, "# product term: desktop rng={}", rng_text);
+    (gpu.is_ok(), input.is_ok(), tablet.is_ok(), rng.is_ok())
 }
 
 /// Nạp `termsrv` vào ô [`SLOT`] (**ô 6**) — gọi **một lần** trong `proc_boot::boot`.
@@ -452,6 +495,29 @@ pub fn boot(
         );
         return;
     };
+    // **`KT-882`** — gán BAR thiết bị và cấp hai `Untyped` (arena GPU + `virtio-rng` Device)
+    // **trước** khi loader `termsrv` cấp ~100 object: `Meta.untyped` của General là `u8` (chỉ số
+    // object của `Untyped` chủ), nên `Untyped` tạo sau object #256 không `Retype(Frame)` được
+    // (`push_meta` trả `NotEnoughMemory`). Cùng lý do `proc_gpu::arena` (ô 36) được dời lên đây.
+    #[cfg(feature = "product-desktop")]
+    let (gpu_present, input_present, tablet_present, rng_present) = open_desktop_devices(platform);
+    #[cfg(feature = "product-desktop")]
+    let early_caps = core_bridge::with_machine(|m| {
+        let ram = crate::proc_gpu::arena(m).ok()?;
+        let rng_dev = if rng_present {
+            Some(
+                m.add_vm_untyped(
+                    RNG_DEV_ARENA_BASE,
+                    RNG_DEV_ARENA_BYTES,
+                    vifast_plat_riscv64::pci::bar_base(vifast_plat_riscv64::pci::VirtioKind::Rng),
+                )
+                .ok()?,
+            )
+        } else {
+            None
+        };
+        Some((ram, rng_dev))
+    });
     let loaded = match load_init_slot_with_stack(TERMSRV_ELF, arena, SLOT, STACK_PAGES) {
         Ok(loaded) => loaded,
         Err(error) => {
@@ -527,26 +593,26 @@ pub fn boot(
     } else {
         None
     };
-    // **`KT-829`** — ảnh desktop: gán BAR gpu/bàn phím **trước** khi dựng cap (chương trình đọc
-    // PA đã gán qua `Frame.GetAddress`); vắng thiết bị/th hỏng gán ⇒ vẫn nạp `termsrv` ở chế độ
-    // serial-only (chương trình tự phát hiện qua ECAM, in `# term: desktop=0 …`).
     #[cfg(feature = "product-desktop")]
-    let (gpu_present, input_present, tablet_present) = open_desktop_devices(platform);
-    #[cfg(feature = "product-desktop")]
-    let built = core_bridge::with_machine(|m| {
-        build(
-            m,
-            root,
-            us,
-            loaded.vspace,
-            ipc,
-            fs_present,
-            fs_frame,
-            gpu_present,
-            input_present,
-            tablet_present,
-        )
-    });
+    let built = match early_caps {
+        Some((ram, rng_dev)) => core_bridge::with_machine(|m| {
+            build(
+                m,
+                root,
+                us,
+                loaded.vspace,
+                ipc,
+                fs_present,
+                fs_frame,
+                gpu_present,
+                input_present,
+                tablet_present,
+                ram,
+                rng_dev,
+            )
+        }),
+        None => None,
+    };
     #[cfg(not(feature = "product-desktop"))]
     let built =
         core_bridge::with_machine(|m| build(m, root, us, loaded.vspace, ipc, fs_present, None));

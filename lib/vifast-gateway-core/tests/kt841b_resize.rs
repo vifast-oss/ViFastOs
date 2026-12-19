@@ -199,9 +199,14 @@ fn agent_resize_can_lease_va_khong_lease_bi_tu_choi() {
         .collect();
     assert_eq!(ack_of(&out, 12), Some(g.seq()));
     assert_eq!(g.backend().calls, vec![(120, 40)]);
-    // Đường resize thành công: đường nóng 0 cấp phát, không thêm audit entry (xem journal DoD;
-    // từ chối vẫn audit như mọi action khác).
-    assert_eq!(g.policy().audit_log().len(), audit_before);
+    // **`KT-866`** (`AUD-01/03`) — Resize chấp nhận **phải** có entry audit `Allowed`
+    // (actor/action/node/summary biên). Trước KT-866 đường này không audit ⇒ đỏ.
+    assert_eq!(g.policy().audit_log().len(), audit_before + 1);
+    let last = g.policy().audit_log().last().expect("audit resize");
+    assert_eq!(last.actor, Actor::Agent(1));
+    assert_eq!(last.action_id, 12);
+    assert_eq!(last.outcome, AuditOutcome::Allowed);
+    assert_eq!(last.summary, "resize(120, 40)");
 }
 
 /// Ca 2 — Local cũng phải có lease (đúng A2) nhưng `RequestWrite` của Local preempt được
@@ -404,8 +409,9 @@ fn thieu_terminal_va_chua_attach() {
 }
 
 /// Ca 6 — 200 lần resize (Local) liên tiếp: mỗi lần Ack, backend gọi đủ, `seq` không đổi,
-/// `dedupe` không phình, audit không phình; gửi lại cùng `action_id` trả cùng Ack (cache một
-/// ô) mà không gọi backend lần nữa.
+/// `dedupe` không phình; **`KT-866`**: mỗi lần chấp nhận có đúng 1 audit `Allowed` (guest có
+/// sink bền thì entry đi sink và không giữ RAM — xem `record_audit_stream`); gửi lại cùng
+/// `action_id` trả cùng Ack (cache một ô) mà không gọi backend/không audit thêm.
 #[test]
 fn resize_200_lan_on_dinh_heap_va_idempotent_mot_o() {
     let (mut g, local, _agent, _remote) = setup();
@@ -429,7 +435,18 @@ fn resize_200_lan_on_dinh_heap_va_idempotent_mot_o() {
     assert_eq!(g.backend().calls.len(), 200);
     assert_eq!(g.seq(), seq0, "resize khong sinh su kien log/seq");
     assert_eq!(g.dedupe_len(), dedupe0, "resize khong dua vao dedupe");
-    assert_eq!(g.policy().audit_log().len(), audit0);
+    assert_eq!(
+        g.policy().audit_log().len(),
+        audit0 + 200,
+        "mỗi Resize chấp nhận phải có đúng 1 audit entry (KT-866)"
+    );
+    assert!(g
+        .policy()
+        .audit_log()
+        .iter()
+        .rev()
+        .take(200)
+        .all(|e| e.outcome == AuditOutcome::Allowed));
     assert_eq!(g.tree().get(terminal).expect("terminal").version, version0);
 
     // Gửi lại cùng action_id ⇒ cùng Ack, backend không gọi thêm (cache một ô).
@@ -448,6 +465,11 @@ fn resize_200_lan_on_dinh_heap_va_idempotent_mot_o() {
         calls,
         "retry cung action_id khong goi backend"
     );
+    assert_eq!(
+        g.policy().audit_log().len(),
+        audit0 + 200,
+        "retry cùng action_id không audit thêm"
+    );
 
     // action_id mới ⇒ gọi backend bình thường.
     let out: Vec<Event> = g
@@ -458,6 +480,7 @@ fn resize_200_lan_on_dinh_heap_va_idempotent_mot_o() {
     assert_eq!(ack_of(&out, 5000), Some(seq0));
     assert_eq!(g.backend().calls.len(), calls + 1);
     assert_eq!(g.backend().calls.last(), Some(&(80, 24)));
+    assert_eq!(g.policy().audit_log().len(), audit0 + 201);
 }
 
 /// Ca 7 — API đường nóng `Gateway::handle_resize` (guest dùng để tránh `Vec<Delivery>`):

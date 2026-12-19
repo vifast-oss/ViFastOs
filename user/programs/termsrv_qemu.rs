@@ -77,6 +77,8 @@ extern crate vifast_inputsrv;
 extern crate vifast_pcidrv;
 extern crate vifast_ring;
 #[cfg(desktop_gpu)]
+extern crate vifast_rngsrv;
+#[cfg(desktop_gpu)]
 extern crate vifast_rt;
 extern crate vifast_termsrv;
 #[cfg(desktop_gpu)]
@@ -112,6 +114,9 @@ use vifast_user_abi::{nb_recv, IPC_BUFFER_VA, SYS_NB_SEND, SYS_YIELD};
 use vifast_virtio::conchan;
 
 #[cfg(desktop_gpu)]
+mod termsrv_rng;
+
+#[cfg(desktop_gpu)]
 use alloc::boxed::Box;
 #[cfg(desktop_gpu)]
 use alloc::vec::Vec;
@@ -141,6 +146,8 @@ use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::claim::{Claimed, BAR_FLAGS};
 #[cfg(desktop_gpu)]
 use vifast_pcidrv::invoke::{Invoke, SysInvoke, GET_ADDRESS, MAP, SIZE_BITS_4K};
+#[cfg(desktop_gpu)]
+use vifast_rngsrv::Rngsrv;
 #[cfg(desktop_gpu)]
 use vifast_rt::BumpAlloc;
 #[cfg(desktop_gpu)]
@@ -198,7 +205,7 @@ const REPLY_SLOT: u64 = 29;
 /// Ô `CNode` của chính cspace — nguồn invocation `CNode.Delete` cap client (rig ô 20).
 const SLOT_CSPACE: u64 = 20;
 /// Ô `VSpace` của chính `termsrv` — đích `Frame.Map`/`Frame.Unmap` (rig ô 35).
-const SELF_VSPACE: u64 = 35;
+pub(crate) const SELF_VSPACE: u64 = 35;
 /// Bốn ô **trống** của receive window: kernel cài cap nhận theo thứ tự ⇒ cap `Frame` client
 /// (mỗi request có đúng một cap) luôn vào `window[0]` = **13**.
 const WINDOW: [u64; 4] = [13, 14, 15, 16];
@@ -235,11 +242,11 @@ const SERVICE_NAME: &[u8] = b"term";
 /// ô nháp 41 (`Retype` DMA bàn phím) / 42 (`IOSpace` tuỳ chọn). VA cửa sổ nằm ngoài
 /// `CLIENT_BUF_VA`/`VA_CON_RING` của đường `term.vidl`.
 #[cfg(desktop_gpu)]
-const D_RAM_UNTYPED: u16 = 36;
+pub(crate) const D_RAM_UNTYPED: u16 = 36;
 #[cfg(desktop_gpu)]
-const D_IRQ_CTRL: u16 = 37;
+pub(crate) const D_IRQ_CTRL: u16 = 37;
 #[cfg(desktop_gpu)]
-const D_PCI_ECAM: u16 = 38;
+pub(crate) const D_PCI_ECAM: u16 = 38;
 #[cfg(desktop_gpu)]
 const D_GPU_BAR: u16 = 39;
 #[cfg(desktop_gpu)]
@@ -251,7 +258,7 @@ const D_SLOT_INPUT_DMA: u64 = 41;
 #[cfg(desktop_gpu)]
 const D_SLOT_IOS: u64 = 42;
 #[cfg(desktop_gpu)]
-const D_ECAM_VA: u64 = 0x5000_0000;
+pub(crate) const D_ECAM_VA: u64 = 0x5000_0000;
 #[cfg(desktop_gpu)]
 const D_GPU_BAR_VA: u64 = 0x5020_0000;
 #[cfg(desktop_gpu)]
@@ -466,20 +473,20 @@ fn ws_header_end(buf: &[u8]) -> Option<usize> {
 }
 
 /// Đệm một dòng ≤ 160 B — một `put`/dòng (cùng khuôn `namesrv_qemu.rs`).
-struct Line {
+pub(crate) struct Line {
     buf: [u8; 224],
     len: usize,
 }
 
 impl Line {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             buf: [0; 224],
             len: 0,
         }
     }
 
-    fn flush(&self) {
+    pub(crate) fn flush(&self) {
         put(&self.buf[..self.len]);
     }
 }
@@ -855,6 +862,9 @@ struct Desktop {
     native_sel_printed: usize,
     /// Ticket đang mở đã in marker `confirm=pending` (`None` = chưa có/đã đóng).
     pending_printed: Option<u64>,
+    /// **`KT-866`** (`D-08`) — modal Confirm hiện tại do phiếu của gateway mở (không phải UX
+    /// local). Khi gateway hết TTL/huỷ phiếu ⇒ đóng modal, không để Enter rơi xuống UX local.
+    confirm_from_gateway: bool,
     /// Đầu ra shell gần nhất có đang mở giữa dòng không (để marker/khung không cắt dòng text).
     serial_line_open: bool,
     flush_errors: u64,
@@ -883,6 +893,10 @@ struct Desktop {
     /// **`KT-846b`** — transport WS trực tiếp trong guest: listener cổng 8080 + ≤3 kết nối
     /// (`socket.vidl` qua cap net cnode 46/47); logic giao thức ở `user/uigw/src/ws_guest.rs`.
     ws: Option<Box<WsIo>>,
+    /// **`KT-882`** (`DM-19`) — CSPRNG của tiến trình tin cậy (`virtio-rng` U-mode qua
+    /// `vifast-rngsrv`). `None` ⇔ vắng/hỏng thiết bị ⇒ auth (KT-865) **phải** từ chối mint
+    /// token/pairing (fail-closed, không fallback).
+    rng: Option<Box<Rngsrv>>,
     /// **`KT-841b`** — hàng marker `# [UIGW] term resize …` chờ dòng shell đóng (req cols, req
     /// rows, status, cols thực, rows thực từ `get_size` sau khi `termsrv` áp dụng). Hàng đợi
     /// theo lô: một lượt drain ngắn có thể áp nhiều yêu cầu đã `Ack`; **cấp 32 ô một lần** ở lần
@@ -978,6 +992,9 @@ impl Desktop {
                 return None;
             }
         };
+        // **`KT-882`** (`DM-19`) — RNG trong tiến trình tin cậy: ECAM đã map bởi probe ở trên;
+        // vắng thiết bị ⇒ `None` + `# rng: no device …`, desktop vẫn chạy (auth fail-closed).
+        let rng = termsrv_rng::init(&mut inv);
         let gpu_bar = match d_map_bar_frame(&mut inv, D_GPU_BAR, D_GPU_BAR_VA) {
             Ok(bar) => bar,
             Err(code) => {
@@ -1194,6 +1211,7 @@ impl Desktop {
             lease_printed: "",
             native_sel_printed: usize::MAX,
             pending_printed: None,
+            confirm_from_gateway: false,
             serial_line_open: false,
             flush_errors: 0,
             ioas_gpu: match ioas_gpu {
@@ -1213,6 +1231,7 @@ impl Desktop {
             next_render_tick: 0,
             // **`KT-846b`** — cấp trễ ở lần poll WS đầu (boot không tốn heap/stack WS).
             ws: None,
+            rng,
             resize_markers: Vec::new(),
             proc_next_tick: 0,
             proc_pending: false,
@@ -1484,10 +1503,13 @@ impl Desktop {
                 let (panel, index) = self.panel_index_for_node(p.node);
                 self.ui.confirm = Some(ConfirmState { panel, index });
                 self.ui.focus = PANEL_FILES;
+                self.confirm_from_gateway = true;
             }
-        } else {
-            // gateway không còn pending: nếu confirm local là do remote trước đó,
-            // ta chỉ xoá khi không có ticket; confirm local-only sẽ được xử lý bởi on_key.
+        } else if self.confirm_from_gateway {
+            // **`KT-866`** (`D-08`) — phiếu gateway đã hết TTL/bị huỷ: đóng modal. Không để
+            // Enter rơi xuống UX local (`ConfirmAccepted` có thể xoá tệp ngoài ý muốn).
+            self.ui.confirm = None;
+            self.confirm_from_gateway = false;
         }
     }
 
@@ -2139,6 +2161,13 @@ impl Desktop {
     fn handle_ui_key(&mut self, key: UiKey, counts: [usize; PANEL_COUNT]) -> bool {
         let confirm_open = self.ui.confirm.is_some();
         let gateway_pending = self.gw.pending_confirm().is_some();
+        // **`KT-866`** (`D-08`) — modal của phiếu gateway nhưng phiếu đã bị huỷ/hết hạn ⇒
+        // đóng modal, nuốt phím; không chạy nhánh Confirm local (tránh xoá tệp ngoài ý muốn).
+        if confirm_open && !gateway_pending && self.confirm_from_gateway {
+            self.ui.confirm = None;
+            self.confirm_from_gateway = false;
+            return true;
+        }
         // **`KT-842`** — phím tắt Editor/clipboard chỉ nuốt khi focus Files và không ở modal.
         let browser_cmd = !confirm_open
             && matches!(key, UiKey::Copy | UiKey::Paste | UiKey::Save | UiKey::Edit)
@@ -2161,6 +2190,7 @@ impl Desktop {
                     let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
                     self.gw.confirm_approve();
                     self.ui.confirm = None;
+                    self.confirm_from_gateway = false;
                     // **`KT-849`** — vẽ khung (dialog đã đóng) TRƯỚC marker harness chờ.
                     self.render_now();
                     uigw_line!("confirm=approved ticket={}", ticket);
@@ -2191,6 +2221,7 @@ impl Desktop {
                     let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
                     self.gw.confirm_reject();
                     self.ui.confirm = None;
+                    self.confirm_from_gateway = false;
                     // **`KT-849`** — vẽ khung (dialog đã đóng) TRƯỚC marker harness chờ.
                     self.render_now();
                     uigw_line!("confirm=rejected ticket={}", ticket);
@@ -2700,6 +2731,7 @@ fn rt_main() -> ! {
     // (10 s) để harness `dm18-idle.sh` đo trực tiếp thay vì suy từ ring trace.
     #[cfg(desktop_gpu)]
     let mut polls = 0u64;
+    #[cfg(desktop_gpu)]
     let mut recv_timeouts = 0u64;
     #[cfg(desktop_gpu)]
     let mut idle_next_tick = 0u64;
@@ -2899,7 +2931,10 @@ fn rt_main() -> ! {
         if r[0] != 0 {
             if r[0] == 16 {
                 // `Timeout` — nhịp tick có hạn; vòng kế vét ring/bàn phím rồi chờ tiếp.
-                recv_timeouts += 1;
+                #[cfg(desktop_gpu)]
+                {
+                    recv_timeouts += 1;
+                }
             } else {
                 errors += 1;
                 if errors <= 4 {
@@ -2915,8 +2950,7 @@ fn rt_main() -> ! {
             // đang chờ reply); đếm để thấy nếu có.
             errors += 1;
             let caps = read_received_caps();
-            for i in 0..caps.count {
-                let slot = caps.slots[i];
+            for &slot in caps.slots.iter().take(caps.count) {
                 let _ = syscall7(
                     SYS_CALL,
                     SLOT_CSPACE,

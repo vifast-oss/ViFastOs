@@ -1,0 +1,16 @@
+   Compiling vifast-fs v0.1.0 (/Users/mps/dvchd/wt-kt882/lib/vifast-fs)
+   Compiling vifast-fsutil v0.1.0 (/Users/mps/dvchd/wt-kt882/lib/vifast-fsutil)
+    Finished `release` profile [optimized] target(s) in 2.41s
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt882/lib/vifast-ui-proto)
+   Compiling vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt882/lib/vifast-virtio)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt882/lib/vifast-gateway-core)
+   Compiling vifast-gateway-hosted v0.1.0 (/Users/mps/dvchd/wt-kt882/lib/vifast-gateway-hosted)
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt882/tools/vifast-uigw)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.36s
+uigw-desktop: seeded disk /tmp/kt882-launcher.img
+uigw-desktop: web http://127.0.0.1:61261/
+uigw-desktop: guest ws ws://127.0.0.1:61262/ws?role=agent&id=2 (hostfwd 127.0.0.1:61262 → guest:8080)
+uigw-desktop: host tĩnh (không state/relay; endpoint qua /config.js)
+uigw-desktop: disk /tmp/kt882-launcher.img
+uigw-desktop: logs /tmp/kt882-launcher-logs
+http://127.0.0.1:61261/

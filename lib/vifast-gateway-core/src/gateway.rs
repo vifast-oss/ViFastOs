@@ -9,9 +9,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use core::fmt::Write as _;
+
 use vifast_ui_proto::{
     Action, ActionId, Actor, ClientId, Envelope, Event, FieldKind, ImeMode, Node, NodeId,
-    RejectReason, Role, Seq, SessionOp,
+    RejectReason, Role, Seq, Value,
 };
 
 use crate::ime::ImeEngine;
@@ -22,9 +24,17 @@ use crate::store::{Mutation, TreeStore};
 /// Số sự kiện gần nhất giữ trong vòng đệm để phục vụ reconnect bằng delta `[TK]`.
 pub const MAX_EVENT_LOG: usize = 256;
 
+/// **`KT-866`** (`D-08`) — TTL mặc định của phiếu Confirm theo tick (10 Hz): 5 phút `[TK]`.
+/// Hết TTL ⇒ phiếu bị huỷ, audit `Rejected("confirm_expired")`, không thực thi backend.
+pub const DEFAULT_CONFIRM_TTL_TICKS: u64 = 3_000;
+
+/// Trần ký tự của lệnh terminal giữ trong `summary` audit (sau tiền tố) — **`KT-866`** (D-14):
+/// giữ lệnh để truy trách nhiệm nhưng cắt ≤300 B và không ghi nội dung tệp/secret.
+const SUMMARY_CMD_MAX_BYTES: usize = 200;
+
 /// **KT-831** — mục EventLog: sự kiện đầy đủ, hoặc con trỏ tới nút cho `Upsert` (replay dựng
 /// lại `Upsert` từ cây hiện tại — tránh clone Node trên bump heap 64 KiB).
-enum LogEntry {
+pub(crate) enum LogEntry {
     Event(Event),
     Node(NodeId),
 }
@@ -66,17 +76,19 @@ pub struct Delivery {
     pub event: Event,
 }
 
-struct ClientState {
-    actor: Actor,
-    attached: bool,
-    last_heartbeat: u64,
+pub(crate) struct ClientState {
+    pub(crate) actor: Actor,
+    pub(crate) attached: bool,
+    pub(crate) last_heartbeat: u64,
 }
 
-struct PendingConfirm {
-    requester: ClientId,
-    actor: Actor,
-    envelope: Envelope,
-    summary: String,
+pub(crate) struct PendingConfirm {
+    pub(crate) requester: ClientId,
+    pub(crate) actor: Actor,
+    pub(crate) envelope: Envelope,
+    pub(crate) summary: String,
+    /// **`KT-866`** — tick tạo phiếu để kiểm TTL (`now_tick - created_tick >= confirm_ttl`).
+    pub(crate) created_tick: u64,
 }
 
 /// Lõi Session & UI Gateway. Hoàn toàn tất định theo `now_tick` truyền vào (không đọc đồng hồ hệ thống).
@@ -85,9 +97,9 @@ pub struct Gateway<B: AppBackend> {
     pub(crate) tree: TreeStore,
     pub(crate) policy: Policy,
     pub(crate) seq: Seq,
-    log: VecDeque<(Seq, LogEntry)>,
+    pub(crate) log: VecDeque<(Seq, LogEntry)>,
     next_client: ClientId,
-    clients: BTreeMap<ClientId, ClientState>,
+    pub(crate) clients: BTreeMap<ClientId, ClientState>,
     pub(crate) lease: Option<(ClientId, Actor)>,
     lease_ttl: u64,
     max_event_log: usize,
@@ -96,7 +108,12 @@ pub struct Gateway<B: AppBackend> {
     pub(crate) now_tick: u64,
     dedupe: BTreeMap<(Actor, ClientId), VecDeque<(ActionId, Event)>>,
     next_ticket: u64,
-    pending_confirm: BTreeMap<u64, PendingConfirm>,
+    pub(crate) pending_confirm: BTreeMap<u64, PendingConfirm>,
+    /// **`KT-866`** (`D-08`) — TTL phiếu Confirm theo tick (mặc định [`DEFAULT_CONFIRM_TTL_TICKS`]).
+    pub(crate) confirm_ttl: u64,
+    /// **`KT-866`** — bản ghi tái dùng cho audit `Resize` chấp nhận (summary capacity cố định
+    /// ⇒ đường nóng không cấp phát thêm; xem `record_audit_stream`).
+    resize_audit: AuditEntry,
     /// **`KT-841b`** — cache **một ô** cho `Action::Resize` vừa xử lý (idempotent khi client gửi
     /// lại cùng `action_id`, không đưa resize vào vòng `dedupe` và không audit đường thành công
     /// để đường nóng guest 0 cấp phát trên bump heap 64 KiB). Inline (không `Box`): cấp phát
@@ -128,6 +145,17 @@ impl<B: AppBackend> Gateway<B> {
             dedupe: BTreeMap::new(),
             next_ticket: 1,
             pending_confirm: BTreeMap::new(),
+            confirm_ttl: DEFAULT_CONFIRM_TTL_TICKS,
+            resize_audit: AuditEntry {
+                seq: 0,
+                tick: 0,
+                client: 0,
+                actor: Actor::Local,
+                action_id: 0,
+                node: None,
+                summary: String::with_capacity(32),
+                outcome: AuditOutcome::Allowed,
+            },
             last_resize: None,
             input: InputHub::default(),
         }
@@ -142,6 +170,33 @@ impl<B: AppBackend> Gateway<B> {
     /// `Policy::set_audit_sink`). Gọi một lần lúc khởi tạo hub; không gắn = hành vi cũ (chỉ RAM).
     pub fn set_audit_sink(&mut self, sink: AuditSink) {
         self.policy.set_audit_sink(sink);
+    }
+
+    /// **`KT-866`** — chuyển policy sang read-only khi audit không bền/nguyên vẹn lúc boot
+    /// (Tamper/không map được `/audit.log`). Mọi action ghi bị từ chối trước backend.
+    pub fn set_audit_read_only(&mut self, reason: &'static str) {
+        self.policy.set_audit_read_only(reason);
+    }
+
+    /// **`KT-866`** — lý do read-only hiện tại (chẩn đoán/UI/Local), `None` = audit OK.
+    pub fn audit_read_only(&self) -> Option<&'static str> {
+        self.policy.audit_read_only()
+    }
+
+    /// **`KT-866`** (`D-08`) — đặt TTL phiếu Confirm theo tick (10 Hz; clamp ≥ 1).
+    pub fn set_confirm_ttl(&mut self, ticks: u64) {
+        self.confirm_ttl = ticks.max(1);
+    }
+
+    /// Ticket Confirm đang mở (nếu có) — cho guest/Local đối chiếu trạng thái UI.
+    pub fn pending_confirm_ticket(&self) -> Option<u64> {
+        self.pending_confirm.keys().next().copied()
+    }
+
+    /// **`KT-866`** — phiếu `ticket` còn hiệu lực trong gateway không (UI Local dùng để không
+    /// hiển thị/duyệt phiếu đã hết hạn hoặc bị huỷ).
+    pub fn has_pending_confirm(&self, ticket: u64) -> bool {
+        self.pending_confirm.contains_key(&ticket)
     }
 
     pub fn dedupe_len(&self) -> usize {
@@ -251,31 +306,13 @@ impl<B: AppBackend> Gateway<B> {
         // sẽ để lại một khoá `(actor, client)`; không dọn thì bộ nhớ phình mãi dù mỗi khoá có giới hạn.
         self.dedupe.retain(|(_, c), _| *c != client);
         let mut out = Vec::new();
-        if self.lease.map(|(c, _)| c) == Some(client) {
-            self.lease = None;
-            self.emit_log(
-                Event::Lease {
-                    seq: self.seq + 1,
-                    holder: None,
-                },
-                &mut out,
-            );
-        }
-        out
-    }
-
-    /// Đẩy thời gian logic: thu hồi writer lease nếu người giữ không gửi heartbeat quá `lease_ttl`.
-    pub fn tick(&mut self, now_tick: u64) -> Vec<Delivery> {
-        self.now_tick = now_tick;
-        let mut out = Vec::new();
-        if let Some((holder, _)) = self.lease {
-            let expired = self
-                .clients
-                .get(&holder)
-                .map(|c| now_tick.saturating_sub(c.last_heartbeat) >= self.lease_ttl)
-                .unwrap_or(true);
-            if expired {
+        // **`KT-866`** (`AUD-22`) — requester rời ⇒ mọi phiếu Confirm của client bị huỷ + audit.
+        self.cancel_pending_for_client(client, "confirm_cancelled", &mut out);
+        if let Some((holder, actor)) = self.lease {
+            if holder == client {
                 self.lease = None;
+                // **`KT-866`** (`AUD-06`) — audit vòng đời lease: ai rời, client nào.
+                self.audit_lease_event(holder, actor, 0, "lease_disconnect");
                 self.emit_log(
                     Event::Lease {
                         seq: self.seq + 1,
@@ -286,6 +323,36 @@ impl<B: AppBackend> Gateway<B> {
             }
         }
         self.reconcile_input(&mut out);
+        out
+    }
+
+    /// Đẩy thời gian logic: thu hồi writer lease nếu người giữ không gửi heartbeat quá `lease_ttl`.
+    pub fn tick(&mut self, now_tick: u64) -> Vec<Delivery> {
+        self.now_tick = now_tick;
+        let mut out = Vec::new();
+        // **`KT-866`** (`D-08`/`AUD-22`) — phiếu Confirm quá TTL bị huỷ + audit `confirm_expired`.
+        self.expire_pending_confirms(&mut out);
+        if let Some((holder, actor)) = self.lease {
+            let expired = self
+                .clients
+                .get(&holder)
+                .map(|c| now_tick.saturating_sub(c.last_heartbeat) >= self.lease_ttl)
+                .unwrap_or(true);
+            if expired {
+                self.lease = None;
+                // **`KT-866`** (`AUD-22`/`AUD-06`) — mất lease ⇒ phiếu của người giữ bị huỷ +
+                // audit `confirm_cancelled`; lease hết hạn có audit `lease_expire`.
+                self.cancel_pending_for_client(holder, "confirm_cancelled", &mut out);
+                self.audit_lease_event(holder, actor, 0, "lease_expire");
+                self.emit_log(
+                    Event::Lease {
+                        seq: self.seq + 1,
+                        holder: None,
+                    },
+                    &mut out,
+                );
+            }
+        }
         out
     }
 
@@ -541,6 +608,22 @@ impl<B: AppBackend> Gateway<B> {
             return out;
         }
 
+        // 4b. **`KT-866`** — audit không bền/nguyên vẹn (Tamper/lỗi sink) ⇒ read-only: từ chối
+        //     mọi action ghi **trước** lease/rate/policy/backend (D-06; đọc vẫn được).
+        if env.action.is_write() && !self.policy.write_allowed() {
+            self.reject(
+                client,
+                actor,
+                env.action_id,
+                env.action.node(),
+                &summarize(&env.action),
+                RejectReason::Forbidden,
+                "audit_read_only",
+                &mut out,
+            );
+            return out;
+        }
+
         // 5. Giới hạn tần suất
         if !self.policy.check_rate(actor, self.now_tick) {
             self.reject(
@@ -622,7 +705,7 @@ impl<B: AppBackend> Gateway<B> {
         }
 
         // 8. Policy + Confirmation
-        let summary = summarize(&env.action);
+        let summary = summarize_with_label(&env.action, target.label.as_deref());
         match self.policy.evaluate(actor, target.role, &env.action) {
             Decision::Deny => {
                 self.reject(
@@ -646,9 +729,10 @@ impl<B: AppBackend> Gateway<B> {
                         actor,
                         envelope: env.clone(),
                         summary: summary.clone(),
+                        created_tick: self.now_tick,
                     },
                 );
-                self.policy.record_audit(AuditEntry {
+                let recorded = self.policy.record_audit(AuditEntry {
                     seq: self.seq,
                     tick: self.now_tick,
                     client,
@@ -658,6 +742,18 @@ impl<B: AppBackend> Gateway<B> {
                     summary: summary.clone(),
                     outcome: AuditOutcome::PendingConfirm(ticket),
                 });
+                if recorded.is_err() {
+                    // **`KT-866`** — không ghi được audit bền ⇒ không mở phiếu/không gửi
+                    // ConfirmRequest; policy đã chuyển read-only.
+                    self.pending_confirm.remove(&ticket);
+                    let rej = Event::Rejected {
+                        action_id: env.action_id,
+                        reason: RejectReason::Forbidden,
+                    };
+                    self.remember_dedupe(client, actor, env.action_id, rej.clone());
+                    out.push(Delivery { client, event: rej });
+                    return out;
+                }
                 let rej = Event::Rejected {
                     action_id: env.action_id,
                     reason: RejectReason::NeedsConfirmation { ticket },
@@ -686,8 +782,10 @@ impl<B: AppBackend> Gateway<B> {
     }
 
     /// **`KT-841b`** (`DM-04`) — xử lý `Action::Resize { cols, rows }` **không** cấp phát trên
-    /// đường thành công (guest bump heap 64 KiB): không tạo `Delivery`/`Vec`, không `dedupe`,
-    /// không audit entry cho lần thành công (chỉ audit các lần **từ chối** như mọi action khác).
+    /// đường thành công (guest heap 64 KiB): không tạo `Delivery`/`Vec`, không `dedupe`.
+    /// **`KT-866`** (`AUD-01/03`) — lần **thành công** vẫn ghi audit `Allowed` qua `Policy` bằng
+    /// entry tái dùng + summary capacity cố định (`record_audit_stream`: sink bền, không giữ
+    /// bản sao RAM) ⇒ giữ 0 cấp phát thêm; các lần **từ chối** audit như mọi action khác.
     /// Trả `Event` để caller (`GuestDesktop::feed_serial`) mã hoá thẳng vào bộ đệm tái dùng.
     ///
     /// Thứ tự kiểm giống `handle_envelope`: client tồn tại → đã attach → rate → **writer lease**
@@ -725,6 +823,17 @@ impl<B: AppBackend> Gateway<B> {
                 summary,
                 RejectReason::NotAttached,
                 "not_attached",
+            )
+        } else if !self.policy.write_allowed() {
+            // **`KT-866`** — audit read-only ⇒ từ chối Resize trước backend/rate (D-06).
+            self.reject_event(
+                client,
+                actor,
+                action_id,
+                None,
+                summary,
+                RejectReason::Forbidden,
+                "audit_read_only",
             )
         } else if !self.policy.check_rate(actor, self.now_tick) {
             self.reject_event(
@@ -798,6 +907,17 @@ impl<B: AppBackend> Gateway<B> {
         cols: u32,
         rows: u32,
     ) -> Event {
+        if !self.policy.write_allowed() {
+            return self.reject_event(
+                client,
+                actor,
+                action_id,
+                Some(node),
+                "resize",
+                RejectReason::Forbidden,
+                "audit_read_only",
+            );
+        }
         if !self.policy.can_resize(actor) {
             return self.reject_event(
                 client,
@@ -817,6 +937,29 @@ impl<B: AppBackend> Gateway<B> {
                 // Hợp đồng `Resize`: backend không sửa cây (cây cập nhật sau khi authority xác
                 // nhận). Bỏ mutation rỗng (0 cấp phát) để không rò sang Handshake sau.
                 let _ = self.tree.drain_mutations();
+                // **`KT-866`** (`AUD-01/03`) — `Resize` chấp nhận phải có audit entry qua cùng
+                // `Policy`; dùng entry tái dùng + summary capacity cố định và chỉ ghi sink bền
+                // (không giữ bản sao RAM) ⇒ burst resize trên guest 0 cấp phát thêm.
+                self.resize_audit.seq = self.seq;
+                self.resize_audit.tick = self.now_tick;
+                self.resize_audit.client = client;
+                self.resize_audit.actor = actor;
+                self.resize_audit.action_id = action_id;
+                self.resize_audit.node = Some(node);
+                self.resize_audit.outcome = AuditOutcome::Allowed;
+                self.resize_audit.summary.clear();
+                let _ = write!(&mut self.resize_audit.summary, "resize({cols}, {rows})");
+                if self.policy.record_audit_stream(&self.resize_audit).is_err() {
+                    return self.reject_event(
+                        client,
+                        actor,
+                        action_id,
+                        Some(node),
+                        "resize",
+                        RejectReason::Forbidden,
+                        "audit_read_only",
+                    );
+                }
                 Event::Ack {
                     action_id,
                     seq: self.seq,
@@ -849,7 +992,7 @@ impl<B: AppBackend> Gateway<B> {
         reason: RejectReason,
         code: &'static str,
     ) -> Event {
-        self.policy.record_audit(AuditEntry {
+        let _ = self.policy.record_audit(AuditEntry {
             seq: self.seq,
             tick: self.now_tick,
             client,
@@ -862,261 +1005,7 @@ impl<B: AppBackend> Gateway<B> {
         Event::Rejected { action_id, reason }
     }
 
-    fn handle_session(
-        &mut self,
-        client: ClientId,
-        actor: Actor,
-        action_id: ActionId,
-        op: SessionOp,
-        out: &mut Vec<Delivery>,
-    ) {
-        match op {
-            SessionOp::Attach { last_seq } => {
-                if let Some(c) = self.clients.get_mut(&client) {
-                    c.attached = true;
-                }
-                let can_delta = match (last_seq, self.log.front().map(|(s, _)| *s)) {
-                    (Some(ls), _) if ls == self.seq => true,
-                    (Some(ls), Some(oldest)) if ls + 1 >= oldest && ls <= self.seq => true,
-                    _ => false,
-                };
-                if can_delta {
-                    let ls = last_seq.unwrap_or(0);
-                    for (s, entry) in &self.log {
-                        if *s > ls {
-                            match entry {
-                                LogEntry::Event(ev) => out.push(Delivery {
-                                    client,
-                                    event: ev.clone(),
-                                }),
-                                LogEntry::Node(id) => {
-                                    let event = match self.tree.get(*id) {
-                                        Some(node) => Event::Upsert {
-                                            seq: *s,
-                                            node: node.clone(),
-                                        },
-                                        // Nút đã bị xoá sau bản ghi text ⇒ `Remove` giữ liền mạch `seq`.
-                                        None => Event::Remove { seq: *s, id: *id },
-                                    };
-                                    out.push(Delivery { client, event });
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    out.push(Delivery {
-                        client,
-                        event: Event::Snapshot {
-                            seq: self.seq,
-                            root: self.tree.root(),
-                            nodes: self.tree.snapshot(),
-                        },
-                    });
-                    out.push(Delivery {
-                        client,
-                        event: Event::Lease {
-                            seq: self.seq,
-                            holder: self.lease,
-                        },
-                    });
-                }
-                out.push(Delivery {
-                    client,
-                    event: Event::Ack {
-                        action_id,
-                        seq: self.seq,
-                    },
-                });
-            }
-            SessionOp::Detach => {
-                if let Some(c) = self.clients.get_mut(&client) {
-                    c.attached = false;
-                }
-                if self.lease.map(|(c, _)| c) == Some(client) {
-                    self.lease = None;
-                    self.emit_log(
-                        Event::Lease {
-                            seq: self.seq + 1,
-                            holder: None,
-                        },
-                        out,
-                    );
-                }
-                out.push(Delivery {
-                    client,
-                    event: Event::Ack {
-                        action_id,
-                        seq: self.seq,
-                    },
-                });
-            }
-            SessionOp::Heartbeat => {
-                out.push(Delivery {
-                    client,
-                    event: Event::Ack {
-                        action_id,
-                        seq: self.seq,
-                    },
-                });
-            }
-            SessionOp::RequestWrite => {
-                if !self
-                    .clients
-                    .get(&client)
-                    .map(|c| c.attached)
-                    .unwrap_or(false)
-                {
-                    out.push(Delivery {
-                        client,
-                        event: Event::Rejected {
-                            action_id,
-                            reason: RejectReason::NotAttached,
-                        },
-                    });
-                    return;
-                }
-                if !self.policy.can_request_write(actor) {
-                    self.reject(
-                        client,
-                        actor,
-                        action_id,
-                        None,
-                        "request_write",
-                        RejectReason::Forbidden,
-                        "forbidden",
-                        out,
-                    );
-                    return;
-                }
-                // Local được phép giành lại lease bất cứ lúc nào (kill switch chống chiếm phiên)
-                let can_take = self.lease.is_none()
-                    || self.lease.map(|(c, _)| c) == Some(client)
-                    || matches!(actor, Actor::Local);
-                if !can_take {
-                    self.reject(
-                        client,
-                        actor,
-                        action_id,
-                        None,
-                        "request_write",
-                        RejectReason::NoWriteLease,
-                        "lease_busy",
-                        out,
-                    );
-                    return;
-                }
-                if self.lease.map(|(c, _)| c) != Some(client) {
-                    self.lease = Some((client, actor));
-                    self.emit_log(
-                        Event::Lease {
-                            seq: self.seq + 1,
-                            holder: self.lease,
-                        },
-                        out,
-                    );
-                    self.policy.record_audit(AuditEntry {
-                        seq: self.seq,
-                        tick: self.now_tick,
-                        client,
-                        actor,
-                        action_id,
-                        node: None,
-                        summary: String::from("request_write"),
-                        outcome: AuditOutcome::LeaseGranted,
-                    });
-                }
-                out.push(Delivery {
-                    client,
-                    event: Event::Ack {
-                        action_id,
-                        seq: self.seq,
-                    },
-                });
-            }
-            SessionOp::ReleaseWrite => {
-                if self.lease.map(|(c, _)| c) == Some(client) {
-                    self.lease = None;
-                    self.emit_log(
-                        Event::Lease {
-                            seq: self.seq + 1,
-                            holder: None,
-                        },
-                        out,
-                    );
-                }
-                out.push(Delivery {
-                    client,
-                    event: Event::Ack {
-                        action_id,
-                        seq: self.seq,
-                    },
-                });
-            }
-            SessionOp::Confirm { ticket, approve } => {
-                // Chỉ `Actor::Local` mới được duyệt xác nhận (cấm Agent/Remote tự duyệt!)
-                if !matches!(actor, Actor::Local) {
-                    self.reject(
-                        client,
-                        actor,
-                        action_id,
-                        None,
-                        "confirm",
-                        RejectReason::Forbidden,
-                        "confirm_non_local",
-                        out,
-                    );
-                    return;
-                }
-                let Some(pending) = self.pending_confirm.remove(&ticket) else {
-                    out.push(Delivery {
-                        client,
-                        event: Event::Rejected {
-                            action_id,
-                            reason: RejectReason::App(String::from("không thấy phiếu xác nhận")),
-                        },
-                    });
-                    return;
-                };
-                if approve {
-                    self.execute_backend(
-                        pending.requester,
-                        pending.actor,
-                        pending.envelope,
-                        &pending.summary,
-                        Some(ticket),
-                        out,
-                    );
-                } else {
-                    self.policy.record_audit(AuditEntry {
-                        seq: self.seq,
-                        tick: self.now_tick,
-                        client: pending.requester,
-                        actor: pending.actor,
-                        action_id: pending.envelope.action_id,
-                        node: pending.envelope.action.node(),
-                        summary: pending.summary,
-                        outcome: AuditOutcome::ConfirmDenied(ticket),
-                    });
-                    out.push(Delivery {
-                        client: pending.requester,
-                        event: Event::Rejected {
-                            action_id: pending.envelope.action_id,
-                            reason: RejectReason::Denied,
-                        },
-                    });
-                }
-                out.push(Delivery {
-                    client,
-                    event: Event::Ack {
-                        action_id,
-                        seq: self.seq,
-                    },
-                });
-            }
-        }
-    }
-
-    fn execute_backend(
+    pub(crate) fn execute_backend(
         &mut self,
         client: ClientId,
         actor: Actor,
@@ -1126,8 +1015,51 @@ impl<B: AppBackend> Gateway<B> {
         out: &mut Vec<Delivery>,
     ) {
         let node = env.action.node();
+        // **`KT-866`** — lớp chặn cuối: audit read-only ⇒ không gọi backend/không Ack.
+        if !self.policy.write_allowed() {
+            self.reject(
+                client,
+                actor,
+                env.action_id,
+                node,
+                summary,
+                RejectReason::Forbidden,
+                "audit_read_only",
+                out,
+            );
+            return;
+        }
         match self.backend.handle(&env.action, actor, &mut self.tree) {
             Ok(_) => {
+                let outcome = match confirmed_ticket {
+                    Some(t) => AuditOutcome::Confirmed(t),
+                    None => AuditOutcome::Allowed,
+                };
+                // **`KT-866`** — audit bền trước Ack/Upsert; sink lỗi ⇒ không Ack `Allowed`
+                // (backend đã chạy — cửa sổ hiệu ứng-trước-audit được ghi nợ theo D-06).
+                if self
+                    .policy
+                    .record_audit(AuditEntry {
+                        seq: self.seq,
+                        tick: self.now_tick,
+                        client,
+                        actor,
+                        action_id: env.action_id,
+                        node,
+                        summary: String::from(summary),
+                        outcome,
+                    })
+                    .is_err()
+                {
+                    let _ = self.tree.drain_mutations();
+                    let rej = Event::Rejected {
+                        action_id: env.action_id,
+                        reason: RejectReason::Forbidden,
+                    };
+                    self.remember_dedupe(client, actor, env.action_id, rej.clone());
+                    out.push(Delivery { client, event: rej });
+                    return;
+                }
                 let muts = self.tree.drain_mutations();
                 for m in muts {
                     let ev = match m {
@@ -1142,20 +1074,6 @@ impl<B: AppBackend> Gateway<B> {
                     };
                     self.emit_log(ev, out);
                 }
-                let outcome = match confirmed_ticket {
-                    Some(t) => AuditOutcome::Confirmed(t),
-                    None => AuditOutcome::Allowed,
-                };
-                self.policy.record_audit(AuditEntry {
-                    seq: self.seq,
-                    tick: self.now_tick,
-                    client,
-                    actor,
-                    action_id: env.action_id,
-                    node,
-                    summary: String::from(summary),
-                    outcome,
-                });
                 let ack = Event::Ack {
                     action_id: env.action_id,
                     seq: self.seq,
@@ -1165,7 +1083,7 @@ impl<B: AppBackend> Gateway<B> {
             }
             Err(msg) => {
                 let _ = self.tree.drain_mutations();
-                self.policy.record_audit(AuditEntry {
+                let _ = self.policy.record_audit(AuditEntry {
                     seq: self.seq,
                     tick: self.now_tick,
                     client,
@@ -1197,7 +1115,7 @@ impl<B: AppBackend> Gateway<B> {
         code: &'static str,
         out: &mut Vec<Delivery>,
     ) {
-        self.policy.record_audit(AuditEntry {
+        let _ = self.policy.record_audit(AuditEntry {
             seq: self.seq,
             tick: self.now_tick,
             client,
@@ -1212,7 +1130,7 @@ impl<B: AppBackend> Gateway<B> {
         out.push(Delivery { client, event: ev });
     }
 
-    fn emit_log(&mut self, ev: Event, out: &mut Vec<Delivery>) {
+    pub(crate) fn emit_log(&mut self, ev: Event, out: &mut Vec<Delivery>) {
         self.seq += 1;
         debug_assert_eq!(ev.log_seq(), Some(self.seq));
         // KT-831: `Upsert` chỉ giữ NodeId trong EventLog; replay dựng lại từ cây hiện tại.
@@ -1272,12 +1190,55 @@ impl<B: AppBackend> Gateway<B> {
 }
 
 fn summarize(action: &Action) -> String {
+    summarize_with_label(action, None)
+}
+
+/// Cắt `text` còn ≤ `max_bytes` tại biên ký tự UTF-8 (summary tối thiểu, D-14/AUD-26).
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or("")
+}
+
+/// **`KT-866`** (`D-14`/`AUD-26`) — summary tối thiểu, **không nội dung tệp/secret**:
+/// * `save`: chỉ nút đích, tên tệp (label), độ dài nội dung — không nội dung;
+/// * `run`: giữ lệnh (cắt ≤200 B) để truy trách nhiệm, các action khác bỏ hẳn `arg`;
+/// * `Key`/`SetValue`: không ghi ký tự/giá trị (có thể là mật khẩu).
+fn summarize_with_label(action: &Action, label: Option<&str>) -> String {
     match action {
-        Action::Invoke { node, name, arg } => format!("invoke({node}, {name}, {arg:?})"),
+        Action::Invoke { node, name, arg } => {
+            if name == "save" {
+                let len = match arg {
+                    Value::Text(text) => text.len(),
+                    _ => 0,
+                };
+                match label {
+                    Some(label) => format!(
+                        "invoke({node}, save, {}, len={len})",
+                        truncate_utf8(label, 80)
+                    ),
+                    None => format!("invoke({node}, save, len={len})"),
+                }
+            } else if name == "run" {
+                let cmd = match arg {
+                    Value::Text(text) => truncate_utf8(text, SUMMARY_CMD_MAX_BYTES),
+                    _ => "",
+                };
+                format!("invoke({node}, run, {cmd})")
+            } else {
+                format!("invoke({node}, {name})")
+            }
+        }
         Action::SetValue { node, .. } => format!("set_value({node})"),
         Action::Focus { node } => format!("focus({node})"),
-        Action::Key { node, key } => format!("key({node}, {key})"),
+        Action::Key { node, .. } => format!("key({node})"),
         Action::Resize { cols, rows } => format!("resize({cols}, {rows})"),
+        // **`KT-879`** — raw key/IME: chỉ tên loại hành động, không ký tự/preedit (KT-866 D-14).
         Action::Input(ia) => String::from(ia.name()),
         Action::Session(op) => format!("session({op:?})"),
     }

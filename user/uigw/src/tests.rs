@@ -2,6 +2,7 @@
 //! **`KT-863`** — unit test `user/uigw` tách theo trách nhiệm module; giữ nguyên các ca và
 //! kỳ vọng từ `lib.rs` trước khi tách.
 
+mod audit;
 mod backend;
 mod desktop;
 mod editor;
