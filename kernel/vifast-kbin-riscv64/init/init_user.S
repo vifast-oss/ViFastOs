@@ -3,7 +3,8 @@
 #
 # ABI `spec/abi.toml` `[calling.riscv64]`: a7 = số hiệu syscall, a0/a1 = tham số, trả
 # a0 = error (0 = OK), a1 = value. KT-53: ba syscall; **KT-62** thêm DebugGetInfo (15) + Yield (8)
-# (đi vào `Machine` thật, không qua shim) và 4 số hiệu ngoài dải (SBI/99/16/17/31 ⇒ 19):
+# (đi vào `Machine` thật, không qua shim) và 5 số hiệu ngoài dải (SBI/99/17/18/31 ⇒ 19;
+# 16 đã vào spec ở D2-389/KT-856 nên dùng 18 thay 16 cho ca ngoài dải):
 #   - DebugPutStr = 12 (a0 = user ptr, a1 = len)
 #   - DebugHalt   = 13 (a0 = code)
 #   - Exit        = 14 (a0 = code; QD §1 Q-A)
@@ -34,7 +35,7 @@ _start:
     ld t2, 0(t0)
     bne t1, t2, bad
 
-    # --- 3) Ngoài dải 0..15 ⇒ RangeError 19 (D2-79): EID SBI, 99, và **dải reserved** 16/17/31.
+    # --- 3) Ngoài dải 0..16 ⇒ RangeError 19 (D2-79): EID SBI, 99, và **dải reserved** 17/18/31.
     la t3, out_of_range
     li t4, 0
 range_loop:
@@ -114,8 +115,8 @@ marker:
 out_of_range:
     .dword 0x53525354
     .dword 99
-    .dword 16
     .dword 17
+    .dword 18
     .dword 31
 badmarker:
     .ascii "U: bad syscall err=19 ok\n"

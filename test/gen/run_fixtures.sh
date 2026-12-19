@@ -19,7 +19,7 @@ mk_tree() {
     cp "$ROOT/lib/vifast-abi/src/generated.rs" "$tmp/$1/lib/vifast-abi/src/"
     cp "$ROOT/docs/abi.md" "$tmp/$1/docs/"
 }
-echo "1..4"
+echo "1..5"
 n=0; bad=0
 expect_fail() {
     n=$((n + 1)); local name="$1" want="$2" dir="$3"
@@ -59,6 +59,23 @@ if gen --root "$tmp/d" --spec "$tmp/d/spec/abi.toml" >"$tmp/out4" 2>&1 && grep -
     echo "ok $n - abi_version đổi thì đầu ra đổi"
 else
     echo "not ok $n - abi_version đổi mà đầu ra KHÔNG đổi"; sed 's/^/    /' "$tmp/out4"; bad=$((bad + 1))
+fi
+# 5) **D2-389/KT-856** — dải `[syscall]` phải liền mạch tới `[syscall_reserved].from`: lùi
+#    reserved về 18 khi bảng syscall dừng ở 16 (lỗ 17) ⇒ generator TỪ CHỐI (fail-closed).
+n=$((n + 1))
+mk_tree e
+"$PY" - "$tmp/e/spec/abi.toml" <<'PY5'
+import sys
+src = open(sys.argv[1]).read()
+out = src.replace("[syscall_reserved]\nfrom = 17", "[syscall_reserved]\nfrom = 18", 1)
+open(sys.argv[1], "w").write(out)
+PY5
+if gen --check --root "$tmp/e" --spec "$tmp/e/spec/abi.toml" >"$tmp/out5" 2>&1; then
+    echo "not ok $n - reserved from=18 với bảng syscall 0..16 KHÔNG bị bắt"; bad=$((bad + 1))
+elif grep -q "syscall phải liền mạch" "$tmp/out5"; then
+    echo "ok $n - lỗ dải syscall bị bắt"
+else
+    echo "not ok $n - bị bắt nhưng sai lý do"; sed 's/^/    /' "$tmp/out5"; bad=$((bad + 1))
 fi
 if [ "$bad" -ne 0 ]; then echo "# gen fixtures: FAIL ($bad)"; exit 1; fi
 echo "# gen fixtures: PASS"

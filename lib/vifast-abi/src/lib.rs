@@ -21,7 +21,7 @@ mod tests {
 
     #[test]
     fn so_syscall_va_error_dung_spec() {
-        assert_eq!(SYSCALL_COUNT, 16);
+        assert_eq!(SYSCALL_COUNT, 17);
         // KT-62: `min_compat` sinh từ spec (DebugGetInfo trả nó) — không hardcode trong core.
         assert_eq!(MIN_COMPAT, 1);
         // KT-62/D2-88(c): tên + số hiệu syscall sinh từ `[syscall]`, không đọc chép tay.
@@ -35,6 +35,25 @@ mod tests {
         assert_eq!(SYSCALLS[15].0, "DebugGetInfo");
         assert_eq!(SYSCALLS[15].1, 15);
         assert_eq!(ERRORS[18].1, 19);
+    }
+
+    /// **KT-856** (`D2-389`) — mở syscall 16 `RecvTimeout` từ dải reserved; 17 `WaitTimeout`
+    /// **chưa mở** (chỉ merge khi có test đỏ-trước chứng minh cần, không thêm bề mặt chết);
+    /// syscall cũ + mã lỗi `Timeout` 16 giữ nguyên. Test này đỏ-trước khi `generated.rs` chưa
+    /// sinh `SYS_RECV_TIMEOUT` khỏi `spec/abi.toml`.
+    #[test]
+    fn kt856_recv_timeout_mo_16_va_khong_doi_syscall_cu() {
+        assert_eq!(SYSCALL_COUNT, 17);
+        assert_eq!(SYS_RECV_TIMEOUT, 16);
+        assert_eq!(SYSCALLS[16], ("RecvTimeout", 16));
+        // 0..16 liền mạch; 17 (`WaitTimeout`) còn reserved, không có trong bảng syscall.
+        let nums: Vec<u16> = SYSCALLS.iter().map(|&(_, n)| n).collect();
+        assert_eq!(nums, (0..17).collect::<Vec<u16>>());
+        assert!(!SYSCALLS.iter().any(|(name, _)| *name == "WaitTimeout"));
+        // Không đổi số/chữ ký syscall cũ và mã lỗi `Timeout` 16 sẵn có.
+        assert_eq!((SYS_RECV, SYS_WAIT_ADDR), (3, 9));
+        assert_eq!(ERROR_COUNT, 19);
+        assert_eq!(ERRORS[15], ("Timeout", 16));
     }
 
     /// KT-67b: **không** pin số chữ ký (pin 13 cũ đã lỗi thời khi spec mở theo D2-99) — số kỳ

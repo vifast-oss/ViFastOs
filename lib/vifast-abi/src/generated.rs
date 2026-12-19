@@ -7,7 +7,7 @@ pub const ABI_VERSION: u32 = 1;
 #[rustfmt::skip]
 pub const MIN_COMPAT: u32 = 1;
 #[rustfmt::skip]
-pub const SYSCALL_COUNT: usize = 16;
+pub const SYSCALL_COUNT: usize = 17;
 #[rustfmt::skip]
 pub const SYSCALLS: [(&str, u16); SYSCALL_COUNT] = [
     ("Call", 0),
@@ -26,6 +26,7 @@ pub const SYSCALLS: [(&str, u16); SYSCALL_COUNT] = [
     ("DebugHalt", 13),
     ("Exit", 14),
     ("DebugGetInfo", 15),
+    ("RecvTimeout", 16),
 ];
 #[rustfmt::skip]
 pub const ERROR_COUNT: usize = 19;
@@ -61,6 +62,8 @@ pub const SYS_DEBUG_HALT: u64 = 13;
 pub const SYS_EXIT: u64 = 14;
 #[rustfmt::skip]
 pub const SYS_DEBUG_GET_INFO: u64 = 15;
+#[rustfmt::skip]
+pub const SYS_RECV_TIMEOUT: u64 = 16;
 #[rustfmt::skip]
 pub const ERRORS: [(&str, u16); ERROR_COUNT] = [
     ("InvalidCapability", 1),

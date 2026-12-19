@@ -11,10 +11,11 @@
 //! này kiểm **cùng** mã sẽ chạy trong trap handler U-mode trên QEMU:
 //!
 //! - KT-62: **16 syscall `0..15`** đi vào `Machine` thật (không còn nhánh `NotSupported` giả);
-//!   host test kiểm nhóm cap/sổ sách của façade;
+//!   host test kiểm nhóm cap/sổ sách của façade; **KT-856/D2-389** mở thêm 16 `RecvTimeout`
+//!   ở spec (kernel cài ở KT-857 ⇒ trước đó vẫn fail-closed `RangeError` 19);
 //! - `DebugPutStr` (12): kiểm độ dài/dải user trước khi chạm bộ nhớ, mã lỗi từ lớp đọc user
 //!   được truyền nguyên (không panic);
-//! - ngoài dải `0..15` (kể cả EID SBI) ⇒ `RangeError` 19 (D2-79) + `bad_calls` ghi sổ;
+//! - ngoài dải `0..16` (kể cả EID SBI) ⇒ `RangeError` 19 (D2-79) + `bad_calls` ghi sổ;
 //! - `Exit` (14) ⇒ `SyscallAction::Exit` + task `Exited` + `exit_code`;
 //! - `DebugHalt` (13) ⇒ `SyscallAction::Halt`; TCB chặn ⇒ `Switched`;
 //! - `DebugGetInfo` (15) ⇒ kênh `a1/a3/a4/a5` đúng `spec/abi.toml` `[debug_info]`.
@@ -254,7 +255,15 @@ fn ngoai_dai_tra_range_error_19() {
     let task = UserTask::new();
     let (mut m, r) = rig(&task);
     let mut env = FakeEnv::new();
-    for nr in [16u64, 17, 31, 99, 0x5352_5354, u64::MAX] {
+    // **D2-389/KT-856**: 16 `RecvTimeout` đã vào spec nhưng kernel chưa cài (KT-857) ⇒ vẫn
+    // `RangeError` 19 fail-closed; façade chỉ đếm `bad_calls` khi `nr > SYSCALL_MAX` (16) nên
+    // 16 không tăng bộ đếm.
+    let action = abi::dispatch(&mut m, r.tcb, 0, 16, args(&[]), &mut env, &task);
+    match action {
+        SyscallAction::Return { error, .. } => assert_eq!(error, 19, "nr=16 fail-closed"),
+        other => panic!("nr=16: cần Return, thấy {other:?}"),
+    }
+    for nr in [17u64, 18, 31, 99, 0x5352_5354, u64::MAX] {
         let action = abi::dispatch(&mut m, r.tcb, 0, nr, args(&[]), &mut env, &task);
         match action {
             SyscallAction::Return { error, .. } => assert_eq!(error, 19, "nr={nr}"),

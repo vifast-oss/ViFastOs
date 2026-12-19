@@ -29,10 +29,35 @@ def load(spec: Path) -> dict:
     return doc
 
 
-def gen_rs(doc: dict) -> str:
+def checked_syscalls(doc: dict) -> tuple[dict, int]:
+    """Trả `(syscalls, reserved_from)`; `[syscall]` phải liền mạch `0..reserved_from-1`.
+
+    **D2-389/KT-856** — dải mở từng bước: đừng hardcode `0..15`; đọc `[syscall_reserved].from`
+    để mở 16 (`RecvTimeout`) mà vẫn fail-closed khi có lỗ/trùng (vd `from = 18` với bảng dừng ở
+    16, hoặc 17 bị khai trong `[syscall]` khi reserved vẫn từ 17).
+    """
     syscalls = {int(k): v for k, v in doc.get("syscall", {}).items()}
-    if sorted(syscalls) != list(range(16)):
-        die(f"syscall phải 0..15, đang {sorted(syscalls)}")
+    reserved = doc.get("syscall_reserved") or {}
+    first, last = reserved.get("from"), reserved.get("to")
+    if (
+        not isinstance(first, int)
+        or isinstance(first, bool)
+        or not isinstance(last, int)
+        or isinstance(last, bool)
+    ):
+        die("spec thiếu [syscall_reserved].from/to (số nguyên) — D2-389/KT-856")
+    if first <= 0 or last < first:
+        die(f"[syscall_reserved] phải 0 < from <= to, đang from={first}, to={last}")
+    if sorted(syscalls) != list(range(first)):
+        die(
+            f"syscall phải liền mạch 0..{first - 1} (theo [syscall_reserved].from = {first}), "
+            f"đang {sorted(syscalls)}"
+        )
+    return syscalls, first
+
+
+def gen_rs(doc: dict) -> str:
+    syscalls, _reserved_from = checked_syscalls(doc)
     errors = {int(k): v for k, v in doc.get("error", {}).items()}
     if sorted(errors) != list(range(1, 20)):
         die(f"error phải 1..19, đang {sorted(errors)}")
@@ -72,6 +97,8 @@ def gen_rs(doc: dict) -> str:
         "NBSendRecv": "NB_SEND_RECV",
         "NBSendWait": "NB_SEND_WAIT",
         "ReplyRecv": "REPLY_RECV",
+        "RecvTimeout": "RECV_TIMEOUT",
+        "WaitTimeout": "WAIT_TIMEOUT",
         "WaitAddr": "WAIT_ADDR",
         "WakeAddr": "WAKE_ADDR",
         "ClockRead": "CLOCK_READ",
@@ -467,7 +494,7 @@ def gen_boot_caps(out: list[str], doc: dict) -> None:
 
 
 def gen_md(doc: dict) -> str:
-    syscalls = {int(k): v for k, v in doc.get("syscall", {}).items()}
+    syscalls, syscall_reserved_from = checked_syscalls(doc)
     errors = {int(k): v for k, v in doc.get("error", {}).items()}
     objects = {name: v for name, v in doc.get("object", {}).items()}
     out = ["<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->",
@@ -476,7 +503,7 @@ def gen_md(doc: dict) -> str:
            "SINH TỰ ĐỘNG bởi `tools/vifast-gen` từ `spec/abi.toml` — **đừng sửa tay** (`gen-check` sẽ bắt).",
            f"`status = {doc.get('status', '?')!r}` · `abi_version = {int(doc.get('abi_version', doc.get('version', 1)))}`",
            "",
-           "## Syscall (0..15)", "",
+           f"## Syscall (0..{syscall_reserved_from - 1})", "",
            "| # | Tên | Tham số | Trả |", "|---|---|---|---|"]
     for num in sorted(syscalls):
         sc = syscalls[num]
