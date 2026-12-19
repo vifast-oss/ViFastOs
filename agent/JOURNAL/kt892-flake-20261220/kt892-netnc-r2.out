@@ -1,0 +1,9 @@
+# net-nc.sh: echo server host 127.0.0.1:45959 (pid=47430)
+ok 1 - boot: shell U-mode lên
+not ok 2 - dương: thiếu '# shell: nc ok sent=5 recv=5'
+ok 3 - âm: server tắt → '# shell: nc err=… name=… stage=…'
+ok 4 - âm: 0 PANIC
+ok 5 - âm: shell còn sống sau lỗi (prompt=3)
+ok 6 - exit: QEMU halt sạch
+# net-nc.sh: log=/tmp/kt892-netnc-r2/nc.log
+# net-nc.sh: 1/6 phép kiểm ĐỎ

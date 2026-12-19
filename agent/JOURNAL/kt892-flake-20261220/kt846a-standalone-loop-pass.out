@@ -1,0 +1,21 @@
+TAP version 13
+# desktop-actor-roles.sh: relay hub sẵn sàng sau 1 lần thử (retry=0)
+# desktop-actor-roles.sh: serial tcp:127.0.0.1:61304; web http://127.0.0.1:61305/; log /tmp/kt892-kt846a-loop1
+# desktop-actor-roles.sh: relay flag --serial-log; ảnh /Users/mps/dvchd/ViFastOs/target-task/kt846a/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64; uigw /Users/mps/dvchd/ViFastOs/target-task/kt846a/debug/vifast-uigw
+ok 1 - boot-desktop-ready
+# check 1: # product term: desktop gpu=open input=open; # term: desktop=1; # [UIGW] ready heap=12392/65536
+# driver: RESULT 2 ok 7 đường cấm ⇒ 403 trước upgrade (không Accept); 2 đường remote/agent ⇒ 101 + accept RFC
+# driver: RESULT 3 ok 2 WS client đồng thời (remote&id=1, agent&id=2) đều Hello+Snapshot+Attach(Ack); Hello actor hiện tại: A={"kind":"Agent","id":1} B={"kind":"Agent","id":1} — guest chỉ có 1 remote_client Agent(1) (giới hạn KT-846b)
+# driver: RESULT 4 ok client remote&id=1 giữ lease ⇒ guest Lease actor={"kind":"Agent","id":1}; phím Tab native ⇒ Lease actor=Local (seq 9→10); serial lease holder=local; RequestWrite#1103 ⇒ Rejected(NoWriteLease)
+# driver: RESULT 6 skip guest chỉ có 1 remote_client Agent(1) — 2 WS client chưa thấy actor Remote(1)/Agent(2) khác nhau; tách actor thật trong guest thuộc KT-846b
+ok 2 - relay-role-gate-403-and-101-accept
+# check 2: 7 đường cấm ⇒ 403 trước upgrade (không Accept); 2 đường remote/agent ⇒ 101 + accept RFC
+ok 3 - two-ws-clients-remote-agent-concurrent
+# check 3: 2 WS client đồng thời (remote&id=1, agent&id=2) đều Hello+Snapshot+Attach(Ack); Hello actor hiện tại: A={"kind":"Agent","id":1} B={"kind":"Agent","id":1} — guest chỉ có 1 remote_client Agent(1) (giới hạn KT-846b)
+ok 4 - local-native-preempts-lease
+# check 4: client remote&id=1 giữ lease ⇒ guest Lease actor={"kind":"Agent","id":1}; phím Tab native ⇒ Lease actor=Local (seq 9→10); serial lease holder=local; RequestWrite#1103 ⇒ Rejected(NoWriteLease)
+ok 5 - relay-logs-requested-actors
+# check 5: hub.out có 'actor=Remote(1)' và 'actor=Agent(2)' (transport parse đúng query)
+ok 6 - actor-split-remote-agent-in-guest # SKIP guest chỉ có 1 remote_client Agent(1) — 2 WS client chưa thấy actor Remote(1)/Agent(2) khác nhau; tách actor thật trong guest thuộc KT-846b
+# check 6: SKIP — guest chỉ có 1 remote_client Agent(1) — 2 WS client chưa thấy actor Remote(1)/Agent(2) khác nhau; tách actor thật trong guest thuộc KT-846b
+# desktop-actor-roles.sh: checks=6 fails=0 driver_rc=0 log=/tmp/kt892-kt846a-loop1

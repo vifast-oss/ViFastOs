@@ -1,0 +1,95 @@
+# spawn.sh logdir=/tmp/kt892-spawn-standalone
+ok 1 - boot: shell U-mode lên (prompt 'shell>')
+ok 2 - boot: 0 PANIC trước khi chạy kịch bản
+ok 3 - spawn: shell nhận pid + argv n=3 ('# shell: spawn path=/hello.elf pid=N argv n=3')
+ok 4 - spawn: pid=203 là ObjId thật (>0)
+ok 5 - spawn: kernel nạp ELF vào ô bảng dải 3 và cấp TCB/SC mới
+ok 6 - spawn: ảnh con chạy thật (RUN OK)
+ok 7 - spawn: argv[0] = path (n=3 a=/hello.elf b=a c=b)
+ok 8 - spawn: con Exit(0) — kernel ghi dòng thoát của **con**
+ok 9 - spawn: ảnh shell KHÔNG bị thay (echo sau spawn chạy)
+ok 10 - wait: '# shell: wait pid=203 code=0' (procsrv đếm Exit của con theo pid)
+ok 11 - ca âm: 'spawn /khong.elf' ⇒ err=2 (NotFound), shell sống
+ok 12 - ca âm: 8 đối số người dùng ⇒ err=10 (BadArguments, tổng argc vượt 8)
+ok 13 - ca âm: KHÔNG nạp tiến trình nào cho hai lần hỏng (chỉ một '# product spawn:' thành công)
+ok 14 - ca âm: đúng 1 lần nạp thành công (2 lần hỏng không tạo tiến trình)
+ok 15 - sau spawn: 'echo after' vẫn chạy (shell còn sống)
+ok 16 - halt: shell_exit=0 (thoát sạch sau spawn)
+ok 17 - halt: bằng chứng spawn của ảnh (spawns=1)
+ok 18 - log: 0 dòng PANIC
+ok 19 - log: 0 'not ok' (không có TAP harness trong ảnh sản phẩm)
+ok 20 - log: shell in danh sách lệnh có /spawn
+ok 21 - general: boot product-general lên prompt shell> (một QEMU)
+ok 22 - spawn #1 hello: pid=140
+ok 23 - spawn #1: kernel nạp ô pool 0 (va_slot=7 tcb_slot=15 sc_slot=26)
+ok 24 - spawn #1: con in argv + Exit 0
+ok 25 - spawn #1: exit code=0
+ok 26 - spawn #1: reap sạch (inactive=1 check=1)
+ok 27 - spawn #1: wait code=0
+ok 28 - spawn #2 (lần hai/boot): pid=140 — multi-spawn sống
+ok 29 - spawn #2: pool 0 (va_slot=7 tcb_slot=15 sc_slot=26)
+ok 30 - spawn #2: /spin.elf in '# spin: up'
+ok 31 - spawn #3..#5: ba con nữa sống (pid=150,235,245)
+ok 32 - spawn #3: pool 1 (va_slot=8 tcb_slot=16 sc_slot=27)
+ok 33 - spawn #4: pool 2 (va_slot=9 tcb_slot=17 sc_slot=29)
+ok 34 - spawn #5: pool 3 (va_slot=10 tcb_slot=19 sc_slot=40)
+ok 35 - spawn #6 (pool đầy): err=14 (Busy) — biên pool 4 ô, không nới hằng
+ok 36 - spawn #6: kernel in err=14 name=Busy
+ok 37 - spawn #6: KHÔNG nạp thêm (đúng 5 lần nạp thành công)
+ok 38 - ps: n=7 (3 dịch vụ nền + 4 con spawn sống)
+ok 39 - ps-frame: khung Snapshot n=7
+ok 40 - ps: liệt kê con pid=140 state=Ready
+ok 41 - ps: liệt kê con pid=150 state=Ready
+ok 42 - ps: liệt kê con pid=235 state=Ready
+ok 43 - ps: liệt kê con pid=245 state=Ready
+ok 44 - ps: đọc được pid shell từ bảng (pid=51, dòng thứ hai = shell sau procsrv)
+ok 45 - kill 140: shell nhận code=0 (kernel xác nhận đúng con)
+ok 46 - kill 140: kernel bằng chứng kết liễu đúng con (child=1)
+ok 47 - kill 140: con dừng (exit code=137 từ Machine::exit)
+ok 48 - kill 140: reap sạch (inactive=1, check_objmem=1)
+ok 49 - kill 140: wait trả đúng mã 137
+ok 50 - sau kill: ps n=6 (còn 3 con sống)
+ok 51 - sau kill: pid=140 KHÔNG còn trong ps (chỉ dòng cũ của lần ps trước)
+ok 52 - sau kill: con khác vẫn sống pid=150
+ok 53 - sau kill: con khác vẫn sống pid=235
+ok 54 - sau kill: con khác vẫn sống pid=245
+ok 55 - kill shell(pid=51): procsrv trả code=3 (Refused)
+ok 56 - kill shell: kernel từ chối có tên (code=3 child=0)
+ok 57 - kill shell: shell vẫn sống (echo still-alive)
+ok 58 - kill pid lạ: shell nhận code=2 (NotFound)
+ok 59 - kill pid lạ: kernel trả code=2 child=0
+ok 60 - spawn #7 sau kill: pid=140 (ô 0 tái dùng)
+ok 61 - spawn #7: tái dùng pool 0 va_slot=7 tcb_slot=15 sc_slot=26 arena=54
+ok 62 - kill 150: shell nhận code=0 (kernel xác nhận đúng con)
+ok 63 - kill 150: kernel bằng chứng kết liễu đúng con (child=1)
+ok 64 - kill 150: con dừng (exit code=137 từ Machine::exit)
+ok 65 - kill 150: reap sạch (inactive=1, check_objmem=1)
+ok 66 - kill 150: wait trả đúng mã 137
+ok 67 - kill 235: shell nhận code=0 (kernel xác nhận đúng con)
+ok 68 - kill 235: kernel bằng chứng kết liễu đúng con (child=1)
+ok 69 - kill 235: con dừng (exit code=137 từ Machine::exit)
+ok 70 - kill 235: reap sạch (inactive=1, check_objmem=1)
+ok 71 - kill 235: wait trả đúng mã 137
+ok 72 - kill 245: shell nhận code=0 (kernel xác nhận đúng con)
+ok 73 - kill 245: kernel bằng chứng kết liễu đúng con (child=1)
+ok 74 - kill 245: con dừng (exit code=137 từ Machine::exit)
+ok 75 - kill 245: reap sạch (inactive=1, check_objmem=1)
+ok 76 - kill 245: wait trả đúng mã 137
+ok 77 - kill 140: shell nhận code=0 (kernel xác nhận đúng con)
+ok 78 - kill 140: kernel bằng chứng kết liễu đúng con (child=1)
+ok 79 - kill 140: con dừng (exit code=137 từ Machine::exit)
+ok 80 - kill 140: reap sạch (inactive=1, check_objmem=1)
+ok 81 - kill 140: wait trả đúng mã 137
+ok 82 - sau kill hết con: ps n=3 (chỉ 3 dịch vụ nền)
+ok 83 - spawn #8 sau khi pool rỗng: pid=140 (ô 0 tái dùng)
+ok 84 - spawn #8: pool 0 va_slot=7 tcb_slot=15 sc_slot=26
+ok 85 - spawn #8: wait code=0 sau chuỗi kill/reap
+ok 86 - pool: đường cơ sở in check=1
+ok 87 - reap: đúng 7 lần, cả 7 inactive=1 + check_objmem=1
+ok 88 - không rò: objects/caps/mappings/vspaces/frames/page_tables/core_used sau reap = đường cơ sở
+ok 89 - halt General: shell_exit=0
+ok 90 - halt General: 7 spawn thành công (spawns=7)
+ok 91 - general: dòng '# general:' của ảnh (untypeds=6, 0 VM Untyped mới)
+ok 92 - General: 0 dòng PANIC
+ok 93 - General: 0 'not ok'
+# spawn.sh: checks=93 fails=0 pid=203 image=/Users/mps/dvchd/ViFastOs/target-task/kt731/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 log=/tmp/kt892-spawn-standalone/q12-spawn.log general_log=/tmp/kt892-spawn-standalone/kt826-general.log
