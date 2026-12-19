@@ -382,7 +382,8 @@ fn http_audit_route_serves_jsonl() {
             "{path} thiếu content-type {ctype}: {raw}"
         );
     }
-    // Khoá khớp tĩnh web↔server: mọi id trong HTML đúng một lần; hai nhãn cửa sổ guest nguyên văn ở app.js.
+    // Khoá khớp tĩnh web↔server: mọi id trong HTML đúng một lần. **KT-860** — app.js vẽ cây theo
+    // Role trong `#windows`, không còn panel hard-code theo nhãn cửa sổ.
     for id in [
         "status",
         "lease",
@@ -391,15 +392,37 @@ fn http_audit_route_serves_jsonl() {
         "btn-lease",
         "btn-release",
         "confirm-box",
+        "term-size",
+        "btn-term-max",
         "term-out",
         "term-form",
         "term-in",
-        "file-list",
+        "btn-run",
+        "run-error",
         "file-form",
         "file-new",
-        "preview",
-        "proc-list",
-        "guest-list",
+        "btn-file-create",
+        "guest-cwd",
+        "btn-guest-up",
+        "guest-mkdir-form",
+        "guest-mkdir-name",
+        "btn-guest-mkdir",
+        "guest-create-form",
+        "guest-create-name",
+        "guest-create-text",
+        "btn-guest-create",
+        "guest-rename-form",
+        "guest-rename-info",
+        "guest-rename-to",
+        "btn-guest-rename",
+        "guest-save-form",
+        "guest-edit-text",
+        "btn-guest-save",
+        "guest-error",
+        "app-form",
+        "app-spawn",
+        "btn-app-spawn",
+        "windows",
         "tree",
         "audit",
         "log",
@@ -411,17 +434,41 @@ fn http_audit_route_serves_jsonl() {
         );
     }
     let appjs = fetch_text(&addr, "/app.js");
+    // **KT-860** — thay panel hard-code bằng renderer cây theo Role: không dò nhãn cửa sổ; mọi
+    // Role (kể cả Unknown) có renderer và cửa sổ/app mới tự hiện trong `#windows`.
+    for old in [
+        "findWindowByLabel",
+        "renderGuestWindow",
+        "findGuestFilesList",
+    ] {
+        assert!(
+            !appjs.contains(old),
+            "app.js còn dò cửa sổ theo nhãn: {old}"
+        );
+    }
+    for role in [
+        "Root",
+        "Window",
+        "Terminal",
+        "List",
+        "ListItem",
+        "Button",
+        "TextField",
+        "Label",
+        "Group",
+    ] {
+        assert!(
+            appjs.contains(&format!("'{role}'")),
+            "app.js thiếu renderer cho Role::{role}"
+        );
+    }
     assert!(
-        appjs.contains("renderGuestWindow('Processes'"),
-        "app.js thiếu panel Processes"
+        appjs.contains("Unknown"),
+        "app.js thiếu xử lý Role::Unknown"
     );
     assert!(
-        appjs.contains("renderGuestWindow('Files (guest)'"),
-        "app.js thiếu panel Files (guest)"
-    );
-    assert!(
-        html.contains("id=\"proc-list\"") && html.contains("id=\"guest-list\""),
-        "trang thiếu panel Tiến trình/Tệp của guest"
+        html.contains("id=\"windows\""),
+        "trang thiếu #windows cho cây ngữ nghĩa generic"
     );
 }
 
