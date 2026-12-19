@@ -1487,7 +1487,7 @@ pub mod heap {
     fn dealloc_offset_freelist(va: usize) {
         lock();
         let base_addr = base() as usize;
-        if va >= base_addr && va <= base_addr + HEAP_BYTES {
+        if va >= base_addr && va < base_addr + HEAP_BYTES {
             let offset = va - base_addr;
             // SAFETY: đang giữ `LOCK`; `&mut` duy nhất tới `FREE_HEAP`.
             let slot = unsafe { &mut *FREE_HEAP.0.get() };

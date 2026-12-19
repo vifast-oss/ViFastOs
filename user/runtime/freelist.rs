@@ -23,7 +23,10 @@
 //! * `dealloc(offset)` trả khối về free list, gộp với khối trước/sau nếu đang rảnh. Cặp
 //!   `(offset, layout)` do caller giữ; allocator chỉ nhận offset payload. **Hai lần free cùng một
 //!   offset** (khi khối chưa được cấp lại) ⇒ `false`, **không** sửa gì (double-free-safe theo nghĩa
-//!   phát hiện được; caller vẫn phải tuân `GlobalAlloc`). Offset rác/không căn/lệch cũng `false`.
+//!   phát hiện được; caller vẫn phải tuân `GlobalAlloc`). `dealloc` kiểm metadata ngay trước
+//!   payload; caller đúng `GlobalAlloc` luôn truyền payload đã cấp. Đây **không** phải ranh giới
+//!   bảo mật chống payload cố tình giả mạo back-word; offset không căn/lệch ngoài metadata hợp
+//!   lệ bị từ chối (`false`).
 //! * `reset` **xoá sạch** arena rồi dựng lại một khối rảnh duy nhất; mọi con trỏ cũ thành rác
 //!   (cùng hợp đồng `heap_reset`: caller bảo đảm không còn con trỏ sống).
 //!
@@ -294,8 +297,9 @@ mod active {
             Some(payload)
         }
 
-        /// Trả khối tại `payload` về free list; `false` ⇔ offset không phải payload đang cấp (kể cả
-        /// free lần hai) và **không** sửa trạng thái.
+        /// Trả khối tại `payload` về free list; `false` ⇔ metadata trước payload không hợp lệ (kể
+        /// cả free lần hai) và **không** sửa trạng thái. Caller phải truyền đúng payload đã cấp;
+        /// xem giới hạn back-word ở đầu tệp.
         pub fn dealloc(&mut self, mem: &mut impl Memory, payload: usize) -> bool {
             self.dealloc_inner(mem, payload).is_some()
         }
@@ -304,7 +308,7 @@ mod active {
             if !self.initialized {
                 return None;
             }
-            if !payload.is_multiple_of(WORD) || payload > self.cap || payload < HEADER + BACK {
+            if !payload.is_multiple_of(WORD) || payload >= self.cap || payload < HEADER + BACK {
                 return None;
             }
             let back = payload.checked_sub(BACK)?;

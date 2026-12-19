@@ -41,6 +41,10 @@ pub const KT742_WATCH: &[&str] = &[
     "../../lib/vifast-ui-proto/src/frame.rs",
     "../../user/termsrv/src/lib.rs",
     "../../user/uigw/Cargo.toml",
+    // **KT-862** — heap desktop đổi sang free-list; watch nguồn runtime để sửa allocator/page
+    // là dựng lại `termsrv_desktop.elf` (đăng ký vô điều kiện ở `build.rs`, không đụng R1 của tệp đó).
+    "../../user/runtime/freelist.rs",
+    "../../user/runtime/page.rs",
 ];
 
 /// Dựng `termsrv_desktop.elf` vào `OUT_DIR` (điều kiện feature kiểm ở [`build_if_desktop`]).

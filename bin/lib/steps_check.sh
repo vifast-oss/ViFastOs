@@ -94,6 +94,10 @@ step_user_workspace() {
     # bị bỏ khỏi cổng (module `freelist` vẫn có 15 ca host ở lượt `rt_alloc` phía trên).
     RUSTFLAGS="--cfg rt_alloc --cfg rt_freelist" CARGO_TARGET_DIR="$target_dir/host" \
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-urt --lib || return 1
+    # **`KT-862`** — clippy đúng biến thể desktop (`rt_heap_64k` + `rt_freelist`) mà 3 target
+    # no_std phía trên không phủ; test code của glue cũng nằm trong lượt này.
+    RUSTFLAGS="--cfg rt_alloc --cfg rt_heap_64k --cfg rt_freelist" CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" clippy --manifest-path "$user_manifest" -p vifast-urt --lib --tests -- -D warnings || return 1
     # **`KT-420e`** — `vifast-pcidrv` (ECAM/BAR/claim/attach/line) là crate U-mode **độc lập** cho
     # tới khi Lead đăng ký member (`D2-274` Q3). Hai lượt: mặc định (scan ids/class không cần
     # `MmioRegion`) và `--features mmio` **phải** đi cùng `--cfg rt_alloc` (module `mmio` của shim
