@@ -1,0 +1,15 @@
+=== vfk-core --no-default-features --target riscv64gc-unknown-none-elf ===
+    Checking vfk-core v0.1.3 (/Users/mps/dvchd/wt-vfk-kt885/rust/crates/vfk-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.38s
+=== vi-syllable --no-default-features --target riscv64gc-unknown-none-elf ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+=== vfk-core --no-default-features --target aarch64-unknown-none ===
+    Checking vfk-core v0.1.3 (/Users/mps/dvchd/wt-vfk-kt885/rust/crates/vfk-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.65s
+=== vi-syllable --no-default-features --target aarch64-unknown-none ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.30s
+=== vfk-core --no-default-features --target x86_64-unknown-none ===
+    Checking vfk-core v0.1.3 (/Users/mps/dvchd/wt-vfk-kt885/rust/crates/vfk-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.99s
+=== vi-syllable --no-default-features --target x86_64-unknown-none ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.34s
