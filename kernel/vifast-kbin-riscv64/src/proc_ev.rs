@@ -212,6 +212,28 @@ pub(crate) fn service(m: &mut vifast_plat_riscv64::KernelMachine, rig: &mut Rig,
     // 3) `ps`: shell gửi `PS_REQ`, kernel đọc trạng thái TCB **từ `Machine`** rồi trả message —
     //    shell tự định dạng/in (không bảng tĩnh, không harness).
     while let Ok(Some(request)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[4]) {
+        // **`KT-884`** — `termsrv_desktop` hỏi **cùng** endpoint `ep::PS` bằng nhãn
+        // `PS_REQ_TERM`; kernel trả `PS_REPLY` vào endpoint **riêng** của termsrv (bản sao
+        // trong cnode gốc ô `PS_REPLY_ROOT_SLOT`) thay vì `ep::REPLY` (ô 4) — hai bảng TCB
+        // đồng thời không ăn nhầm reply của shell/procsrv. Cùng `Machine::tcb_state` thật,
+        // cùng `proc_spawn_pool::ps_words` (8 ô) — không thêm nguồn/nhãn ABI.
+        #[cfg(feature = "product-desktop")]
+        if u64::from(request.info.label()) == crate::proc_termsrv::PS_REQ_TERM {
+            let base = [
+                rig.tcb_obj[T_PROCSRV],
+                rig.tcb_obj[T_SHELL],
+                rig.tcb_obj[T_VICTIM],
+            ];
+            let (words, n) = crate::proc_spawn_pool::ps_words(m, base, &svc.spawn_pids);
+            let _ = m.nb_send(
+                rig.tcb_obj[T_KERN],
+                vifast_core::SlotRef::new(rig.root, crate::proc_termsrv::PS_REPLY_ROOT_SLOT),
+                msg(PS_REPLY, &words),
+            );
+            svc.ps_replies += 1;
+            svc.ps_n = n;
+            continue;
+        }
         // **`KT-826`** (`DM-13`, `profile-general`) — `PS_REPLY` 4 word = 8 ô: 3 nền + tối đa 4
         // con `spawn` sống (pid + state); Mission giữ 2 word = 4 ô y hệt bên dưới.
         #[cfg(all(feature = "profile-general", feature = "product-exec"))]

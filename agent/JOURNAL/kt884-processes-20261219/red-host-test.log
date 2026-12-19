@@ -1,0 +1,323 @@
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt884/user/uigw)
+error[E0432]: unresolved imports `crate::decode_ps_reply`, `crate::format_proc_label`, `crate::proc_state_name`, `crate::ProcEntry`, `crate::PS_PANEL_MAX`
+  --> uigw/src/tests/proc_panel.rs:11:5
+   |
+11 |     decode_ps_reply, format_proc_label, proc_state_name, GuestDesktop, ProcEntry, PS_PANEL_MAX,
+   |     ^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^                ^^^^^^^^^  ^^^^^^^^^^^^ no `PS_PANEL_MAX` in the root
+   |     |                |                  |                              |
+   |     |                |                  |                              no `ProcEntry` in the root
+   |     |                |                  no `proc_state_name` in the root
+   |     |                no `format_proc_label` in the root
+   |     no `decode_ps_reply` in the root
+
+error[E0599]: no method named `process_count` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:104:18
+    |
+104 |     assert_eq!(d.process_count(), 0, "chưa có PS_REPLY ⇒ panel rỗng");
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_count` not found for this struct
+
+error[E0599]: no method named `refresh_processes` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:114:15
+    |
+114 |     assert!(d.refresh_processes(&entries, n), "lần đầu phải tạo node");
+    |               ^^^^^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `refresh_processes` not found for this struct
+
+error[E0599]: no method named `process_count` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:115:18
+    |
+115 |     assert_eq!(d.process_count(), 3);
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_count` not found for this struct
+
+error[E0599]: no method named `process_label` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:116:18
+    |
+116 |     assert_eq!(d.process_label(0), Some("pid=49 state=BlockedOnRecv"));
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_label` not found for this struct
+
+error[E0599]: no method named `process_label` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:117:18
+    |
+117 |     assert_eq!(d.process_label(1), Some("pid=51 state=BlockedOnReply"));
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_label` not found for this struct
+
+error[E0599]: no method named `process_label` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:118:18
+    |
+118 |     assert_eq!(d.process_label(2), Some("pid=53 state=Inactive"));
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_label` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:119:19
+    |
+119 |     let node0 = d.process_node(0).expect("mục 0");
+    |                   ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:120:19
+    |
+120 |     let node1 = d.process_node(1).expect("mục 1");
+    |                   ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:121:19
+    |
+121 |     let node2 = d.process_node(2).expect("mục 2");
+    |                   ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+error[E0599]: no method named `refresh_processes` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:130:16
+    |
+130 |     assert!(!d.refresh_processes(&entries, n));
+    |                ^^^^^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `refresh_processes` not found for this struct
+
+error[E0599]: no method named `process_count` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:131:18
+    |
+131 |     assert_eq!(d.process_count(), 3);
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_count` not found for this struct
+
+error[E0599]: no method named `refresh_processes` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:138:15
+    |
+138 |     assert!(d.refresh_processes(&entries2, n2));
+    |               ^^^^^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `refresh_processes` not found for this struct
+
+error[E0599]: no method named `process_count` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:139:18
+    |
+139 |     assert_eq!(d.process_count(), 3);
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_count` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:140:18
+    |
+140 |     assert_eq!(d.process_node(0), Some(node0));
+    |                  ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:141:18
+    |
+141 |     assert_eq!(d.process_node(1), Some(node1));
+    |                  ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:142:18
+    |
+142 |     assert_eq!(d.process_node(2), Some(node2));
+    |                  ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+error[E0599]: no method named `process_label` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:143:18
+    |
+143 |     assert_eq!(d.process_label(1), Some("pid=51 state=Ready"));
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_label` not found for this struct
+
+error[E0599]: no method named `refresh_processes` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:156:15
+    |
+156 |     assert!(d.refresh_processes(&entries3, n3));
+    |               ^^^^^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `refresh_processes` not found for this struct
+
+error[E0599]: no method named `process_count` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:157:18
+    |
+157 |     assert_eq!(d.process_count(), 4);
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_count` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:158:18
+    |
+158 |     assert_eq!(d.process_node(3).and_then(|id| d.tree().get(id)).and_then(|node| node.label.as_deref()), Some("pid=61 state=Ready"));
+    |                  ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:159:18
+    |
+159 |     assert_eq!(d.process_node(0), Some(node0));
+    |                  ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+error[E0599]: no method named `refresh_processes` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:164:15
+    |
+164 |     assert!(d.refresh_processes(&entries2, n2));
+    |               ^^^^^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `refresh_processes` not found for this struct
+
+error[E0599]: no method named `process_count` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:165:18
+    |
+165 |     assert_eq!(d.process_count(), 3);
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_count` not found for this struct
+
+error[E0599]: no method named `process_label` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:166:18
+    |
+166 |     assert_eq!(d.process_label(2), Some("pid=53 state=Inactive"));
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_label` not found for this struct
+
+error[E0599]: no method named `refresh_processes` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:178:15
+    |
+178 |     assert!(d.refresh_processes(&entries8, n8 + 7), "n vượt trần phải bị kẹp");
+    |               ^^^^^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `refresh_processes` not found for this struct
+
+error[E0599]: no method named `process_count` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:179:18
+    |
+179 |     assert_eq!(d.process_count(), PS_PANEL_MAX);
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_count` not found for this struct
+
+error[E0599]: no method named `process_label` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:180:18
+    |
+180 |     assert_eq!(d.process_label(7), Some("pid=107 state=Ready"));
+    |                  ^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_label` not found for this struct
+
+error[E0599]: no method named `process_node` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/proc_panel.rs:181:18
+    |
+181 |     assert_eq!(d.process_node(8), None, "không có mục thứ 9");
+    |                  ^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:38:1
+    |
+ 38 | pub struct GuestDesktop {
+    | ----------------------- method `process_node` not found for this struct
+
+Some errors have detailed explanations: E0432, E0599.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `vifast-uigw-guest` (lib test) due to 29 previous errors

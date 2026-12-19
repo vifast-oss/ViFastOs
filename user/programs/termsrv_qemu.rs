@@ -152,7 +152,8 @@ use vifast_rngsrv::Rngsrv;
 use vifast_rt::BumpAlloc;
 #[cfg(desktop_gpu)]
 use vifast_uigw_guest::{
-    Actor, AuditOutcome, GuestDesktop, WsState, WS_HANDSHAKE_MAX, WS_LISTEN_PORT, WS_MAX_CLIENTS,
+    decode_ps_reply, Actor, AuditOutcome, GuestDesktop, WsState, WS_HANDSHAKE_MAX, WS_LISTEN_PORT,
+    WS_MAX_CLIENTS,
 };
 #[cfg(desktop_gpu)]
 use vifast_user_abi::dma::{DmaBuf, DmaRegion};
@@ -810,6 +811,24 @@ const RENDER_QUIET_TICKS: u64 = 30;
 /// **`KT-858`** — chu kỳ marker chẩn đoán `# term: idle` (100 tick × 10 Hz = 10 s).
 #[cfg(desktop_gpu)]
 const IDLE_REPORT_TICKS: u64 = 100;
+/// **`KT-884`** — ô `Endpoint` `ep::PS` copy trong cspace `termsrv_desktop`
+/// (`proc_termsrv::PS_EP_SLOT`) — gửi `PS_REQ_TERM` để lấy bảng TCB thật.
+#[cfg(desktop_gpu)]
+const PROC_EP_SLOT: u64 = 33;
+/// **`KT-884`** — ô `Endpoint` reply **riêng** của termsrv cho `PS_REPLY`
+/// (`proc_termsrv::PS_REPLY_SLOT`; kernel trả vào bản sao cnode gốc ô 60, không tranh `ep::REPLY`).
+#[cfg(desktop_gpu)]
+const PROC_REPLY_SLOT: u64 = 34;
+/// **`KT-884`** — nhãn nội bộ ảnh `PS_REQ_TERM` (`proc_termsrv::PS_REQ_TERM`) — không phải ABI.
+#[cfg(desktop_gpu)]
+const PS_REQ_TERM: u32 = 0x60A;
+/// **`KT-884`** — nhãn reply kernel (`proc_abi::PS_REPLY`) — cùng số shell `ps` đọc.
+#[cfg(desktop_gpu)]
+const PS_REPLY: u32 = 0x603;
+/// **`KT-884`** — nhịp refresh Processes: 10 tick × 10 Hz = **1 s** `[TK]`. Chỉ 1 `NBSend` +
+/// 1 `NBRecv` (Busy khi chưa có) mỗi giây — không busy-poll, không thêm `poll_gateway`.
+#[cfg(desktop_gpu)]
+const PROC_POLL_TICKS: u64 = 10;
 
 #[cfg(desktop_gpu)]
 struct Desktop {
@@ -879,6 +898,10 @@ struct Desktop {
     /// theo lô: một lượt drain ngắn có thể áp nhiều yêu cầu đã `Ack`; **cấp 32 ô một lần** ở lần
     /// resize đầu (trước burst của driver) để đường nóng 0 cấp phát (heap đứng yên).
     resize_markers: Vec<(u32, u32, u32, u32, u32)>,
+    /// **`KT-884`** — nhịp kế gửi `PS_REQ_TERM` (tick 10 Hz; 0 = ngay nhịp kế).
+    proc_next_tick: u64,
+    /// Đã gửi `PS_REQ_TERM` và đang chờ `PS_REPLY` trên [`PROC_REPLY_SLOT`].
+    proc_pending: bool,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -1195,6 +1218,8 @@ impl Desktop {
             ws: None,
             rng,
             resize_markers: Vec::new(),
+            proc_next_tick: 0,
+            proc_pending: false,
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -1385,6 +1410,9 @@ impl Desktop {
             uigw_line!("files refresh gen={} n={}", generation, self.file_count());
             activity = true;
         }
+        // **`KT-884`** — cây Processes đổi do nguồn `PS_REPLY` thật: `mark_render_dirty()` đã
+        // đẩy `Upsert`/`Remove` (WS + Native); bằng chứng serial đọc ở `stats`/WS seq, không
+        // thêm marker riêng (trần trang 96/96).
         if activity {
             self.emit_stats();
         }
@@ -1395,9 +1423,9 @@ impl Desktop {
     }
 
     fn panel_counts(&self) -> [usize; PANEL_COUNT] {
-        // Terminal 0 (shell input), Files = dynamic, Processes = 0 (Window rỗng — bỏ 2 mục
-        // demo vì cây ≥9 nút làm gateway tăng đệm heap 8.192 B; xem `uigw::DesktopBackend::init`).
-        [0, self.file_count(), 0]
+        // Terminal 0 (shell input), Files = dynamic, Processes = dynamic (KT-884: mục thật
+        // từ `PS_REPLY` qua `GuestDesktop::process_count`, ≤ 8 ô — không fixture).
+        [0, self.file_count(), self.gw.process_count()]
     }
 
     fn panel_index_for_node(&self, node: Option<u32>) -> (usize, usize) {
@@ -1646,6 +1674,10 @@ impl Desktop {
                 self.poll_ws(srv, input_bytes);
                 self.poll_keyboard(srv, input_bytes);
             }
+            // **`KT-884`** — nhịp refresh Processes (1 s): `NBSend(PS_REQ_TERM)` + `NBRecv`
+            // không chặn; chỉ refresh cây Gateway khi nhận `PS_REPLY` (không thêm poll/không
+            // đụng nhịp idle KT-858).
+            self.poll_processes(tick);
             // **`KT-849`** — vẽ khung thưa sau khi đã im; xong trước khi in marker của lượt này
             // để ảnh/scanout khớp trạng thái mà harness đọc từ marker.
             self.render_if_quiet(tick);
@@ -1653,6 +1685,42 @@ impl Desktop {
         self.flush_terminal_to_gateway();
         self.flush_gateway_out();
         tick_now
+    }
+
+    /// **`KT-884`** — một nhịp poll nguồn process thật (`PS_REQ_TERM` → `PS_REPLY` trên endpoint
+    /// reply riêng). Không chặn: nhịp gửi `NBSend`; lượt kế `NBRecv` (Busy/lỗi ⇒ bỏ yêu cầu,
+    /// thử lại sau 1 s). Reply 4 word ⇒ giải mã 8 ô + `GuestDesktop::refresh_processes` (chỉ sửa
+    /// cây khi bản `PS_REPLY` đổi). Thiếu cap ⇒ retry thưa, không log spam/PANIC.
+    fn poll_processes(&mut self, tick: u64) {
+        if self.proc_pending {
+            let r = nb_recv(PROC_REPLY_SLOT);
+            self.proc_pending = false;
+            self.proc_next_tick = tick.saturating_add(PROC_POLL_TICKS);
+            if r[0] == 0 && (r[2] & 0xF_FFFF) as u32 == PS_REPLY && ((r[2] >> 28) & 0x7F) == 4 {
+                let (entries, n) = decode_ps_reply(&[r[3], r[4], r[5], r[6]]);
+                if self.gw.refresh_processes(&entries, n) {
+                    // Cây đổi ⇒ đã phát Upsert/Remove (WS + Native); không thêm marker riêng.
+                    self.mark_render_dirty();
+                }
+            }
+            return;
+        }
+        if tick >= self.proc_next_tick {
+            set_send_caps(&[]);
+            let r = syscall7(
+                SYS_NB_SEND,
+                PROC_EP_SLOT,
+                info(PS_REQ_TERM, 0, false, 4),
+                0,
+                0,
+                0,
+                0,
+            );
+            self.proc_pending = r[0] == 0;
+            if !self.proc_pending {
+                self.proc_next_tick = tick.saturating_add(PROC_POLL_TICKS);
+            }
+        }
     }
 
     /// **`KT-846b`** — mở listener WS cổng 8080 một lần (`open(proto=1 TCP)` + `listen`).

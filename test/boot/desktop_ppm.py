@@ -20,9 +20,12 @@
 5. **status bar** `COLOR_STATUS_BG` đáy + chữ `COLOR_FG_MID`; thanh tiêu đề trên có chữ
    `COLOR_FG_TOP`; khe/lề ngoài panel là nền `COLOR_BG` sạch;
 6. `--confirm`: dialog Confirm 360×112 căn giữa có viền focus + chữ tiêu đề trắng.
+7. **`KT-884`** `--processes`: panel Processes (panel 2) có mực chữ hàng mục `ListItem`
+   (`COLOR_FG_ITEM`) trong thân — bằng chứng Native vẽ process thật, không rỗng. Cờ tuỳ chọn
+   để harness cũ (`desktop.sh`) giữ nguyên kỳ vọng.
 
 Dùng:
-    python3 test/boot/desktop_ppm.py <shot.ppm> [--confirm]
+    python3 test/boot/desktop_ppm.py <shot.ppm> [--confirm] [--processes]
 
 Exit: 0 = mọi ca đạt; 1 = có ca đỏ; 2 = không đọc được tệp/tham số.
 """
@@ -119,8 +122,8 @@ def parse_ppm(path):
 def main(argv):
     args = [a for a in argv if not a.startswith("--")]
     flags = {a for a in argv if a.startswith("--")}
-    if len(args) != 1 or flags - {"--confirm"}:
-        print("dùng: desktop_ppm.py <shot.ppm> [--confirm]", file=sys.stderr)
+    if len(args) != 1 or flags - {"--confirm", "--processes"}:
+        print("dùng: desktop_ppm.py <shot.ppm> [--confirm] [--processes]", file=sys.stderr)
         return 2
     try:
         img = parse_ppm(args[0])
@@ -183,6 +186,12 @@ def main(argv):
     fx, fy, fw, fh = rects[1]
     inner_edge = img.count_in((fx + 2, fy + 2, fw - 4, fh - 4), EDGE)
     tap(inner_edge > 100, f"panel Files: có nền mục đang chọn COLOR_EDGE ({inner_edge} px)")
+    # **`KT-884`** (tuỳ chọn `--processes`) — panel Processes có mực chữ hàng mục: Native vẽ
+    # danh sách process thật (ListItem) thay vì cửa sổ rỗng. Mục không được chọn vẽ FG_ITEM.
+    if "--processes" in flags:
+        px, py, pw, ph = rects[2]
+        proc_ink = img.count_in((px + 1, py + 24, pw - 2, ph - 30), FG_ITEM)
+        tap(proc_ink > 50, f"panel Processes: có mực chữ hàng mục ({proc_ink} px)")
 
     # (5) thanh tiêu đề + status bar + khe/lề nền BG.
     title_ink = img.count_in((0, 0, WIDTH, TITLE_H), FG_TOP)

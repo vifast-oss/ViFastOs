@@ -1,0 +1,13 @@
+# KT-884 — đo trang termsrv_desktop.elf (PT_LOAD, memsz/4096) + 7 stack + 1 IPC = /96
+
+## main f4aa52ad (KT-882 RNG, 0 dự phòng) — đo từ build wt-kt882
+# ELF 287240 B; PT_LOAD = 54 text (0x35b04) + 15 rodata (0xef97) + 19 data = 88
+# 88 + 7 + 1 = 96/96
+
+## KT-884 bản đầy đủ (nhãn tên state, chưa ICF) sau merge main
+# ELF 295432 B; PT_LOAD = 55 text (0x36498) + 16 rodata (0xf1ff) + 19 data = 90
+# 90 + 7 + 1 = 98/96 => loader: '# product term: load that bai kind=Image slot=6 max=12 failclos=1 detail=Image'
+
+## KT-884 phương án A (ICF + panic-free + mã state 0..=10, không marker serial riêng)
+# ELF 287240 B; PT_LOAD = 54 text (0x350f8) + 15 rodata (0xefa7) + 19 data = 88
+# 88 + 7 + 1 = 96/96 (đúng bằng main, 0 dự phòng)

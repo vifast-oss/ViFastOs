@@ -1,0 +1,31 @@
+# kt884-ws: hello client=5 actor=Remote
+# kt884-ws: snapshot seq=20 windows=3 processes_window=5 items=3
+PROCITEM i=0 pid=49 state=4
+PROCITEM i=1 pid=51 state=5
+PROCITEM i=2 pid=53 state=0
+# kt884-ws: watch start ms=12000
+PROCCHANGE seq=28 node=15 pid=49 state=4
+PROCCHANGE seq=30 node=16 pid=51 state=1
+PROCCHANGE seq=32 node=17 pid=53 state=0
+PROCCHANGE seq=40 node=18 pid=49 state=4
+PROCCHANGE seq=42 node=19 pid=51 state=5
+PROCCHANGE seq=44 node=20 pid=53 state=0
+PROCCHANGE seq=52 node=21 pid=49 state=4
+PROCCHANGE seq=54 node=22 pid=51 state=1
+PROCCHANGE seq=56 node=23 pid=53 state=0
+PROCCHANGE seq=64 node=24 pid=49 state=4
+PROCCHANGE seq=66 node=25 pid=51 state=5
+PROCCHANGE seq=68 node=26 pid=53 state=0
+PROCCHANGE seq=76 node=27 pid=49 state=4
+PROCCHANGE seq=78 node=28 pid=51 state=1
+PROCCHANGE seq=80 node=29 pid=53 state=0
+PROCCHANGE seq=88 node=30 pid=49 state=4
+PROCCHANGE seq=90 node=31 pid=51 state=5
+PROCCHANGE seq=92 node=32 pid=53 state=0
+PROCCHANGE seq=100 node=33 pid=49 state=4
+PROCCHANGE seq=102 node=34 pid=51 state=1
+PROCCHANGE seq=104 node=35 pid=53 state=0
+PROCCHANGE seq=112 node=36 pid=49 state=4
+PROCCHANGE seq=114 node=37 pid=51 state=5
+PROCCHANGE seq=116 node=38 pid=53 state=0
+# kt884-ws: watch changes=24 seq=117

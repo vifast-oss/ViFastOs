@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-884`** — nguồn **process thật** cho panel Processes: giải mã `PS_REPLY` (bảng TCB
+//! kernel trả cho `PS_REQ`, cùng bố cục shell `ps` đọc — **không** parse console), định dạng
+//! nhãn `pid=… state=…`, và refresh panel trên `GuestDesktop` (cây Gateway: Web/remote nhận
+//! `Upsert`/`Remove`, Native đọc cùng cây).
+//!
+//! # Vì sao ở user-space (`vifast-uigw-guest`) chứ không ở kernel/`spec/`
+//!
+//! Kernel đã có sẵn nguồn sự thật: `Machine::tcb_state` → `PS_REPLY` (4 word × 2 ô = 8 mục,
+//! `(id << 5) | (state << 1) | suspended`). Bài này **không** thêm loại message/syscall/`.vidl`
+//! nào; termsrv gửi `PS_REQ_TERM` (nhãn nội bộ ảnh) vào cap `ep::PS` được kernel copy và nhận
+//! `PS_REPLY` trên endpoint reply riêng của termsrv (xem `proc_termsrv.rs`). Phần giải mã/
+//! định dạng/refresh là logic thuần, host-test được ở đây.
+//!
+//! # Biên bộ nhớ
+//!
+//! - Tối đa [`PS_PANEL_MAX`] = **8** mục (đúng số ô `PS_REPLY` hiện có — **không** nới
+//!   `MAX_PROCS`/hằng nào). `n` lớn hơn bị kẹp còn 8.
+//! - `refresh_processes` so bản `PS_REPLY` cuối (`proc_cache`); y nguyên ⇒ 0 cấp phát/0
+//!   `seq`/0 khung. Đổi ⇒ gỡ/thêm lại các `ListItem` (≤ 8 node, free-list thu hồi).
+//! - Không giữ `Vec`/buffer process riêng: nhãn định dạng vào bộ đệm stack 48 B.
+//! - **Trần trang `termsrv_desktop.elf` 96/96 (0 dự phòng)**: nhãn dùng **mã state** kernel
+//!   0..=10 (`state=<mã>`) thay vì tên đầy đủ — bảng tên `proc_state_name` (~248 B rodata) chỉ
+//!   nằm ở host-test/đối chiếu, không link vào ELF; xem `build_desktop.rs` (ICF + KT-884).
+
+use vifast_gateway_core::store::TreeStore;
+use vifast_ui_proto::{Role, Value};
+
+use crate::{DesktopBackend, GuestDesktop};
+
+/// Số ô tối đa của một `PS_REPLY` 4 word × 2 ô 16-bit = **8** (cùng trần kernel/shell).
+/// Đây là biên của **dữ liệu nguồn**, không phải hằng cấu hình được nới.
+pub const PS_PANEL_MAX: usize = 8;
+
+/// Cỡ bộ đệm stack cho một nhãn process (`pid=` + 10 chữ số + ` state=` + 2 chữ số = 23 B;
+/// 48 B dư, giữ biên cũ cho API).
+pub const PROC_LABEL_BUF: usize = 48;
+
+/// Một mục process thật đọc từ `PS_REPLY` (không chứa tên/đường dẫn — kernel không có).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcEntry {
+    /// `ObjId` của TCB (cũng là `pid` shell `ps` in).
+    pub pid: u32,
+    /// Chỉ số `TcbState` (0..=10, xem [`proc_state_name`]).
+    pub state: u8,
+    /// Cờ `Tcb.suspended`.
+    pub suspended: bool,
+}
+
+impl ProcEntry {
+    /// Mục rỗng (ô 0 của `PS_REPLY` — không phải process).
+    pub const EMPTY: Self = Self {
+        pid: 0,
+        state: 0,
+        suspended: false,
+    };
+}
+
+/// Tên trạng thái TCB — **cùng bảng** với `shell::state_name` (một ngữ nghĩa, hai chỗ đọc
+/// cùng một chỉ số kernel). Host-test/đối chiếu; production dùng mã số để giữ trần trang.
+pub fn proc_state_name(state: u8) -> &'static str {
+    match state {
+        0 => "Inactive",
+        1 => "Ready",
+        2 => "Running",
+        3 => "BlockedOnSend",
+        4 => "BlockedOnRecv",
+        5 => "BlockedOnReply",
+        6 => "BlockedOnNotification",
+        7 => "BlockedOnAddress",
+        8 => "Sleeping",
+        9 => "Stopping",
+        10 => "Dead",
+        _ => "Unknown",
+    }
+}
+
+/// Giải mã 4 word `PS_REPLY`: mỗi word hai ô 16-bit `(pid << 5) | (state << 1) | suspended`
+/// (đúng `proc_spawn_pool::ps_words` phía kernel). Bỏ ô 0; trả `(mục, số mục)`.
+pub fn decode_ps_reply(words: &[u64; 4]) -> ([ProcEntry; PS_PANEL_MAX], usize) {
+    let mut out = [ProcEntry::EMPTY; PS_PANEL_MAX];
+    let mut n = 0usize;
+    for word in words {
+        for raw in [word & 0xFFFF, word >> 16] {
+            if raw == 0 {
+                continue;
+            }
+            if let Some(slot) = out.get_mut(n) {
+                *slot = ProcEntry {
+                    pid: (raw >> 5) as u32,
+                    state: ((raw >> 1) & 0x0F) as u8,
+                    suspended: raw & 1 != 0,
+                };
+                n += 1;
+            }
+        }
+    }
+    (out, n)
+}
+
+fn push_bytes(buf: &mut [u8; PROC_LABEL_BUF], mut at: usize, src: &[u8]) -> usize {
+    for &byte in src {
+        if let Some(slot) = buf.get_mut(at) {
+            *slot = byte;
+            at += 1;
+        }
+    }
+    at
+}
+
+fn push_u32(buf: &mut [u8; PROC_LABEL_BUF], at: usize, mut value: u32) -> usize {
+    let mut digits = [0u8; 10];
+    let mut i = digits.len();
+    loop {
+        i -= 1;
+        if let Some(slot) = digits.get_mut(i) {
+            *slot = b'0' + (value % 10) as u8;
+        }
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    match digits.get(i..) {
+        Some(slice) => push_bytes(buf, at, slice),
+        None => at,
+    }
+}
+
+/// Nhãn hiển thị cho một mục process (`pid=<pid> state=<mã 0..=10>`), 0 cấp phát.
+/// Bộ đệm quá nhỏ ⇒ cắt ở biên (không panic). Cờ `suspended` vẫn được giải mã trong
+/// [`ProcEntry`] nhưng không in vào nhãn (trần trang).
+pub fn format_proc_label<'a>(entry: &ProcEntry, buf: &'a mut [u8; PROC_LABEL_BUF]) -> &'a str {
+    let mut len = 0usize;
+    len = push_bytes(buf, len, b"pid=");
+    len = push_u32(buf, len, entry.pid);
+    len = push_bytes(buf, len, b" state=");
+    len = push_u32(buf, len, entry.state as u32);
+    core::str::from_utf8(buf.get(..len).unwrap_or(&[])).unwrap_or("")
+}
+
+impl DesktopBackend {
+    /// **`KT-884`** — dựng lại các mục con của Window Processes từ `entries[..n]` (kẹp
+    /// `PS_PANEL_MAX`). So với bản `PS_REPLY` cuối (`proc_cache`): y nguyên ⇒ `false` (0
+    /// mutation/0 cấp phát); đổi ⇒ gỡ hết `ListItem` cũ rồi thêm lại (tối đa 8 node — free-list
+    /// thu hồi, không rò). Trả `true` nếu cây đổi.
+    pub(crate) fn refresh_processes(
+        &mut self,
+        tree: &mut TreeStore,
+        entries: &[ProcEntry; PS_PANEL_MAX],
+        n: usize,
+    ) -> bool {
+        let window = self.processes_window_id();
+        let n = n.min(PS_PANEL_MAX);
+        if self.proc_count == n && self.proc_cache.get(..n) == entries.get(..n) {
+            return false;
+        }
+        self.proc_cache = *entries;
+        self.proc_count = n;
+        while let Some(&first) = tree.get(window).and_then(|win| win.children.first()) {
+            tree.remove_subtree(first);
+        }
+        for entry in entries.iter().take(n) {
+            let mut buf = [0u8; PROC_LABEL_BUF];
+            let label = format_proc_label(entry, &mut buf);
+            tree.add_node(window, Role::ListItem, Some(label), Value::None, &[]);
+        }
+        true
+    }
+}
+
+impl GuestDesktop {
+    /// Số mục process hiện có trong panel Processes — **không clone Node**.
+    pub fn process_count(&self) -> usize {
+        self.gw.backend().proc_count
+    }
+
+    /// **`KT-884`** — một lượt refresh Processes từ mục `PS_REPLY` thật: backend so bản
+    /// `PS_REPLY` cuối và chỉ sửa cây khi đổi; `capture_deliveries` phát `Upsert`/`Remove` cho
+    /// remote/WS (Web và Native đọc **cùng** cây). Trả `true` khi cây đổi.
+    pub fn refresh_processes(&mut self, entries: &[ProcEntry; PS_PANEL_MAX], n: usize) -> bool {
+        let mut changed = false;
+        let deliveries = self.gw.with_backend_and_tree(|backend, tree| {
+            changed = backend.refresh_processes(tree, entries, n);
+        });
+        self.capture_deliveries(deliveries, None);
+        changed
+    }
+}

@@ -7,3 +7,4 @@ mod backend;
 mod desktop;
 mod editor;
 mod files_watch;
+mod proc_panel;
