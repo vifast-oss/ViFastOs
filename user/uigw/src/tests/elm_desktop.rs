@@ -210,9 +210,9 @@ fn panel(d: &GuestDesktop) -> (NodeId, Vec<NodeId>, NodeId) {
         .iter()
         .copied()
         .filter(|cid| {
-            nodes.iter().any(|n| {
-                n.id == *cid && n.role == Role::ListItem
-            })
+            nodes
+                .iter()
+                .any(|n| n.id == *cid && n.role == Role::ListItem)
         })
         .collect();
     let editor = win
