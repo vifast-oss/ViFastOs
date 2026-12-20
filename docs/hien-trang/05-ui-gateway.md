@@ -79,6 +79,11 @@ rt.on_patched(&versions); // mirror version từ Patched.versions / TreeUpsert
 
 ## 3. Chạy nhanh (vòng lặp tính bằng giây)
 
+> **Đường sản phẩm v0.1 (guest-direct, token Local):** xem [`../guides/quickstart.md`](../guides/quickstart.md)
+> + [`../guides/workflow-agent.md`](../guides/workflow-agent.md) + [`../guides/security-model.md`](../guides/security-model.md).
+> Các lệnh `serve`/`hub`/`uigw-demo.sh`/`ui os`/`ui live` bên dưới là **dev/test** (host relay,
+> console-parse, `?role=`), không phải đường sản phẩm (`KT-881`, `tools/check-product-path.py`).
+
 ```bash
 cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-gateway-hosted -p vifast-ui-elm -p vifast-uigw   # số test hiện tại: `agent/JOURNAL/g1-cong.log`
 cargo build -p vifast-uigw

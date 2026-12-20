@@ -32,10 +32,14 @@ Thay vì vẽ giao diện cố định trong kernel hay ép mọi thứ qua mộ
 
 ## 4. Đọc tiếp & chạy thử
 
+- **Bản v0.1 dùng được (đường sản phẩm guest-direct)**: [`../guides/quickstart.md`](../guides/quickstart.md)
+  — `./bin/vifast ui desktop --disk os-desktop.img`, pairing Local `Alt+P`/`Alt+O`/`Alt+T`/`Alt+R`,
+  nhập token trong Web, IME `Alt+I`, audit + `audit-verify`; workflow Agent:
+  [`../guides/workflow-agent.md`](../guides/workflow-agent.md); giới hạn:
+  [`../guides/limits.md`](../guides/limits.md); bảo mật: [`../guides/security-model.md`](../guides/security-model.md).
 - Bắt đầu chạy cổng: [`04-cong-kiem-va-van-hanh.md`](04-cong-kiem-va-van-hanh.md).
-- Dùng OS thật qua trình duyệt (Chặng U1, `KT-820..KT-824`): `./bin/vifast ui os --disk os.img --build`
-  rồi mở URL in ra (`http://127.0.0.1:8787`). Gõ lệnh shell, tạo/sửa tệp trong `Files (guest)`, xem
-  `System`, `Reboot`/`Shutdown`; dữ liệu nằm trên đĩa `os.img` nên còn nguyên sau khi khởi động lại.
+- Chặng cũ U1 (`./bin/vifast ui os --disk os.img --build` + hub/Web Desktop) là **dev/legacy**,
+  không phải đường sản phẩm v0.1 (xem cảnh báo trong [`quickstart.md`](../guides/quickstart.md) §9).
 - Bản đồ mã nguồn: [`00-kien-truc-va-crate.md`](00-kien-truc-va-crate.md).
 - Lộ trình hiện tại: [`../ROADMAP.md`](../ROADMAP.md); kế hoạch sản phẩm kế tiếp **v0.1** ở §3g và
   [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md).
