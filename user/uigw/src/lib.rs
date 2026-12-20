@@ -28,6 +28,7 @@ mod editor;
 mod file_panel;
 mod files_fs;
 mod guest;
+pub mod ime;
 mod proc_panel;
 mod text;
 pub mod ws_guest;

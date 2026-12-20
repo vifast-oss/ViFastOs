@@ -1,0 +1,22 @@
+TAP version 13
+# kt870-app-subtree.sh: image=/Users/mps/dvchd/wt-kt880/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 logdir=/tmp/reg-kt870
+ok 1 boot ảnh product-desktop,app-rig lên desktop=1 (termsrv_desktop.elf nạp được)
+ok 2 KT-886/870: kernel copy đủ 3 cap bridge (ô 49/50/51) sang cnode termsrv
+ok 3 KT-886 giữ nguyên: app_probe cô lập present=0 + cap bridge hợp lệ (req=0 evt=14 frame=0 vspace=18)
+ok 4 audit bền mở sạch trên đĩa mới + audit-head seq=0 (RNG hoạt động, không đụng cap bridge)
+ok 5 app selftest: Register (appbr roundtrip) cấp block 10 id, quota max_nodes=5, instance 1
+ok 6 app selftest: Patch 2 node (TextField+Button) + echo TreeUpsert + codec AppEvent
+ok 7 app selftest: node ngoài subtree (parent hệ thống) ⇒ OutOfScope, cây/seq không đổi
+ok 8 app selftest: patch 2 node vượt trần byte ⇒ QuotaBytes nguyên khối, cây/seq không đổi
+ok 9 app selftest: im lặng 50 tick/now=100 ⇒ auto-teardown subtree (live=0) + audit app_timeout
+ok 10 app selftest: Patch muộn trên kênh đã chết ⇒ NotRegistered (không hồi sinh node)
+ok 11 app selftest: kênh 2 register lại block mới + patch + Close sạch (audit app_close, cây invariant)
+ok 12 app selftest: hoàn tất đủ 10 bước
+ok 13 audit marker serial: actor=app cho allow/deny (OutOfScope/QuotaBytes/NotRegistered)
+ok 14 audit-durable ok=1 cho ≥10 bản ghi app (đo được: 10)
+ok 15 KT-866b: audit-head seq=10 sau khi 10 bản ghi app được append+sync
+ok 16 0 PANIC + 0 u-mode fault trên log (đo được: panic=0 fault=0)
+ok 17 fsutil get /audit.log + kt865_audit_check: CRC/hash-chain sạch + đủ summary app_* (records=10 seqs=1..10 chain_bad=0 crc_bad=0 torn=0 )
+# kt870-app-subtree.sh: elf=/Users/mps/dvchd/wt-kt880/kernel/target/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/5f074c754e64da81/out/termsrv_desktop.elf size=410120 sha256=2594d13c910bfed04508f1b66b0d3999782883dc2eccfb9e752a1f746faea395 pt_load_pages=118 used=126/160
+ok 18 KT-888 ratchet: termsrv_desktop.elf PT_LOAD=118 + 7 stack + 1 IPC = 126/160 (≤ 160)
+# kt870-app-subtree.sh: checks=18 fails=0 logdir=/tmp/reg-kt870

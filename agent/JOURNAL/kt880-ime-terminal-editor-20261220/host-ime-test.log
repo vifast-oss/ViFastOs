@@ -1,0 +1,19 @@
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt880/user/uigw)
+    Finished `test` profile [optimized] target(s) in 1.57s
+     Running tests/ime.rs (user/target/debug/build/vifast-uigw-guest/347ab50beb29a2ba/out/ime-347ab50beb29a2ba)
+
+running 11 tests
+test backspace_sua_tu_va_khong_mat_phim ... ok
+test bien_24_phim_tu_chot_khong_mat_phim ... ok
+test engine_replace_va_ignore_giu_hop_dong ... ok
+test huy_preedit_khi_mat_focus_doi_cua_so_tat_toggle ... ok
+test conformance_adapter_subset ... ok
+test password_url_number_khong_compose ... ok
+test tab_va_phim_tat_huy_preedit ... ok
+test telex_tieengss_backspace_thanh_tieng ... ok
+test toggle_alt_i_cycle_va_khong_dung_alt_pairing ... ok
+test telex_tieng_viet_preedit_commit ... ok
+test vni_tieng_viet_preedit_commit ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

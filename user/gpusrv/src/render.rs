@@ -1191,6 +1191,18 @@ pub struct EditorPane<'a> {
     pub status: &'a str,
 }
 
+/// **`KT-880`** — IME native (preedit hiển thị ở status bar; **không** vào cây/`seq`/audit).
+/// `preedit` rỗng = không có preedit; `mode` là `Off/Telex/VNI` của service native.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImeView<'a> {
+    /// Mode IME đang bật.
+    pub mode: ImeMode,
+    /// Field kind đang focus (chẩn đoán; `Password` không bao giờ có preedit).
+    pub field_kind: FieldKind,
+    /// Preedit đang hiển thị (rỗng = không có).
+    pub preedit: &'a str,
+}
+
 /// Dialog Confirm đang nổi: thuộc panel/index nào (nhãn mục tra từ cây khi vẽ).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConfirmState {
@@ -1498,6 +1510,25 @@ pub fn render_desktop_view(
     editor: Option<&EditorPane<'_>>,
     field: Option<&FieldView<'_>>,
 ) -> Result<DesktopStats, RenderError> {
+    render_desktop_with_ime(
+        fb, width, height, stride, nodes, title, state, editor, field, None,
+    )
+}
+
+/// **`KT-880`** — như [`render_desktop_view`] nhưng kèm [`ImeView`] (mode/preedit ở status bar).
+#[allow(clippy::too_many_arguments)]
+pub fn render_desktop_with_ime(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    nodes: &[Node],
+    title: &str,
+    state: &DesktopState,
+    editor: Option<&EditorPane<'_>>,
+    field: Option<&FieldView<'_>>,
+    ime: Option<&ImeView<'_>>,
+) -> Result<DesktopStats, RenderError> {
     check_geometry(fb.len(), width, height, stride)?;
     fill_rect(
         fb,
@@ -1564,7 +1595,7 @@ pub fn render_desktop_view(
     let srect = status_rect(width, height);
     fill_rect(fb, width, height, stride, srect, COLOR_STATUS_BG)?;
     let status_w = (srect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
-    let status = status_line(nodes, state, status_w, editor);
+    let status = status_line(nodes, state, status_w, editor, ime);
     try_text(
         fb,
         width,
@@ -1688,6 +1719,7 @@ fn status_line<N: NodeView + ?Sized>(
     state: &DesktopState,
     cols: usize,
     editor: Option<&EditorPane<'_>>,
+    ime: Option<&ImeView<'_>>,
 ) -> ClipBuf {
     let mut out = ClipBuf::new(cols);
     if let Some(pane) = editor {
@@ -1717,6 +1749,17 @@ fn status_line<N: NodeView + ?Sized>(
                 }
             ),
         );
+    }
+    if let Some(view) = ime {
+        let mode = match view.mode {
+            ImeMode::Off => "off",
+            ImeMode::Telex => "telex",
+            ImeMode::Vni => "vni",
+        };
+        let _ = core::fmt::write(&mut out, format_args!(" ime={mode}"));
+        if !view.preedit.is_empty() {
+            let _ = core::fmt::write(&mut out, format_args!(" [{}]", view.preedit));
+        }
     }
     out
 }
@@ -2161,6 +2204,25 @@ pub fn render_desktop_static_view<N: NodeView + ?Sized>(
     editor: Option<&EditorPane<'_>>,
     field: Option<&FieldView<'_>>,
 ) -> Result<DesktopStats, RenderError> {
+    render_desktop_static_with_ime(
+        fb, width, height, stride, nodes, title, state, editor, field, None,
+    )
+}
+
+/// **`KT-880`** — bản 0-heap của [`render_desktop_with_ime`] (dùng cho guest `termsrv_desktop`).
+#[allow(clippy::too_many_arguments)]
+pub fn render_desktop_static_with_ime<N: NodeView + ?Sized>(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    nodes: &N,
+    title: &str,
+    state: &DesktopState,
+    editor: Option<&EditorPane<'_>>,
+    field: Option<&FieldView<'_>>,
+    ime: Option<&ImeView<'_>>,
+) -> Result<DesktopStats, RenderError> {
     check_geometry(fb.len(), width, height, stride)?;
     fill_rect(
         fb,
@@ -2227,7 +2289,7 @@ pub fn render_desktop_static_view<N: NodeView + ?Sized>(
     let srect = status_rect(width, height);
     fill_rect(fb, width, height, stride, srect, COLOR_STATUS_BG)?;
     let status_w = (srect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
-    let status = status_line(nodes, state, status_w, editor);
+    let status = status_line(nodes, state, status_w, editor, ime);
     try_text(
         fb,
         width,

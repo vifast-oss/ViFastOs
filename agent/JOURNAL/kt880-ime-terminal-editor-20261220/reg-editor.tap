@@ -1,0 +1,18 @@
+TAP version 13
+ok 1 kernel gán BAR gpu+bàn phím (desktop gpu=open input=open)
+ok 2 ready heap=12688/65536 < 57344/65536
+ok 3 Alt+E mở hello.txt vào Editor (panel Files, mode Edit)
+ok 4 gõ ký tự + Ctrl+S lưu nội dung mới (len=22, status=saved)
+ok 5 Alt+C copy buffer Editor vào clipboard nội bộ (len=22)
+ok 6 Alt+V dán clipboard vào Editor (len=44)
+ok 7 Ctrl+S lưu sau khi dán (len=44)
+ok 8 Esc đóng Editor về Browse
+ok 9 Alt+C khi Browse copy tên tệp đang chọn (hello.txt, len=9)
+ok 10 mở lại + dán tên tệp + lưu (len=53)
+ok 11 10 lần mở/sửa/lưu: heap 25976/65536 -> 25976/65536 (0 B tăng; < 57344/65536)
+ok 12 heap cuối 25976/65536 < 57344/65536
+ok 13 đĩa /hello.txt sau tắt QEMU = nội dung mới S1S1+hello.txt
+ok 14 /notes.txt không bị đụng
+ok 15 không PANIC trong serial
+1..15
+# editor.sh: 15/15 ca xanh — serial: /tmp/reg-editor/serial.log

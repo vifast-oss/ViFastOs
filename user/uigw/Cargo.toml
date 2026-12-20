@@ -18,3 +18,6 @@ vifast-net = { path = "../../lib/vifast-net" }
 # **`KT-841b`** — hằng biên `MAX_TERM_COLS/ROWS` + `valid_size` của authority `termsrv`
 # (cùng nguồn với lõi `vifast-termsrv`; no_std, 0 alloc).
 vifast-termsrv = { path = "../termsrv" }
+# **`KT-880`** — engine ViFastKey vendored (`vfk-core` + `vi-syllable`, `no_std + alloc`);
+# IME service dùng chung native Terminal/Editor (và `KT-880b`).
+vfk-core = { path = "../../lib/vifastkey/vfk-core" }
