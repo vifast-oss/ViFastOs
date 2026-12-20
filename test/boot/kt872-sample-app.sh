@@ -30,6 +30,8 @@ V2_ROOT="$OS_SRC"
 REPO="$(cd "$V2_ROOT" && pwd)"
 # shellcheck source=lib/ws_token.sh
 . "$HERE/lib/ws_token.sh"
+# shellcheck source=lib/env.sh
+. "$HERE/lib/env.sh"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 TARGET="riscv64gc-unknown-none-elf"
 TD="${KT872_TARGET:-$V2_ROOT/target-task/kt872}"
