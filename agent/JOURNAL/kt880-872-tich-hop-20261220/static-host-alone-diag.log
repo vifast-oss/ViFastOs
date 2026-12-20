@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running tests/static_host.rs (target/debug/build/vifast-uigw/9fb967d7bfb5f47b/out/static_host-9fb967d7bfb5f47b)
+
+running 3 tests
+test static_loopback_guard_khong_mo_cong_khac ... ok
+test static_tu_choi_ws_url_query_role_token_va_non_loopback ... ok
+test static_chi_phuc_vu_file_tinh_va_config_guest_direct ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+

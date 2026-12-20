@@ -93,43 +93,45 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
 (bản **v0.1.3**; `D2-395`). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (**41 task v0.1**
-`KT-855..KT-892`, gồm `865b/866b/880b`: 34 DONE, 2 READY (`KT-880`/`KT-872`),
-0 REVIEW, 5 BLOCKED; toàn sổ 134 hàng — 126 DONE, 2 READY, 0 REVIEW, 6 BLOCKED gồm `KT-732`); nhu cầu kernel:
-[`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`); quyết định:
-[`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
-**Tiến độ 2026-12-20 (`D2-395`):** **M0 ĐẠT** — baseline `KT-855`, ADR `KT-877`, threat model `KT-864`,
-bridge `KT-869`, spike `KT-878` (stock không lắp → hướng A), Web generic `KT-860`, `KT-856` DONE.
-**M1 ĐẠT** — 8 task `KT-858/866/871/879/881/882/884/885` DONE; T2 Đợt 0 **118/118 PASS `@94808892`**;
-**nightly --core 3/3 PASS `@38b54684`**; **nightly --soak 7/7 PASS `@ad1de18e`** (cùng
-`inputs=1da7be5802df77dc`). **`KT-887` DONE — NO-GO `DM-21` nguyên trạng**; **`D2-395` chọn `A2→A1`**
-→ `KT-891`/`KT-892` DONE (A2: stack đỉnh @160 tạm **28.312 B** ≤49.152; 0 đổi `smp.rs`/asm/linker) →
-**`KT-888` DONE** (`DM-21`, `7e79df11`: `MAX_INIT_PAGES` profile-gated **160** (`profile-general`) /
-**96** (`product-all`), ratchet `<used>/<cap>` host-side; T2 118/118 + nightly core 3/3 `@ca53c497`,
-inputs `9f86e4fc655b12ef`). **`KT-865` DONE** (auth core, `2df67b20`) và **`KT-886` DONE** (`DM-20`,
-`1d65993f`: rig app CNode riêng slot 11 + `fault_ep`, 0 cap FS/net/GPU/input/console/Local/procsrv,
-không `spawn` chung; `app-rig` 18/18, `--fault` 19/19, T2+core `@b2424d22`). **`KT-883` DONE**
-(native renderer generic Role/Action, N cửa sổ, TextField node, fixture chung Web/Native; `152c2903`),
-**`KT-865b` DONE** (WS `/ws` không query, Bearer + `Sec-WebSocket-Protocol`, Web token bộ nhớ tab;
-`b3633922`), **`KT-866b` DONE** (audit head ngoài, boot tag CSPRNG, anchor host đơn điệu, CLI
-`audit-verify`; `1df6fdab`; QEMU 34/34) — **T2 118/118 + nightly core 3/3 `@8b765fb6`** (inputs
-`d7238b2c3849d7dc`). **`KT-867` DONE** (TLS edge host dev preview + loopback guard trước bind, guide
-`docs/guides/edge-tls-dev.md`, 0 byte ELF; TLS ngoài ELF), **`KT-889` DONE** (pin ViFastKey `71e1a68`
-+ tag `v0.1.3-kt885-no-std-slim` đã push; vendor `vfk-core`+`vi-syllable` + `arrayvec` 0.7.8 path-dep;
-conformance 10404/10404; probe ELF **108/160**, ảnh mặc định 0 delta), **`KT-870` DONE** (appbr +
-`Actor::App`, subtree/quota/lifecycle/timeout 50 tick, tự gỡ subtree/focus/preedit/session/pending,
-audit fail-closed; host proto 37/gateway-core 108/uigw 149/guest 56; QEMU `kt870-app-subtree` 18/18;
-ELF **119/160** +17 trang; `id_count=2×max_nodes` lead chấp nhận) — **T2 118/118 PASS `@8a0d0d4dd`**
-(một lượt; wall 1685187 ms; inputs `2a8782ca788ff6ac`, kernel-inputs `e1412c4c630137f2`, dirty=0;
-count=755; `kt867-870-889-t2-pass-20261220.log`) + **nightly --core 3/3 PASS `@7437dfcb0`** (L1 569 s,
-Miri 772 s, đột biến 2927 s; cùng inputs; lượt 1 FAIL `mut-no-netsrv` do `tools/mutants.py` thiếu
-`vendor/` trong bản sao — đã sửa `7437dfcb0` + chạy lại PASS, `kt867-870-889-tich-hop-20261220.md` §4).
-**`termsrv_desktop.elf` 119/160** (381.448 B; sha `5a2ada90…`; M3 ≤140 còn 21, M4 ≤148; M2 ≤115 ĐẠT
-trước đó). **READY**: `KT-880` (IME Telex/VNI Terminal/Editor native), `KT-872` (app ngoài mẫu process
-riêng + IPC + crash isolation); `KT-873` chờ `KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`; `KT-874`
-chờ `KT-865b/866b/873/880b`; `KT-875`/`KT-876` chờ chuỗi trước. `KT-863`/`KT-890`/`KT-861` DONE;
-B/C/D/E không phải hướng chính. Nợ: KT-870 chưa nối IPC app-process→gateway (KT-872); edge dev-only;
-host dev `role=local` loopback ngoài sản phẩm (KT-874); 2 check trần trang cũ 96/96 ngoài T2 đã cập
-nhật cap 160 (log `kt888-cap160-20261220/`).
+`KT-855..KT-892`, gồm `865b/866b/880b`: 36 DONE, 2 READY (`KT-873`/`KT-880b`), 0 REVIEW, 3 BLOCKED
+(`KT-874`/`KT-875`/`KT-876`); toàn sổ 134 hàng — 128 DONE, 2 READY, 0 REVIEW, 4 BLOCKED gồm `KT-732`);
+nhu cầu kernel: [`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`);
+quyết định: [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng
+lịch/tuần/ngày.** **Tiến độ 2026-12-20/21 (`D2-395`):** **M0 ĐẠT**; **M1 ĐẠT** (8 task
+`KT-858/866/871/879/881/882/884/885`; T2 118/118 `@94808892`, nightly core 3/3 `@38b54684`, soak 7/7
+`@ad1de18e`, inputs `1da7be5802df77dc`). **`KT-887` DONE — NO-GO `DM-21` nguyên trạng**;
+**`D2-395` chọn A2→A1** → `KT-891`/`KT-892` DONE (stack đỉnh @160 tạm 28.312 B ≤49.152; 0 đổi
+`smp.rs`/asm/linker) → **`KT-888` DONE** (`DM-21`, cap 160/96 + ratchet host-side; T2 118/118 + nightly
+3/3 `@ca53c497`, inputs `9f86e4fc655b12ef`). **`KT-865` DONE** (auth core, `2df67b20`), **`KT-886`
+DONE** (`DM-20`, `1d65993f`, rig app CNode riêng slot 11 + `fault_ep`; app-rig 18/18, `--fault` 19/19),
+**`KT-883` DONE** (native renderer generic, N cửa sổ, TextField node; `152c2903`), **`KT-865b` DONE**
+(WS `/ws` không query, Bearer + subprotocol, Web token bộ nhớ tab; `b3633922`), **`KT-866b` DONE**
+(head ngoài, boot tag CSPRNG, anchor host đơn điệu, `audit-verify`; `1df6fdab`; QEMU 34/34) — T2 118/118
++ nightly core 3/3 `@8b765fb6` (inputs `d7238b2c3849d7dc`). **`KT-867` DONE** (TLS edge host dev
+preview + loopback guard trước bind; guide `docs/guides/edge-tls-dev.md`; 0 byte ELF), **`KT-889`
+DONE** (pin ViFastKey `71e1a68` + tag `v0.1.3-kt885-no-std-slim`; vendor `vfk-core`+`vi-syllable` +
+`arrayvec` 0.7.8 path-dep; conformance 10404/10404; probe ELF 108/160, ảnh mặc định 0 delta), **`KT-870`
+DONE** (appbr + `Actor::App`, subtree/quota/lifecycle/timeout 50 tick, tự gỡ subtree/focus/preedit/
+session/pending, audit fail-closed; host proto 37/gateway-core 108/uigw 149/guest 56; QEMU 18/18;
+ELF 119/160 +17 trang; `id_count=2×max_nodes`) — T2 118/118 `@8a0d0d4dd` + nightly core 3/3
+`@7437dfcb0` (inputs `2a8782ca788ff6ac`; sửa infra `mutants.py` chép `vendor/` sau lượt fail
+`mut-no-netsrv`). **`KT-880` DONE** (IME Telex/VNI native Terminal/Editor; `Alt+I` Off→Telex→VNI→Off;
+preedit/commit/sửa từ; gating Password/URL/Number ở service+host; host 11/11; QEMU `kt880-ime.sh`
+21/21; `desktop-sync` 16/16 sau sửa marker idle chỉ in khi không input; ELF nhánh 126/160, probe
+127/160), **`KT-872` DONE** (app ngoài mẫu process riêng `app-rig-kt872*` SDK Elm + `app_bridge` 3 cap
+bridge 49/50/51 + Frame 4 KiB; normal **35/35**, `--fault` **31/31**; app-rig 18/18 + fault 19/19;
+policy Agent +`go`/`sleep`; `STACK_PAGES=6`; TCB app `PS_REPLY` feature-only; app heap 96 KiB; bỏ
+self-test + stub IME ZST ở ảnh kt872; feature ELF 118/160) — **T2 118/118 PASS lần 2 `@db22f0849`**
+(lần 1 đỏ oan L0 host `static_host` T-INFRA flake; chạy riêng 3/3 xanh; wall 1674154 ms; inputs
+`adc3f46fba33a29b`, kernel-inputs `8d1e70a23d5e50a6`, dirty=0; count=760; check PASS 183718 ms).
+**`termsrv_desktop.elf` 129/160** (422.408 B; sha `d99675cfcc1bce85e70e2dae5dec275336aaf8afc2c5678a038542b764ba4719`;
+M3 ≤140 còn 11, M4 ≤148). **Nightly --core/soak đợt 4 hoãn về đợt release `KT-875`**. **READY**:
+`KT-873` (Files/Processes/Editor/Notes trên SDK; IME Editor), `KT-880b` (native TextField + Web
+boundary); `KT-874` chờ `KT-865b/866b/873/880b`; `KT-875` chờ
+`KT-858/861/863/867/868/872/874/881/880b`; `KT-876` chờ `KT-875`. `KT-863`/`KT-890`/`KT-861` DONE;
+B/C/D/E không phải hướng chính; nợ: ảnh gộp IME+app chưa vừa heap termsrv 64 KiB; freelist KT-862
+phiên 2; Password/URL/Number chưa có ô native; 2 check trần trang cũ 96/96 đã cập nhật cap 160
+(`kt888-cap160-20261220/`).
 **Mục tiêu sản phẩm:** bản dùng được cho một người dùng trên QEMU — Web + Native + Agent trên cùng cây
 ngữ nghĩa, **gõ tiếng Việt tối thiểu (ViFastKey Telex/VNI) trong Terminal/Editor/native TextField**,
 Agent có token/scope/Confirm/audit, tái lập sau reboot, app SDK Rust + Elm-style tối thiểu, release

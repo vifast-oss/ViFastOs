@@ -5,64 +5,54 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-20 19:55 JST)
+## Trạng thái (2026-12-20 23:38 JST)
 
-- **M1 ĐẠT** — T2 Đợt 0 118/118 `@94808892` + nightly core 3/3 `@38b54684` + soak 7/7 `@ad1de18e`
-  cùng inputs `1da7be5802df77dc`. 8 task M1 (`KT-858/866/871/879/881/882/884/885`) **DONE**.
-- **Kế hoạch v0.1.3** (`D2-395`, `agent/JOURNAL/v0.1-ke-hoach-20261219.md`): **41 task** v0.1
-  (`KT-855..KT-892`, gồm `865b/866b/880b`): **34 DONE, 2 READY (`KT-880`/`KT-872`), 0 REVIEW, 5 BLOCKED**
-  (`KT-873`/`KT-874`/`KT-875`/`KT-876`/`KT-880b`); toàn sổ **134 hàng — 126 DONE, 2 READY, 0 REVIEW,
-  6 BLOCKED** (`KT-732` + 5 v0.1). Luôn đọc `QUEUE.md`.
-- **KT-867 DONE — TLS edge host + loopback guard (v0.1-12)**: code `ce9fb088`, journal `kt867-tls-edge-20261220.md`.
-  `net_guard.rs` chặn non-loopback trước bind (static/serve/hub/relay dev); `tools/uigw-edge.py` (Python3
-  stdlib TLS1.2+, HTTPS/WSS dev preview, forward byte, không sửa/log token, không quyết actor/scope/
-  Confirm/audit, không ghi anchor, chỉ bind non-loopback khi có cert); guide `docs/guides/edge-tls-dev.md`
-  + trust model `05` §2.7/§4; bind guard 6/6, unit 3/3, edge 26/26, QEMU `kt867-tls-edge.sh` 16/16;
-  regression guest-direct-web 8/8, actor-roles 6/6, kt865-auth 15/15; check PASS 285158 ms; 0 byte
-  user/kernel/lib/Cargo (TLS ngoài ELF); 0 unsafe/dep mới; nợ edge dev-only, hosted dev còn role=local
-  loopback (ngoài sản phẩm).
-- **KT-889 DONE — vendor/pin ViFastKey (v0.1-37)**: code `08b9c651`, journal `kt889-vifastkey-vendor-20261220.md`.
-  Upstream push nhánh `kt885-no-std-slim` @ `71e1a687` + tag annotated `v0.1.3-kt885-no-std-slim` (object
-  `7efa2ed7`, ls-remote xác nhận); vendor `lib/vifastkey/{vfk-core,vi-syllable}` + `vendor/arrayvec` 0.7.8
-  path-dep (byte-identical crates.io, MIT/Apache; lý do `check-wake-depinfo`/R5; 0 registry dep,
-  Cargo.lock root path, THIRD-PARTY 27 gói nội bộ, deny/.cargo config giữ nguyên); conformance
-  **10404/10404** (telex 5252, vni 5152; transform+composer); feature `vfk-probe`: ELF **108/160**
-  (336.392 B, sha `3fada7a2…`, base 102 +6 trang), desktop.sh 21/21, marker `vfk: probe pin=71e1a68
-  vectors=6/6 composer=1 heap=0/65536 delta=0`; ảnh mặc định trùng byte base; rules PASS, check PASS
-  182314 ms; nợ engine chưa nối UI (KT-880), `arrayvec` vendor ngoài SCAN_DIRS chứa unsafe upstream
-  (dependency bên thứ ba, lead chấp nhận), chưa đo aarch64/x86_64.
-- **KT-870 DONE — app subtree/lifecycle (v0.1-15)**: code `491fea2c`, journal `kt870-gateway-subtree-20261220.md`.
-  `appbr` user-space + `Actor::App(u32)` tag 3 append-only (golden +3 vector `ev-app-*`; e2e 16→19);
-  `app.rs`: subtree scope, quota 16 node/4096 B/30 patch/12 s/pending 8/dedupe 16, 1 app sống, heartbeat
-  + timeout 50 tick, gỡ subtree/focus/preedit/session/pending, cross-subtree & Confirm/System chặn,
-  audit fail-closed (REJECT_CODES +23 mã → 38), không panic; `app_selftest.rs` in-process + RNG slot
-  49/50/51→54/55/56; +9 dòng watch-list `build_desktop.rs` (0 kernel runtime); host proto 37, gateway-core
-  108, uigw 149, guest 56; QEMU kt870-app-subtree **18/18**, desktop 21/21, app-rig 18, kt866b 34/34,
-  rng 18/18, sync 16/16, guest-direct-web 8/8, actor-roles 6/6, kt865-auth 15/15 (T-INFRA retry); check
-  PASS 173784 ms; ELF **119/160** (+17 trang; 381.448 B; merge sha `5a2ada90…`); lead chấp nhận
-  `id_count=2×max_nodes`; nợ chưa nối IPC app-process→gateway (KT-872), 1 app, phụ thuộc bố cục slot.
-- **T2 + nightly**: check PASS 211204 ms; T2 **118/118 PASS** một lượt `@8a0d0d4dd` (`kt867-870-889-t2-pass-20261220.log`;
-  wall 1685187 ms; inputs `2a8782ca788ff6ac`, kernel-inputs `e1412c4c630137f2`, dirty=0; count 755);
-  nightly --core lần 1 FAIL `mut-no-netsrv` do `tools/mutants.py` không chép `vendor/` (path-dep
-  `arrayvec` KT-889) — sửa `7437dfcb0` (thêm `vendor` vào `COPY_ENTRIES`, không đổi build-inputs), chạy
-  lại **PASS 3/3** `@7437dfcb0` (`kt867-870-889-core-20261220.log`; L1 569 s, Miri 772 s, đột biến 2927 s;
-  41/41 KILLED; `nightly-20261220-094031-7437dfcb0`); bằng chứng fail giữ trong
-  `kt867-870-889-tich-hop-20261220/nightly-fail-…`. T2 evidence neo `@8a0d0d4dd` cùng inputs.
-- **ELF**: `termsrv_desktop.elf` **119/160** (381.448 B; sha `5a2ada90…`; còn 41 trang; M3 ≤140 còn 21;
-  M4 ≤148; M2 ≤115 đã đạt trước KT-870); probe `vfk-probe` 108/160 (base KT-889).
-- **Chờ/khóa**: READY `KT-880` (IME Telex/VNI Terminal/Editor native), `KT-872` (app ngoài mẫu process
-  riêng + IPC + crash isolation); `KT-873` chờ `KT-872/880/884`; `KT-874` chờ `KT-865b/866b/873/880b`;
-  `KT-875` chờ `KT-858/861/863/867/868/872/874/881/880b`; `KT-876` chờ `KT-875`; `KT-880b` chờ
-  `KT-880/883/859`; `KT-732` BLOCKED; `KT-848` chờ K5′; `DM-17`/`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`
-  đóng; `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: giao `KT-880` + `KT-872` song song → merge + T2/nightly → `KT-880b` + `KT-873` →
-  `KT-874` (docs/workflow) → `KT-875` (release v0.1.0) → `KT-876` (ViScript Go/No-Go).
-- **Bằng chứng neo**: `kt867-870-889-t2-pass-20261220.log`, `kt867-870-889-core-20261220.log`,
-  `kt867-870-889-check-20261220.log`, `kt867-870-889-tich-hop-20261220.md`, `kt867-tls-edge-20261220.md`,
-  `kt889-vifastkey-vendor-20261220.md`, `kt870-gateway-subtree-20261220.md`, `kt888-cap160-20261220/`;
-  T2 @8a0d0d4dd + core @7437dfcb0 (inputs `2a8782ca788ff6ac`); trước đó KT-883/865b/866b @8b765fb6
-  (inputs `d7238b2c3849d7dc`); KT-865/886 @b2424d22; KT-888 @ca53c497; KT-892 @d60e0e3c/@c0ebaaa0;
-  M1 @94808892/@38b54684/@ad1de18e; `nightly/nightly-20261220-094031-7437dfcb0/`.
+- **M1 ĐẠT**. **Kế hoạch v0.1.3** (`D2-395`): **41 task v0.1**: **36 DONE, 2 READY (`KT-873`/`KT-880b`),
+  0 REVIEW, 3 BLOCKED** (`KT-874`/`KT-875`/`KT-876`); toàn sổ **134 hàng — 128 DONE, 2 READY,
+  0 REVIEW, 4 BLOCKED** (`KT-732` + 3 v0.1). Luôn đọc `QUEUE.md`.
+- **KT-880 DONE — IME Telex/VNI native Terminal/Editor (v0.1-25)**: code `246a28e51`, merge
+  `592745f45`, sửa merge `3585c9cd3`/`db22f0849`; journal `kt880-ime-terminal-editor-20261220.md`.
+  `user/uigw/src/ime.rs` (`ImeService` + `ViFastKeyEngine` vendored; `Alt+I` vòng Off→Telex→VNI→Off;
+  preedit ≤128 B/≤24 phím; gating `FieldKind::compose`), `tests/ime.rs` 11, `desktop_ime.rs` nối
+  Terminal/Editor; log chỉ len/dseq/heap; host 11/11, gpusrv 30+26; QEMU `kt880-ime.sh` **21/21**
+  (Telex+VNI `tiếng Việt`, shell thật, sửa từ, toggle Off ASCII, heap 25320/65536 ổn định, audit
+  không nội dung, 0 panic; probe marker giữ); regression desktop 21/21, editor 15/15, kt870 18/18,
+  app-rig 18/18, kt865-auth 15/15, guest-direct-web 8/8; `desktop-sync` 15/16 do marker `idle tick`
+  chen echo UART ⇒ sửa chẩn đoán chỉ in khi `input_bytes` không đổi (base 16/16, sau sửa 16/16);
+  check PASS 289969 ms; ELF nhánh 126/160 (410120 B sha `36096b2a…`), probe 127/160; nợ
+  Password/URL/Number chỉ service+host; Replace chỉ fake engine; không lưu log đỏ-trước.
+- **KT-872 DONE — app ngoài mẫu process riêng (v0.1-17)**: code `33291df0a`, merge `badf8738f`,
+  sửa merge `db22f0849`; journal `kt872-sample-app-20261220.md`. Feature `app-rig-kt872`/`-fault`;
+  app SDK Elm `kt872_app.rs` (manifest `kt872-sample`, 4 node, TextField, `go`/`sleep`, heartbeat
+  500 ms); `app_bridge.rs` 3 cap bridge 49/50/51 + Frame 4 KiB; `proc_app.rs` STACK_PAGES=6;
+  `proc_ev.rs` TCB app vào `PS_REPLY` chỉ feature; `policy.rs` Agent +`go`/`sleep`; app heap 96 KiB.
+  QEMU normal **35/35** (Web/Native/Agent cùng cây, Processes pid thật, go ⇒ Upsert Count:1 +
+  TextField, sleep ⇒ timeout 50 tick teardown, relaunch instance=2 root=30 id≠10, audit records=12
+  sạch), `--fault` **31/31** (fault_ep code 139, gateway không panic, shell/WS sống, audit 4 sạch);
+  app-rig 18/18 + fault 19/19; check 191183 ms (nhánh) / 183718 ms (merge); ELF feature 118/160
+  (377352 B sha `7637e7d5…`), app ELF 45408 B; nợ freelist KT-862 phiên 2, ảnh gộp IME+app chưa
+  vừa heap termsrv 64 KiB (stub IME ZST + tắt self-test ở ảnh kt872).
+- **Merge cycle4**: 2 xung đột nội dung `desktop.rs`/`main.rs` (giữ cả `ime` + `app_bridge`);
+  clippy `idle_input_bytes` cfg(desktop_gpu); relaunch fail trên merge do `ImeState` inline ~160 B
+  làm free-list termsrv 64 KiB phân mảnh (`alloc fail 2304 used=43088/65536`) ⇒ stub ZST cho ảnh
+  `app-rig-kt872` (`db22f0849`), ảnh thường/app-rig giữ IME thật; KT-872 normal/fault và KT-880
+  harness trên merge: 35/35, 31/31, 21/21.
+- **Cổng**: check PASS 183718 ms; **T2 118/118 PASS** lần 2 `@db22f0849` (`kt880-872-t2-pass-20261220.log`;
+  wall 1674154 ms; inputs `adc3f46fba33a29b`, kernel-inputs `8d1e70a23d5e50a6`, dirty=0; count=760);
+  lần 1 đỏ oan L0 host `static_host` (`Connection reset by peer`; chạy riêng PASS 3/3 0,46 s) ⇒
+  T-INFRA flake, giữ log. **Nightly --core/soak đợt 4 hoãn về đợt release KT-875**.
+- **ELF**: `termsrv_desktop.elf` merge default **129/160** (422.408 B; sha
+  `d99675cfcc1bce85e70e2dae5dec275336aaf8afc2c5678a038542b764ba4719`; KT-880 +7, KT-872 +3; còn 11
+  trang tới M3 ≤140; M4 ≤148; probe `vfk-probe` 127/160).
+- **Chờ/khóa**: READY `KT-873` (Files/Processes/Editor/Notes trên SDK; IME Editor), `KT-880b` (native
+  TextField + Web boundary); `KT-874` chờ `KT-865b/866b/873/880b`; `KT-875` chờ
+  `KT-858/861/863/867/868/872/874/881/880b`; `KT-876` chờ `KT-875`; `KT-732` BLOCKED; `KT-848` chờ K5′.
+- **Bước kế tiếp**: đợt 5 `KT-880b` + `KT-873` song song (giữ ELF tổng ≤140 nếu được; trần 160) →
+  merge/check/T2 → `KT-874` (docs/workflow) → `KT-875` (release: T2 + nightly core + soak 7/7,
+  tag `v0.1.0`) → `KT-876` (ViScript Go/No-Go).
+- **Bằng chứng neo**: `kt880-872-t2-pass-20261220.log`, `kt880-872-check-20261220.log`,
+  `kt880-872-tich-hop-20261220.md` + thư mục; `kt880-ime-terminal-editor-20261220.md`,
+  `kt872-sample-app-20261220.md`; trước đó `kt867-870-889-*` @8a0d0d4dd/7437dfcb0; `nightly-20261220-094031-7437dfcb0/`.
 
 ## Điểm vào & lệnh hay dùng
 
