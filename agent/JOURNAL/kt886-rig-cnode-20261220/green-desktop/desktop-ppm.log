@@ -1,0 +1,23 @@
+ok 1 - desktop_ppm: kích thước 640×480 (đúng 640×480)
+ok 2 - desktop_ppm: bảng màu đóng: 9 màu, 0 màu lạ
+ok 3 - desktop_ppm: panel 0: nền thân COLOR_WIN ở góc trong
+ok 4 - desktop_ppm: panel 0: có viền (EDGE/FOCUS)
+ok 5 - desktop_ppm: panel 0: không focus ⇒ viền mỏng, trong là COLOR_WIN
+ok 6 - desktop_ppm: panel 1: nền thân COLOR_WIN ở góc trong
+ok 7 - desktop_ppm: panel 1: có viền (EDGE/FOCUS)
+ok 8 - desktop_ppm: panel 2: nền thân COLOR_WIN ở góc trong
+ok 9 - desktop_ppm: panel 2: có viền (EDGE/FOCUS)
+ok 10 - desktop_ppm: panel 2: không focus ⇒ viền mỏng, trong là COLOR_WIN
+ok 11 - desktop_ppm: đúng một panel focus (focus=[1])
+ok 12 - desktop_ppm: panel 0: tiêu đề cửa sổ có mực chữ trắng (648 px)
+ok 13 - desktop_ppm: panel 1: tiêu đề cửa sổ có mực chữ trắng (384 px)
+ok 14 - desktop_ppm: panel 2: tiêu đề cửa sổ có mực chữ trắng (716 px)
+ok 15 - desktop_ppm: panel Terminal: có mực chữ shell (15196 px)
+ok 16 - desktop_ppm: panel Files: có mực chữ hàng mục (776 px)
+ok 17 - desktop_ppm: panel Files: có nền mục đang chọn COLOR_EDGE (2808 px)
+ok 18 - desktop_ppm: thanh tiêu đề trên có chữ tiêu đề (1312 px)
+ok 19 - desktop_ppm: status bar có nền COLOR_STATUS_BG
+ok 20 - desktop_ppm: status bar có chữ trạng thái (1244 px)
+ok 21 - desktop_ppm: lề ngoài panel là nền BG sạch
+ok 22 - desktop_ppm: khe giữa hai panel trên là nền BG sạch
+# desktop_ppm: 22 kiểm, 0 đỏ — /Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/green-desktop/desktop.ppm

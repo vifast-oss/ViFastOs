@@ -32,8 +32,15 @@
 # `# term: desktop=0 stage=…`, và `shell` vẫn chạy + trả lời lệnh qua UART như ảnh
 # `product-general` — desktop hỏng **không** được kéo sập đường serial.
 #
+# # **`KT-886`** (DM-20) — app **rig CNode riêng** (feature `app-rig`, ảnh build
+# `product-desktop,app-rig`): thêm 5 phép kiểm dương (kernel in `# product app: rig=1 …`,
+# 3 cap bridge copy sang cnode `termsrv` ô 49/50/51, app `probe slots=19 present=0`, app dùng
+# cap được phép, app exit code=0 qua `fault_ep`) và 1 phép kiểm âm (serial-only vẫn
+# `present=0`). Tổng **21** phép kiểm TAP (15 cũ + 6 `KT-886`); ảnh **không** bật `app-rig`
+# giữ nguyên hành vi/log của các ca cũ.
+#
 # Dùng:
-#   bash test/boot/desktop.sh                    # build ảnh + 2 lần boot QEMU
+#   bash test/boot/desktop.sh                    # build ảnh product-desktop,app-rig + 2 lần boot
 #   KT829_SKIP_BUILD=1 bash test/boot/desktop.sh # dùng ảnh đã build ở target dir
 set -u
 
@@ -99,9 +106,12 @@ build_image() {
     if [ "${KT829_SKIP_BUILD:-0}" = 1 ] && [ -f "$IMAGE" ]; then
         return 0
     fi
+    # **`KT-886`** (`DM-20`, T2 bước 55) — gắn ca rig app **CNode riêng** vào harness desktop
+    # hiện có (0 bước T2 mới): ảnh riêng `product-desktop,app-rig` (feature ngoài `product-desktop`
+    # để 19 harness desktop khác giữ nguyên ảnh/ca). Các phép kiểm app nằm ở cuối `main`.
     (cd "$V2_ROOT/kernel" &&
         cargo build -p vifast-kbin-riscv64 --target "$TARGET" --release \
-            --features product-desktop) >"$LOGDIR/image-build.log" 2>&1 ||
+            --features product-desktop,app-rig) >"$LOGDIR/image-build.log" 2>&1 ||
         die "build ảnh product-desktop FAIL (xem $LOGDIR/image-build.log)"
 }
 
@@ -323,6 +333,19 @@ main() {
     has "$POS_LOG" 'desktop: select panel=Files index=1$'; tap $? "KT-830: Down chọn mục 1 trong panel Files"
     has "$POS_LOG" 'desktop: confirm=open panel=Files index=1$'; tap $? "KT-830: Ret mở Confirm cho mục đã chọn"
     has "$POS_LOG" 'desktop: confirm=ok panel=Files index=1$'; tap $? "KT-830: Ret lần hai chấp nhận Confirm"
+    # **`KT-886`** (`DM-20`) — rig app CNode riêng: kernel in dòng rig (slot 11, caps_ok=1,
+    # root_used không đổi), app dò 19 ô cấm `present=0`, dùng được cap bridge/Frame/VSpace, thoát
+    # code=0. Thiếu ảnh rig (mã cũ) ⇒ 4 phép kiểm này ĐỎ (đỏ-trước trên base).
+    has "$POS_LOG" '^# product app: rig=1 slot=11 max=12 .*caps_ok=1 root_used=[0-9][0-9]*->[0-9][0-9]* .*check=1$'
+    tap $? "KT-886: kernel dựng rig app CNode riêng ô 11 (caps_ok=1, check=1)"
+    has "$POS_LOG" '^# product app: bridge copy ok=1 termsrv=[0-9][0-9]* req=49 evt=50 frame=51$'
+    tap $? "KT-886: 3 cap bridge copy sang cnode termsrv ô 49/50/51 (cho KT-870)"
+    has "$POS_LOG" '^# app: probe slots=19 present=0$'
+    tap $? "KT-886: app không có cap FS/net/GPU/input/console/Local/procsrv (probe present=0)"
+    has "$POS_LOG" '^# app: caps req=0 evt=14 frame=0 vspace=18 pa=0x[0-9a-f][0-9a-f]*$'
+    tap $? "KT-886: app dùng được cap tối thiểu (req/evt/Frame/VSpace)"
+    has "$POS_LOG" '^# product app exit: pid=[0-9][0-9]* stop=exit code=0$'
+    tap $? "KT-886: app thoát sạch code=0 qua rig (không dùng spawn chung)"
     if [ "$pos_rc" = 0 ] && [ -f "$SHOT" ]; then
         "$PYTHON" "$HERE/desktop_ppm.py" "$SHOT" >"$LOGDIR/desktop-ppm.log" 2>&1
         tap $? "screendump PPM đạt kiểm cấu trúc desktop_ppm.py (bảng màu UI đóng, 3 panel, focus, mực chữ)"
@@ -336,6 +359,7 @@ main() {
     has "$NEG_LOG" '^# term: desktop=0'; tap $? "termsrv rút về serial-only có tên (desktop=0)"
     if has "$NEG_LOG" '^# term: desktop=1'; then tap 1 "không giả báo desktop=1 khi vắng thiết bị"; else tap 0 "không giả báo desktop=1 khi vắng thiết bị"; fi
     has "$NEG_LOG" '^# shell: echo term-ok$'; tap $? "shell vẫn chạy và trả lời lệnh qua UART khi vắng thiết bị đồ hoạ"
+    has "$NEG_LOG" '^# app: probe slots=19 present=0$'; tap $? "KT-886: ca âm (serial-only) app vẫn cô lập present=0"
     [ "$neg_rc" = 0 ]; tap $? "boot âm hoàn tất trong trần thời gian (không treo)"
     echo "1..$CHECKS"
     if [ "$FAILS" -gt 0 ]; then

@@ -1,0 +1,10 @@
+# app-rig.sh logdir=/Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/red-old-legacy fault=0 legacy=1
+ok 1 - boot product-general (base, chưa có rig) lên shell>
+ok 2 - NHÂN CHỨNG: spawn (cùng root CNode) ⇒ app thấy cap ngoài (present=17)
+ok 3 - NHÂN CHỨNG: thấy cap FS ở ô 7 (leak slot=7)
+ok 4 - NHÂN CHỨNG: thấy cap net ở ô 45 (leak slot=45)
+ok 5 - NHÂN CHỨNG: thấy Untyped ô 0 (leak slot=0 err=2)
+ok 6 - NHÂN CHỨNG: thấy PS/procsrv ô 5 (leak slot=5)
+ok 7 - legacy: 0 PANIC
+# app-rig.sh: legacy witness log=/Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/red-old-legacy/legacy-spawn.log
+# app-rig.sh: checks=7 fails=0 logdir=/Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/red-old-legacy

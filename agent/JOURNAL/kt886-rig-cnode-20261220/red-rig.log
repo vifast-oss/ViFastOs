@@ -1,0 +1,18 @@
+# app-rig.sh logdir=/Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/red-rig fault=0 legacy=0
+ok 1 - boot ảnh product-desktop,app-rig lên shell> (exit)
+not ok 2 - kernel in dòng rig app CNode riêng (slot 11, caps_ok=1, check=1) (thiếu /^# product app: rig=1 slot=11 max=12 .*caps_ok=1 root_used=[0-9]+->[0-9]+ .*check=1$/ trong rig.log)
+not ok 3 - app in '# app: up' (thiếu /^# app: up$/ trong rig.log)
+not ok 4 - app dò 19 ô cấm: present=0 (không FS/net/GPU/input/console/Local/procsrv) (thiếu /^# app: probe slots=19 present=0$/ trong rig.log)
+ok 5 - app không in dòng leak nào
+not ok 6 - app dùng được cap bridge/Frame/VSpace được phép (thiếu /^# app: caps req=0 evt=14 frame=0 vspace=18 pa=0x[0-9a-f]+$/ trong rig.log)
+not ok 7 - app heartbeat qua 3 lượt Yield (thiếu /^# app: heartbeat n=3$/ trong rig.log)
+not ok 8 - app thoát sạch: exit code=0 (kernel báo stop=exit) (thiếu /^# product app exit: pid=[0-9]+ stop=exit code=0$/ trong rig.log)
+not ok 9 - không đọc được pid app từ '# product app exit:'
+not ok 10 - không đọc được root_used trước/sau từ dòng rig
+ok 11 - shell còn sống sau app (exit): echo after
+ok 12 - halt sạch: shell_exit=0
+ok 13 - không vượt hằng: untypeds=7/16 mappings_peak=198/1024 endpoints_cap=32
+ok 14 - log: 0 dòng PANIC
+ok 15 - log: 0 'not ok'
+# app-rig.sh: mode=exit pid=none log=/Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/red-rig/rig.log
+# app-rig.sh: checks=15 fails=8 logdir=/Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/red-rig

@@ -1,0 +1,23 @@
+TAP version 13
+ok 1 kernel gán BAR gpu+bàn phím (desktop gpu=open input=open)
+ok 2 termsrv desktop tự báo cáo desktop=1 (U-mode mở được GPU+bàn phím)
+ok 3 phím đồ hoạ sendkey echo term-ok tới shell (qua termsrv term.get)
+ok 4 shell ls qua phím đồ hoạ trả lời danh sách FS
+ok 5 danh sách FS chứa tệp đã seed (hello.txt)
+ok 6 KT-830: Tab đổi focus sang panel Files (UiAction)
+ok 7 KT-830: Down chọn mục 1 trong panel Files
+ok 8 KT-830: Ret mở Confirm cho mục đã chọn
+ok 9 KT-830: Ret lần hai chấp nhận Confirm
+not ok 10 KT-886: kernel dựng rig app CNode riêng ô 11 (caps_ok=1, check=1)
+not ok 11 KT-886: app không có cap FS/net/GPU/input/console/Local/procsrv (probe present=0)
+not ok 12 KT-886: app dùng được cap tối thiểu (req/evt/Frame/VSpace)
+not ok 13 KT-886: app thoát sạch code=0 qua rig (không dùng spawn chung)
+ok 14 screendump PPM đạt kiểm cấu trúc desktop_ppm.py (bảng màu UI đóng, 3 panel, focus, mực chữ)
+ok 15 kernel báo gpu=nodev input=nodev khi vắng thiết bị
+ok 16 termsrv rút về serial-only có tên (desktop=0)
+ok 17 không giả báo desktop=1 khi vắng thiết bị
+ok 18 shell vẫn chạy và trả lời lệnh qua UART khi vắng thiết bị đồ hoạ
+not ok 19 KT-886: ca âm (serial-only) app vẫn cô lập present=0
+ok 20 boot âm hoàn tất trong trần thời gian (không treo)
+1..20
+# desktop.sh: 5/20 ca đỏ — log: /Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/red-desktop

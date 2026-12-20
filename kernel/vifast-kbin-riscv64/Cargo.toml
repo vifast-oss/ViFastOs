@@ -107,6 +107,13 @@ product-general = ["product-all", "profile-general", "iommu", "term-srv"]
 # và biến thể `termsrv_desktop.elf` của nó vẽ terminal đồ hoạ 80×24 sống từ `shell` (chi tiết ở
 # `proc_termsrv.rs`). Runner: `test/boot/desktop.sh`.
 product-desktop = ["product-general", "vifast-plat-riscv64/desktop"]
+# **`KT-886`** (`DM-20`, v0.1-31) — rig app **CNode riêng** (ô 11) + `fault_ep`, không dùng
+# `spawn` chung. **Ảnh/ca riêng** ngoài `product-desktop` (khuôn `fs-bridge`/`stack-probe`):
+# chỉ `test/boot/desktop.sh` (bước T2 55) và `test/boot/app-rig.sh` bật, nên ảnh sản phẩm và
+# 19 harness desktop khác giữ nguyên từng byte. `app-rig-fault` là biến thể tải
+# `app_fault.elf` (fault U-mode) để kiểm `fault_ep` báo đúng.
+app-rig = ["product-desktop"]
+app-rig-fault = ["app-rig"]
 # **`KT-892`** (`DM-21b`) — chẩn đoán **ngoài T2**, không default: watermark stack (`# stack:`) và
 # ca tràn guard (`stack-guard-probe`). Ảnh T2/ảnh không bật giữ nguyên mã/hành vi.
 stack-probe = ["vifast-plat-riscv64/stack-probe"]
