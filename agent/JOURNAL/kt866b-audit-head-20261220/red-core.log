@@ -1,0 +1,61 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt866b/lib/vifast-ui-proto)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt866b/lib/vifast-gateway-core)
+error[E0432]: unresolved import `vifast_gateway_core::audit_head`
+  --> lib/vifast-gateway-core/tests/kt866b_audit_head.rs:10:26
+   |
+10 | use vifast_gateway_core::audit_head::{
+   |                          ^^^^^^^^^^ could not find `audit_head` in `vifast_gateway_core`
+
+error[E0609]: no field `valid_end` on type `Recovery`
+   --> lib/vifast-gateway-core/tests/kt866b_audit_head.rs:226:20
+    |
+226 |     assert_eq!(rec.valid_end, bytes.len() as u64);
+    |                    ^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `file_len`, `valid_records`, `last_seq`, `next_seq`, `torn_tail` ... and 2 others
+
+error[E0609]: no field `valid_end` on type `Recovery`
+   --> lib/vifast-gateway-core/tests/kt866b_audit_head.rs:235:21
+    |
+235 |     assert_eq!(rec2.valid_end, bytes.len() as u64);
+    |                     ^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `file_len`, `valid_records`, `last_seq`, `next_seq`, `torn_tail` ... and 2 others
+
+error[E0609]: no field `valid_end` on type `Recovery`
+   --> lib/vifast-gateway-core/tests/kt866b_audit_head.rs:236:18
+    |
+236 |     assert!(rec2.valid_end < torn.len() as u64);
+    |                  ^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `file_len`, `valid_records`, `last_seq`, `next_seq`, `torn_tail` ... and 2 others
+
+error[E0609]: no field `valid_end` on type `Recovery`
+   --> lib/vifast-gateway-core/tests/kt866b_audit_head.rs:255:20
+    |
+255 |     assert_eq!(rec.valid_end, bytes.len() as u64);
+    |                    ^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `file_len`, `valid_records`, `last_seq`, `next_seq`, `torn_tail` ... and 2 others
+
+error[E0308]: mismatched types
+   --> lib/vifast-gateway-core/tests/kt866b_audit_head.rs:271:19
+    |
+271 |     hasher.update(GENESIS_HASH);
+    |            ------ ^^^^^^^^^^^^ expected `&[u8]`, found `[u8; 32]`
+    |            |
+    |            arguments to this method are incorrect
+    |
+note: method defined here
+   --> lib/vifast-gateway-core/src/sha256.rs:56:12
+    |
+ 56 |     pub fn update(&mut self, mut data: &[u8]) {
+    |            ^^^^^^
+help: consider borrowing here
+    |
+271 |     hasher.update(&GENESIS_HASH);
+    |                   +
+
+Some errors have detailed explanations: E0308, E0432, E0609.
+For more information about an error, try `rustc --explain E0308`.
+error: could not compile `vifast-gateway-core` (test "kt866b_audit_head") due to 6 previous errors

@@ -1,0 +1,50 @@
+# kt866b-audit-head.sh: image=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 sha256_16=d251a13c2aa92042 uigw=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/release/vifast-uigw
+TAP version 13
+# boot1: qemu pid=41803 pgid=41803 serial=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot1.log
+ok 1 boot1-ready (rng ok=1 + desktop=1 + UIGW ready + shell>)
+ok 2 boot1-head-truoc-ready (seq=0 hash=GENESIS len=0; head_line=174 < ready_line=176)
+ok 3 boot1-tab-durable-seq1-roi-head-seq1 (durable_line=194 < head_line=195)
+ok 4 boot1-down-durable-seq2-roi-head-seq2 (durable_line=201 < head_line=202)
+ok 5 boot1-head-format-va-thu-tu (count=3 seqs=0,1,2 tags=1)
+ok 6 boot1-marker-cu-giu-nguyen (audit-recover + audit-durable seq=1/2 + 0 audit-head-absent)
+ok 7 boot1-audit-log-host-get (size=149)
+# verify boot1-verify-init-anchor: rc=0 json={"status":"OK","records":2,"last_seq":2,"anchor_seq":0,"torn_tail":false,"corrupt":0,"unanchored_tail":false,"legacy":false,"tag_seen":true,"head_seq":2,"head_len":149,"anchor_updated":true}
+ok 8 boot1-verify-init-anchor (rc=0 status=OK)
+ok 9 boot1-verify-json-du-truong (records=2 last_seq=2 anchor_seq=0 tag_seen=true anchor_updated=true)
+# verify boot1-verify-lan-hai-ok: rc=0 json={"status":"OK","records":2,"last_seq":2,"anchor_seq":2,"torn_tail":false,"corrupt":0,"unanchored_tail":false,"legacy":false,"tag_seen":true,"head_seq":2,"head_len":149,"anchor_updated":true}
+ok 10 boot1-verify-lan-hai-ok (rc=0 status=OK)
+ok 11 boot1-verify-anchor-seq2 (anchor bền đọc lại)
+ok 12 boot1-tag-khong-co-trong-audit-log (len=64 hex+32B thô)
+ok 13 boot1-tag-32B-tho-khong-o-serial-khac (0 trong COBS/Event/native/log)
+ok 14 boot1-tag-chi-o-dong-audit-head-tren-serial
+ok 15 boot1-tag-khong-o-json-stderr-cli
+# verify boot1-tamper-payload-crc-dung: rc=2 json={"status":"TAMPER","records":1,"last_seq":1,"anchor_seq":2,"torn_tail":true,"corrupt":1,"unanchored_tail":false,"legacy":false,"tag_seen":true,"head_seq":2,"head_len":149,"anchor_updated":false}
+ok 16 boot1-tamper-payload-crc-dung (rc=2 status=TAMPER)
+ok 17 boot1-tamper-bao-corrupt=1
+# verify boot1-cat-duoi-truncated: rc=2 json={"status":"TRUNCATED","records":1,"last_seq":1,"anchor_seq":2,"torn_tail":false,"corrupt":0,"unanchored_tail":false,"legacy":false,"tag_seen":true,"head_seq":2,"head_len":149,"anchor_updated":false}
+ok 18 boot1-cat-duoi-truncated (rc=2 status=TRUNCATED)
+# verify boot1-duoi-cut-torn: rc=3 json={"status":"TORN","records":2,"last_seq":2,"anchor_seq":2,"torn_tail":true,"corrupt":0,"unanchored_tail":false,"legacy":false,"tag_seen":true,"head_seq":2,"head_len":149,"anchor_updated":false}
+ok 19 boot1-duoi-cut-torn (rc=3 status=TORN)
+ok 20 boot1-torn-tach-khoi-tamper (corrupt=0)
+ok 21 anchor-khong-doi-sau-verify-fail
+# boot2: host truncate /audit.log -> 73 byte (1 bản ghi)
+# boot2: qemu pid=42286 pgid=42286 serial=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot2.log
+ok 22 boot2-ready-sau-truncate (desktop + UIGW ready)
+ok 23 boot2-recover-1-va-head-seq1 (tag boot mới)
+ok 24 boot2-audit-log-host-get (size=73)
+# verify boot2-verify-rollback-anchor-cu: rc=2 json={"status":"ROLLBACK","records":1,"last_seq":1,"anchor_seq":2,"torn_tail":false,"corrupt":0,"unanchored_tail":false,"legacy":false,"tag_seen":true,"head_seq":1,"head_len":73,"anchor_updated":false}
+ok 25 boot2-verify-rollback-anchor-cu (rc=2 status=ROLLBACK)
+ok 26 boot2-rollback-json (anchor_seq=2 records=1 last_seq=1 tag_seen=true)
+ok 27 boot2-anchor-khong-bi-ghi-de-giam-seq
+ok 28 positive-both-boots-no-panic
+# bootneg: qemu pid=42428 pgid=42428 serial=agent/JOURNAL/kt866b-audit-head-20261220/qemu/negative.log
+ok 29 negative-ready-no-rng (rng nodev + desktop + shell>)
+ok 30 negative-fail-closed-khong-head (audit-head-absent err=no-rng; 0 audit-head v=1; audit-durable ok=1)
+ok 31 negative-audit-log-host-get (size=73)
+# verify negative-verify-no-head-no-anchor: rc=3 json={"status":"NO_ANCHOR","records":1,"last_seq":1,"anchor_seq":0,"torn_tail":false,"corrupt":0,"unanchored_tail":false,"legacy":false,"tag_seen":false,"head_seq":0,"head_len":0,"anchor_updated":false}
+ok 32 negative-verify-no-head-no-anchor (rc=3 status=NO_ANCHOR)
+ok 33 negative-json-tag_seen=false records=1
+ok 34 negative-no-panic
+# kt866b-audit-head.sh: logdir=agent/JOURNAL/kt866b-audit-head-20261220/qemu
+1..34
+# kt866b-audit-head.sh: 34/34 phép kiểm xanh

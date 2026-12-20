@@ -1,0 +1,6 @@
+# ELF termsrv_desktop.elf
+path=target-task/kt866b/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf
+size=307720
+sha256=92d6263bffe79f42a1dbb458b75c66557f5d8687fc08451e36d70a169572fd8c
+ratchet=101/160
+warning: vifast-kbin-riscv64@0.1.0: KT-888 ratchet termsrv_desktop.elf: 101/160 (PT_LOAD=93 stack=7 ipc=1)

@@ -1,0 +1,14 @@
+# Crypto API (KT-865) dùng bởi KT-866b
+core chain_hash:
+68:pub const CHAIN_DOMAIN: &[u8] = b"vifast-audit-chain-v1";
+263:    let mut hasher = crate::crypto::Sha256::new();
+264:    hasher.update(CHAIN_DOMAIN);
+verifier chain_hash:
+40:    decode_audit, recover, AuditRead, CHAIN_DOMAIN, FLAG_HASH_CHAIN, GENESIS_HASH, HEADER_LEN,
+42:use vifast_gateway_core::crypto::Sha256;
+146:    // **`KT-866b`** — dùng chung `vifast_gateway_core::crypto::Sha256` (KT-865), không tự viết
+148:    let mut hasher = Sha256::new();
+149:    hasher.update(CHAIN_DOMAIN);
+core test:
+17:use vifast_gateway_core::crypto::Sha256;
+HMAC: không dùng (tag pin + hash-chain §4.4; không thêm tag vào audit)

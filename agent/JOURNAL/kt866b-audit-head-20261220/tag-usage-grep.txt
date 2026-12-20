@@ -1,0 +1,19 @@
+# AUD-19: vị trí tag boot trong mã nguồn (chỉ TCB termsrv + marker serial + anchor/CLI host)
+user/programs/termsrv_qemu/termsrv_audit.rs:257:static HEAD_TAG: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+user/programs/termsrv_qemu/termsrv_audit.rs:258:static HEAD_TAG_SET: AtomicU32 = AtomicU32::new(0);
+user/programs/termsrv_qemu/termsrv_audit.rs:353:pub fn set_head_tag(tag: Option<[u8; 32]>) {
+user/programs/termsrv_qemu/termsrv_audit.rs:359:                HEAD_TAG[word].store(u64::from_le_bytes(chunk), Ordering::Relaxed);
+user/programs/termsrv_qemu/termsrv_audit.rs:361:            HEAD_TAG_SET.store(1, Ordering::Relaxed);
+user/programs/termsrv_qemu/termsrv_audit.rs:363:        None => HEAD_TAG_SET.store(0, Ordering::Relaxed),
+user/programs/termsrv_qemu/termsrv_audit.rs:368:    if HEAD_TAG_SET.load(Ordering::Relaxed) != 1 {
+user/programs/termsrv_qemu/termsrv_audit.rs:373:        let bytes = HEAD_TAG[word].load(Ordering::Relaxed).to_le_bytes();
+user/programs/termsrv_qemu/termsrv_audit.rs:381:pub fn emit_head(seq: u64, hash: &[u8; 32], len: u64) -> bool {
+user/programs/termsrv_qemu/termsrv_audit.rs:415:    set_head_tag(tag);
+user/programs/termsrv_qemu/desktop.rs:35:        let mut audit_tag: Option<[u8; 32]> = None;
+user/programs/termsrv_qemu/desktop.rs:43:                audit_tag = Some(tag);
+user/programs/termsrv_qemu/desktop.rs:294:        match termsrv_audit::attach_audit(&mut desktop.gw, mapped, audit_tag) {
+user/programs/termsrv_qemu/desktop.rs:304:                if !termsrv_audit::emit_head(
+user/programs/termsrv_qemu/desktop.rs:314:                let reason = if audit_tag.is_some() {
+user/programs/termsrv_qemu/desktop.rs:392:                termsrv_audit::emit_head(marker.seq, &marker.hash, marker.len);
+--- user/uigw/src/tools gateway/UI/Event/WS không thấy tag:
+user/uigw/src/audit_fs.rs:214:    /// marker `audit-head` (hash) sau `append` + `sync` thành công.

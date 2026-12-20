@@ -15,6 +15,7 @@
 
 extern crate alloc;
 
+pub mod audit_head;
 pub mod audit_store;
 pub mod auth;
 pub mod crypto;
@@ -27,10 +28,14 @@ mod policy_gate;
 mod sha256;
 pub mod store;
 
+pub use audit_head::{
+    extract_head, parse_head_line, write_head_marker, AuditHead, HeadMarker, HEAD_MARKER_MAX,
+    HEAD_MARKER_PREFIX,
+};
 pub use audit_store::{
     crc32, decode_audit, encode_audit, encode_audit_chained, recover, AuditRead, EncodeError,
-    Recovery, FLAG_HASH_CHAIN, FLAG_SUMMARY_TRUNCATED, GENESIS_HASH, HEADER_LEN, MAX_RECORD,
-    MAX_SUMMARY_BYTES,
+    Recovery, CHAIN_DOMAIN, FLAG_HASH_CHAIN, FLAG_SUMMARY_TRUNCATED, GENESIS_HASH, HEADER_LEN,
+    MAX_RECORD, MAX_SUMMARY_BYTES,
 };
 pub use auth::{
     token_hash, AuthError, AuthRegistry, ResolvedToken, TokenGrant, TokenProfile, TokenRecord,

@@ -1,0 +1,68 @@
+TAP version 13
+# desktop-delete-persist.sh: image=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# desktop-delete-persist.sh: fsutil=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/release/vifast-fsutil logdir=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist disk=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/disk.img
+# desktop-delete-persist.sh: boot_timeout=60s audit_timeout=20s quiet=2.0s
+# desktop-delete-persist.sh: seed MỘT lần: /hello.txt + /notes.txt; 2 boot cùng đĩa
+# check 1: seed_ok=1 disk=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/disk.img
+ok 1 - seed-disk-readback-hello-notes
+# boot1: qemu pid=56581 pgid=56581 serial=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/serial-boot1.log monitor=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/mon.56540.s1 t=0s
+# boot1: ready=1 t=1s (serial=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/serial-boot1.log)
+# boot1: sendkey tab ok
+# boot1: focus_files=1 t=1s
+# boot1: sendkey down ok
+# boot1: select_index1=1 t=2s
+# boot1: sendkey ret (open) ok
+# boot1: confirm_open=1 t=2s
+# boot1: sendkey ret (confirm) ok
+# boot1: confirm_ok=1 audit_durable_seq3_seen=1 t=3s (chờ ≤20s)
+# boot1: confirm_ok_line=212 audit_durable_seq3_line=214
+# boot1: alive_before_stop=1 stopped t=3s
+# boot1 disk: host_notes_gone=1 host_hello_ok=1 audit_get_ok=1 records=3 seqs=1,2,3 torn=0 size=227 t=3s
+# boot2: qemu pid=56879 pgid=56879 serial=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/serial-boot2.log monitor=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/mon.56540.s2 t=4s
+# boot2: ready=1 t=5s (cùng đĩa /Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/disk.img, không seed lại; serial=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/serial-boot2.log)
+# boot2: sendkey tab ok
+# boot2: focus_files=1 audit_durable_seq4_seen=1 seq4_after_focus=1 t=5s
+# boot2: sendkey ret (open) ok
+# boot2: sendkey esc (cancel) ok
+# boot2: confirm_open_index0=1 confirm_cancel_index0=1 t=6s
+# boot2: sendkey down ok
+# boot2: quiet=2.0s no_select_index1=1 (snapshot=/Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist/serial-boot2-after-down.log)
+# boot2: alive_before_stop=1 stopped t=13s
+# boot2 disk: host_notes_gone=1 host_hello_ok=1 audit_get_ok=1 records=4 seqs=1,2,3,4 torn=0 size=300 t=13s
+# check 2: boot1_ready=1
+# check 3: focus_files=1
+# check 4: select_index1=1
+# check 5: confirm_open=1
+# check 6: confirm_ok=1 audit_durable_seq3_after=1
+# check 7: host_notes_gone=1 (fsutil get /notes.txt)
+# check 8: host_hello_ok=1
+# check 9: get_ok=1 records=3 seqs=1,2,3 torn=0
+# check 10: boot2_ready=1
+# check 11: audit_recover_records3_clean=1
+# check 12: focus_files=1
+# check 13: confirm_open_index0=1 confirm_cancel_index0=1
+# check 14: no_select_index1_after_down=1 (panel chỉ còn hello.txt)
+# check 15: seq4_after_focus=1 get_ok=1 records=4 seqs=1,2,3,4 torn=0
+# check 16: host_notes_gone=1 (sau boot 2)
+# check 17: host_hello_ok=1 (sau boot 2)
+# check 18: desktop_boot1=1 desktop_boot2=1 panic_boot1=0 panic_boot2=0 alive1=1 alive2=1
+ok 2 - boot1-desktop-ready
+ok 3 - boot1-tab-focus-files
+ok 4 - boot1-down-select-notes
+ok 5 - boot1-ret-confirm-open
+ok 6 - boot1-ret-confirm-ok-audit-durable
+ok 7 - boot1-host-notes-deleted
+ok 8 - boot1-host-hello-intact
+ok 9 - boot1-audit-log-valid
+ok 10 - boot2-ready-same-disk
+ok 11 - boot2-audit-recover-clean
+ok 12 - boot2-tab-focus-files
+ok 13 - boot2-panel-first-item-hello
+ok 14 - boot2-down-no-second-item
+ok 15 - boot2-audit-seq4-durable
+ok 16 - boot2-host-notes-still-gone
+ok 17 - boot2-host-hello-intact
+ok 18 - no-panic-both-boots
+1..18
+# desktop-delete-persist.sh: elapsed t=13s
+# desktop-delete-persist.sh: 18/18 ca xanh — log: /Users/mps/dvchd/wt-kt866b/target-task/kt866b/logs/desktop-delete-persist
