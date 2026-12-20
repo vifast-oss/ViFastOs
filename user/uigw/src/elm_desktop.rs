@@ -30,7 +30,6 @@ pub const ELM_BLOCK_IDS: u32 = 1024;
 
 pub const ROOT_KEY: &str = "desktop";
 pub const WIN_FILES_KEY: &str = "win-files";
-pub const LIST_KEY: &str = "files";
 pub const EDITOR_KEY: &str = "editor";
 pub const WIN_PROCS_KEY: &str = "win-procs";
 pub const WIN_TEXT_KEY: &str = "win-text";
@@ -256,8 +255,13 @@ impl App for DesktopApp {
 
     #[inline(never)]
     fn view(&self, state: &DesktopState) -> Elem {
-        // Files: Window → List "files" (create/mkdir/up) → ListItem (open/delete/save/rename)
-        //        + Label "prompt" (khi prompt mở) ; Label "editor" sau List.
+        // Files: Window "Files" (create/mkdir/up) → ListItem (open/select/delete/save/rename)
+        //        + Label "prompt" (khi prompt mở) + Label "editor".
+        // **`KT-873` fix** — ListItem là con **trực tiếp** của Window Files (như cây trước
+        // KT-873): `desktop_sync`/`kt831` đòi `parent == Files window`; hit_test `kt840` đếm
+        // mục từ dòng đầu, List lồng thêm sẽ chiếm 1 dòng tiêu đề làm click y=80 lệch index
+        // (T2 `@c5f58ccc0` đỏ 4 bước KT-831/840/845/846a). Hành động create/mkdir/up nằm trên
+        // Window Files; `files_list_id()` trả Window Files (đích invoke giữ nguyên).
         let mut list_kids: Vec<Elem> = Vec::with_capacity(state.entries.len() + 1);
         for (i, item) in state.entries.iter().enumerate() {
             let mut row = Elem::new(item.key(), Role::ListItem)
@@ -275,16 +279,15 @@ impl App for DesktopApp {
             text.push_str(&prompt.text);
             list_kids.push(Elem::new(PROMPT_KEY, Role::Label).label(text));
         }
-        let list = Elem::new(LIST_KEY, Role::List)
-            .label("files")
-            .actions(["create", "mkdir", "up"])
-            .children(list_kids);
-        let editor = Elem::new(EDITOR_KEY, Role::Label)
-            .label("editor")
-            .value(Value::Text(state.editor.text()));
+        list_kids.push(
+            Elem::new(EDITOR_KEY, Role::Label)
+                .label("editor")
+                .value(Value::Text(state.editor.text())),
+        );
         let win_files = Elem::new(WIN_FILES_KEY, Role::Window)
             .label("Files")
-            .children([list, editor]);
+            .actions(["create", "mkdir", "up"])
+            .children(list_kids);
 
         // Processes: ListItem con trực tiếp (key theo chỉ số ô ổn định — đổi nhãn tại chỗ).
         let mut procs: Vec<Elem> = Vec::with_capacity(state.procs.len());
@@ -413,7 +416,8 @@ impl DesktopElm {
         self.id_of(&[ROOT_KEY, WIN_FILES_KEY])
     }
     pub fn files_list_id(&self) -> Option<NodeId> {
-        self.id_of(&[ROOT_KEY, WIN_FILES_KEY, LIST_KEY])
+        // KT-873 fix: ListItem con trực tiếp Window Files; đích create/mkdir/up là Window.
+        self.id_of(&[ROOT_KEY, WIN_FILES_KEY])
     }
     pub fn procs_window_id(&self) -> Option<NodeId> {
         self.id_of(&[ROOT_KEY, WIN_PROCS_KEY])
@@ -423,7 +427,7 @@ impl DesktopElm {
         let state = self.rt.state();
         let item = state.entries.get(index)?;
         let key = item.key();
-        self.id_of(&[ROOT_KEY, WIN_FILES_KEY, LIST_KEY, key.as_str()])
+        self.id_of(&[ROOT_KEY, WIN_FILES_KEY, key.as_str()])
     }
     /// `NodeId` của mục đang chọn (theo `state.selected`).
     pub fn selected_node_id(&self) -> Option<NodeId> {

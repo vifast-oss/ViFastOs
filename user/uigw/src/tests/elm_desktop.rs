@@ -203,21 +203,18 @@ fn panel(d: &GuestDesktop) -> (NodeId, Vec<NodeId>, NodeId) {
         .iter()
         .find(|n| n.role == Role::Window && n.label.as_deref() == Some("Files"))
         .expect("Window Files");
-    let list = win
+    let win_id = win.id;
+    // KT-873 fix: ListItem con trực tiếp Window Files (không có node List trung gian).
+    let items: Vec<NodeId> = win
         .children
         .iter()
         .copied()
-        .find(|cid| {
+        .filter(|cid| {
             nodes.iter().any(|n| {
-                n.id == *cid && n.role == Role::List && n.label.as_deref() == Some("files")
+                n.id == *cid && n.role == Role::ListItem
             })
         })
-        .expect("List files dưới Window Files");
-    let items: Vec<NodeId> = nodes
-        .iter()
-        .find(|n| n.id == list)
-        .map(|l| l.children.clone())
-        .unwrap_or_default();
+        .collect();
     let editor = win
         .children
         .iter()
@@ -228,7 +225,7 @@ fn panel(d: &GuestDesktop) -> (NodeId, Vec<NodeId>, NodeId) {
             })
         })
         .expect("Label editor dưới Window Files");
-    (list, items, editor)
+    (win_id, items, editor)
 }
 
 fn labels(d: &GuestDesktop) -> Vec<String> {
