@@ -74,7 +74,25 @@ impl GuestDesktop {
         Self::with_backend(DesktopBackend::with_files(files))
     }
 
+    /// **`KT-873`** — như [`Self::new_with_files`] nhưng **chưa** dựng app Elm
+    /// (`Files`/`Processes`/`Text`/Editor): dùng cho `Desktop::init` (stack 7 trang sát đáy);
+    /// caller gọi [`Self::boot_elm`] sau khi khung init trả về. Chỉ khi đó cây mới có 4 cửa sổ.
+    pub fn new_with_files_lazy(files: Box<dyn DesktopFs>) -> Self {
+        Self::with_backend_lazy(DesktopBackend::with_files(files))
+    }
+
+    /// **`KT-873`** — như [`Self::new`] nhưng chưa dựng Elm (xem [`Self::new_with_files_lazy`]).
+    pub fn new_lazy() -> Self {
+        Self::with_backend_lazy(DesktopBackend::new())
+    }
+
     fn with_backend(backend: DesktopBackend) -> Self {
+        let mut s = Self::with_backend_lazy(backend);
+        s.boot_elm();
+        s
+    }
+
+    fn with_backend_lazy(backend: DesktopBackend) -> Self {
         let mut gw = Gateway::new(backend, "ViFastOs Desktop", 150, Policy::new(120));
         // KT-831: ảnh desktop chạy bump heap 64 KiB — cửa sổ reconnect đủ ngắn (8).
         gw.set_event_log_cap(8);

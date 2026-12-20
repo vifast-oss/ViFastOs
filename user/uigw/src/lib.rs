@@ -25,7 +25,9 @@ extern crate alloc;
 mod audit_fs;
 mod backend;
 mod editor;
+mod elm_desktop;
 mod file_panel;
+mod file_prompt;
 mod files_fs;
 mod guest;
 pub mod ime;
@@ -38,11 +40,18 @@ pub mod ws_guest;
 pub use audit_fs::{AuditStoreError, FssrvAuditStore, AUDIT_LOG_PATH};
 pub use backend::{DesktopBackend, PENDING_RESIZE_MAX};
 pub use editor::{CLIP_MAX, EDITOR_MAX, EDITOR_PATH_MAX};
+/// **`KT-873`** — Files/Processes/Editor/Notes trên SDK Elm `vifast-ui-elm`.
+pub use elm_desktop::{
+    DesktopApp, DesktopElm, DesktopState, EditorMeta, Msg, PanelItem, ProcRow, Prompt, PromptKind,
+    ELM_BLOCK_IDS, STATUS_WIDTH,
+};
+pub use file_prompt::PromptOutcome;
 pub use files_fs::{DesktopFs, FileItem, ServiceDesktopFs, PREVIEW_MAX};
 pub use guest::{FeedResult, GuestDesktop, PendingConfirm};
 // **`KT-884`** — nguồn process thật: giải mã `PS_REPLY` + refresh panel Processes (host-test).
 pub use proc_panel::{
-    decode_ps_reply, format_proc_label, proc_state_name, ProcEntry, PROC_LABEL_BUF, PS_PANEL_MAX,
+    decode_ps_reply, format_proc_label, format_proc_label_named, proc_state_name, ProcEntry,
+    PROC_LABEL_BUF, PS_PANEL_MAX,
 };
 pub use vifast_gateway_core::{
     AuditEntry, AuditOutcome, AuditSinkError, AuthError, FsVidl, TokenGrant, TokenProfile,

@@ -3,6 +3,7 @@
 //! (`EDITOR_MAX`/`CLIP_MAX`), thao tác mở/sửa/lưu/copy/paste không reallocate.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use vifast_gateway_core::fs::MAX_PATH_BYTES;
 use vifast_gateway_core::FsError;
@@ -11,7 +12,9 @@ use vifast_ui_proto::{Action, NodeId, Role, Value};
 use crate::GuestDesktop;
 
 /// **`KT-842`** — trần buffer Editor cố định (byte, cấp **một lần** lúc khởi tạo).
-pub const EDITOR_MAX: usize = 512;
+/// **`KT-873`** — nâng **512 → 4096 B (4 KiB)** `[ƯL]` đo thật: buffer `String` 4 KiB + đệm đọc
+/// 4 KiB (cấp một lần); sửa/tệp ≤ 4 KiB; mở tệp lớn hơn ⇒ `too large`.
+pub const EDITOR_MAX: usize = 4096;
 /// **`KT-842`** — trần Clipboard nội bộ (byte).
 pub const CLIP_MAX: usize = 256;
 /// **`KT-842`** — trần tên tệp Editor giữ (`bytes24` của `fs.vidl` v1).
@@ -21,13 +24,15 @@ pub const EDITOR_PATH_MAX: usize = MAX_PATH_BYTES;
 /// một lần** (`with_capacity(EDITOR_MAX)`) và chỉ `clear()`/`push_str`/`pop` trong vòng lặp UI
 /// (không bao giờ reallocate trên bump heap 64 KiB).
 pub(crate) struct Editor {
-    open: bool,
+    pub(crate) open: bool,
     node: Option<NodeId>,
     path: [u8; EDITOR_PATH_MAX],
     path_len: usize,
     text: String,
+    /// **`KT-873`** — đệm đọc dùng lại (cấp một lần `EDITOR_MAX`; mở/lưu 0 cấp phát mỗi lần).
+    pub(crate) buf: Vec<u8>,
     dirty: bool,
-    status: &'static str,
+    pub(crate) status: &'static str,
 }
 
 impl Editor {
@@ -37,13 +42,26 @@ impl Editor {
             node: None,
             path: [0u8; EDITOR_PATH_MAX],
             path_len: 0,
-            text: String::with_capacity(EDITOR_MAX),
+            // **`KT-873`** — cấp trễ ở lần mở Editor đầu tiên (`ensure_buffers`): boot không
+            // giữ 8 KiB (text+buf) khi chưa mở Editor ⇒ ảnh app-rig/kt872 ít áp lực heap/fragment.
+            text: String::new(),
+            buf: Vec::new(),
             dirty: false,
             status: "",
         }
     }
 
-    fn path_str(&self) -> &str {
+    /// **`KT-873`** — cấp buffer 2×4 KiB một lần (text + probe); idempotent, giữ capacity.
+    fn ensure_buffers(&mut self) {
+        if self.text.capacity() < EDITOR_MAX {
+            self.text.reserve_exact(EDITOR_MAX - self.text.len());
+        }
+        if self.buf.len() < EDITOR_MAX {
+            self.buf.resize(EDITOR_MAX, 0u8);
+        }
+    }
+
+    pub(crate) fn path_str(&self) -> &str {
         core::str::from_utf8(&self.path[..self.path_len]).unwrap_or("")
     }
 }
@@ -83,6 +101,12 @@ impl GuestDesktop {
     /// stack `EDITOR_MAX` rồi `clear()`+`push_str` vào `String` đã cấp 1 lần ⇒ **0 cấp phát**.
     /// `true` ⇔ mở được; lỗi ghi vào `editor_status()` (`too large`/`read failed`/…).
     pub fn editor_open_node(&mut self, node: NodeId) -> bool {
+        let opened = self.editor_open_node_inner(node);
+        self.sync_editor_meta();
+        opened
+    }
+
+    fn editor_open_node_inner(&mut self, node: NodeId) -> bool {
         let mut name_buf = [0u8; EDITOR_PATH_MAX];
         let name_len;
         {
@@ -101,7 +125,24 @@ impl GuestDesktop {
                 self.editor.status = "no name";
                 return false;
             };
-            let bytes = label.as_bytes();
+            // **`KT-873`** — thư mục (nhãn kết thúc `/`) không mở vào Editor; tệp trong thư mục
+            // con dùng đường dẫn tương đối gốc (`docs/a.txt`) từ state Elm.
+            if label.ends_with('/') {
+                self.editor.open = false;
+                self.editor.status = "not a file";
+                return false;
+            }
+            let Some(index) = self.gw.backend().file_index_of(node) else {
+                self.editor.open = false;
+                self.editor.status = "not found";
+                return false;
+            };
+            let Some(path) = self.gw.backend().file_path_of(index) else {
+                self.editor.open = false;
+                self.editor.status = "no name";
+                return false;
+            };
+            let bytes = path.as_bytes();
             if bytes.is_empty() || bytes.len() + 1 > EDITOR_PATH_MAX {
                 self.editor.open = false;
                 self.editor.status = "too long";
@@ -115,17 +156,22 @@ impl GuestDesktop {
             self.editor.status = "bad name";
             return false;
         };
-        let mut stack = [0u8; EDITOR_MAX];
-        let read = self.gw.backend_mut().read_file_into(name, &mut stack);
+        self.editor.ensure_buffers();
+        let mut buf = core::mem::take(&mut self.editor.buf);
+        let read = self.gw.backend_mut().read_file_into(name, &mut buf);
         match read {
             Ok(n) => {
-                let Ok(text) = core::str::from_utf8(&stack[..n]) else {
+                let Ok(text) = core::str::from_utf8(&buf[..n]) else {
+                    self.editor.buf = buf;
                     self.editor.open = false;
                     self.editor.status = "invalid utf8";
                     return false;
                 };
+                let mut text_owned = String::with_capacity(text.len());
+                text_owned.push_str(text);
+                self.editor.buf = buf;
                 self.editor.text.clear();
-                self.editor.text.push_str(text);
+                self.editor.text.push_str(&text_owned);
                 self.editor.path[..name_len].copy_from_slice(&name_buf[..name_len]);
                 self.editor.path_len = name_len;
                 self.editor.node = Some(node);
@@ -135,11 +181,13 @@ impl GuestDesktop {
                 true
             }
             Err(FsError::TooLarge) => {
+                self.editor.buf = buf;
                 self.editor.open = false;
                 self.editor.status = "too large";
                 false
             }
             Err(_) => {
+                self.editor.buf = buf;
                 self.editor.open = false;
                 self.editor.status = "read failed";
                 false
@@ -154,11 +202,17 @@ impl GuestDesktop {
         self.editor.dirty = false;
         self.editor.text.clear();
         self.editor.status = "closed";
+        self.sync_editor_meta();
     }
 
     /// **`KT-842`** — chèn byte UTF-8 (gõ phím/dán) vào cuối buffer; chặn êm ở `EDITOR_MAX`
     /// **không cắt giữa ký tự UTF-8** (`status = full`/`truncated`).
     pub fn editor_insert_bytes(&mut self, bytes: &[u8]) {
+        self.editor_insert_bytes_inner(bytes);
+        self.sync_editor_meta();
+    }
+
+    fn editor_insert_bytes_inner(&mut self, bytes: &[u8]) {
         if !self.editor.open {
             return;
         }
@@ -191,6 +245,11 @@ impl GuestDesktop {
 
     /// **`KT-842`** — xoá một ký tự cuối buffer (backspace).
     pub fn editor_backspace(&mut self) {
+        self.editor_backspace_inner();
+        self.sync_editor_meta();
+    }
+
+    fn editor_backspace_inner(&mut self) {
         if !self.editor.open {
             return;
         }
@@ -205,6 +264,12 @@ impl GuestDesktop {
     /// không còn ghi thẳng `backend_mut().write_file`. Agent đi đường `Action::Invoke("save")`
     /// qua Policy ⇒ `pending_confirm` (xem `DesktopBackend::handle`).
     pub fn editor_save(&mut self) -> bool {
+        let saved = self.editor_save_inner();
+        self.sync_editor_meta();
+        saved
+    }
+
+    fn editor_save_inner(&mut self) -> bool {
         if !self.editor.open {
             return false;
         }
@@ -239,11 +304,13 @@ impl GuestDesktop {
         };
         // **`KT-843`** — tệp có thể đã bị xoá từ shell trong lúc Editor mở (DM-06): kiểm tồn
         // tại trước khi ghi; thiếu ⇒ `missing`, **không** recreate tệp một cách im lặng.
-        let mut probe = [0u8; EDITOR_MAX];
+        self.editor.ensure_buffers();
+        let mut probe = core::mem::take(&mut self.editor.buf);
         let probe_len = match self.gw.backend_mut().read_file_into(name, &mut probe) {
             Ok(n) => Some(n),
             Err(FsError::TooLarge) => None,
             Err(_) => {
+                self.editor.buf = probe;
                 self.editor.dirty = true;
                 self.editor.status = "missing";
                 return false;
@@ -251,11 +318,15 @@ impl GuestDesktop {
         };
         // **`KT-849`** — nội dung đã đúng như trên đĩa ⇒ khỏi ghi lại (vẫn đã kiểm tồn tại).
         if let Some(n) = probe_len {
-            if &probe[..n] == self.editor.text.as_bytes() {
+            let same = &probe[..n] == self.editor.text.as_bytes();
+            self.editor.buf = probe;
+            if same {
                 self.editor.dirty = false;
                 self.editor.status = "saved";
                 return true;
             }
+        } else {
+            self.editor.buf = probe;
         }
         // **`KT-866`** (`AUD-02`/`AUD-09`) — Local save là một action ghi có policy/audit qua
         // gateway (không ghi thẳng backend). Nội dung tệp chỉ đi trong `Action::Invoke.save`

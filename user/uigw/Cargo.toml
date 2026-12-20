@@ -13,6 +13,9 @@ path = "src/lib.rs"
 [dependencies]
 vifast-ui-proto = { path = "../../lib/vifast-ui-proto" }
 vifast-gateway-core = { path = "../../lib/vifast-gateway-core" }
+# **`KT-873`** — SDK Elm (`State`/`Msg`/`update`/`view` + keyed diff) cho Files/Processes/
+# Editor/Notes của desktop (`no_std + alloc`, 0 unsafe, 0 dep ngoài `vifast-ui-proto`).
+vifast-ui-elm = { path = "../../lib/vifast-ui-elm" }
 # **`KT-846b`** — codec WS RFC 6455 `no_std` 0-alloc trong guest (`parse_http_request`/`StreamDecoder`).
 vifast-net = { path = "../../lib/vifast-net" }
 # **`KT-841b`** — hằng biên `MAX_TERM_COLS/ROWS` + `valid_size` của authority `termsrv`

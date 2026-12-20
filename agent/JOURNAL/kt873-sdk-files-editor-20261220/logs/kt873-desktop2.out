@@ -1,0 +1,24 @@
+TAP version 13
+not ok 1 kernel gán BAR gpu+bàn phím (desktop gpu=open input=open)
+not ok 2 termsrv desktop tự báo cáo desktop=1 (U-mode mở được GPU+bàn phím)
+not ok 3 phím đồ hoạ sendkey echo term-ok tới shell (qua termsrv term.get)
+not ok 4 shell ls qua phím đồ hoạ trả lời danh sách FS
+not ok 5 danh sách FS chứa tệp đã seed (hello.txt)
+not ok 6 KT-830: Tab đổi focus sang panel Files (UiAction)
+not ok 7 KT-830: Down chọn mục 1 trong panel Files
+not ok 8 KT-830: Ret mở Confirm cho mục đã chọn
+not ok 9 KT-830: Ret lần hai chấp nhận Confirm
+not ok 10 KT-886: kernel dựng rig app CNode riêng ô 11 (caps_ok=1, check=1)
+not ok 11 KT-886: 3 cap bridge copy sang cnode termsrv ô 49/50/51 (cho KT-870)
+not ok 12 KT-886: app không có cap FS/net/GPU/input/console/Local/procsrv (probe present=0)
+not ok 13 KT-886: app dùng được cap tối thiểu (req/evt/Frame/VSpace)
+not ok 14 KT-886: app thoát sạch code=0 qua rig (không dùng spawn chung)
+not ok 15 screendump PPM đạt kiểm cấu trúc desktop_ppm.py (boot dương hỏng — xem /Users/mps/dvchd/wt-kt873/agent/JOURNAL/kt873-sdk-files-editor-20261220/desktop/positive.log)
+not ok 16 kernel báo gpu=nodev input=nodev khi vắng thiết bị
+not ok 17 termsrv rút về serial-only có tên (desktop=0)
+ok 18 không giả báo desktop=1 khi vắng thiết bị
+not ok 19 shell vẫn chạy và trả lời lệnh qua UART khi vắng thiết bị đồ hoạ
+not ok 20 KT-886: ca âm (serial-only) app vẫn cô lập present=0
+not ok 21 boot âm hoàn tất trong trần thời gian (không treo)
+1..21
+# desktop.sh: 20/21 ca đỏ — log: /Users/mps/dvchd/wt-kt873/agent/JOURNAL/kt873-sdk-files-editor-20261220/desktop

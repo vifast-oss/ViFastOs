@@ -1,0 +1,43 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running unittests src/lib.rs (target/debug/build/vifast-ui-elm/f41fa58930cc73b7/out/vifast_ui_elm-f41fa58930cc73b7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/diff_identity.rs (target/debug/build/vifast-ui-elm/d384d1797de2cf10/out/diff_identity-d384d1797de2cf10)
+
+running 15 tests
+test chunk_ops_chia_batch_theo_tran_va_hang_so_khop_kt869 ... ok
+test chuyen_con_sang_cha_khac_nhan_nodeid_moi ... ok
+test key_bi_xoa_roi_them_lai_nhan_nodeid_moi ... ok
+test id_block_khong_cho_cap_ngoai_block ... ok
+test doi_value_action_state_cung_upsert_node_do ... ok
+test frame_dau_upsert_tat_ca_node_khong_snapshot ... ok
+test kt873_host_root_from_bat_dau_sau_node_host ... ok
+test doi_key_remove_cu_tao_moi_khong_tai_su_dung_id ... ok
+test chi_node_doi_moi_upsert_va_nodeid_on_dinh ... ok
+test host_root_khong_phat_op_cho_root ... ok
+test root_key_doi_bao_loi ... ok
+test doi_thu_tu_chi_upsert_cha ... ok
+test frame_khong_doi_khong_phat_op ... ok
+test trung_key_bao_loi_va_khong_doi_trang_thai ... ok
+test xoa_cay_con_phat_remove_postorder_va_upsert_cha ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/elm_runtime.rs (target/debug/build/vifast-ui-elm/b2e608fe2c81cca0/out/elm_runtime-b2e608fe2c81cca0)
+
+running 3 tests
+test nodeid_on_dinh_khi_them_bot_phan_tu_khac ... ok
+test elm_update_view_chi_phat_op_node_doi ... ok
+test vong_lap_elm_khong_gui_snapshot_toan_cay_moi_frame ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vifast_ui_elm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

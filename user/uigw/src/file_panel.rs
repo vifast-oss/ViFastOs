@@ -5,63 +5,24 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vifast_ui_proto::{Action, Node, NodeId, Role, Value};
+use vifast_ui_proto::{Action, Node, NodeId, Value};
 
 use crate::GuestDesktop;
 
 impl GuestDesktop {
     /// Số tệp hiện có trong panel Files — **không clone Node** (heap desktop nhỏ).
     pub fn file_count(&self) -> usize {
-        let files = self.gw.backend().files_window_id();
-        let Some(win) = self.gw.tree().get(files) else {
-            return 0;
-        };
-        win.children
-            .iter()
-            .filter(|&&cid| {
-                self.gw
-                    .tree()
-                    .get(cid)
-                    .map(|n| n.role == Role::ListItem)
-                    .unwrap_or(false)
-            })
-            .count()
+        self.gw.backend().file_len()
     }
 
     /// `NodeId` của mục Files thứ `index` — **không clone Node**.
     pub fn find_file_index(&self, index: usize) -> Option<NodeId> {
-        let files = self.gw.backend().files_window_id();
-        let win = self.gw.tree().get(files)?;
-        let mut seen = 0usize;
-        for &cid in &win.children {
-            if let Some(n) = self.gw.tree().get(cid) {
-                if n.role == Role::ListItem {
-                    if seen == index {
-                        return Some(cid);
-                    }
-                    seen += 1;
-                }
-            }
-        }
-        None
+        self.gw.backend().file_node_id(index)
     }
 
     /// Vị trí của một `NodeId` trong panel Files (nếu có).
     pub fn file_index(&self, node: NodeId) -> Option<usize> {
-        let files = self.gw.backend().files_window_id();
-        let win = self.gw.tree().get(files)?;
-        let mut seen = 0usize;
-        for &cid in &win.children {
-            if let Some(n) = self.gw.tree().get(cid) {
-                if n.role == Role::ListItem {
-                    if cid == node {
-                        return Some(seen);
-                    }
-                    seen += 1;
-                }
-            }
-        }
-        None
+        self.gw.backend().file_index_of(node)
     }
 
     pub fn select_file_node(&mut self, node: NodeId) {
@@ -71,6 +32,25 @@ impl GuestDesktop {
             self.ensure_local_lease();
             return;
         }
+        // **`KT-873`** — mục thư mục (nhãn kết thúc `/`): `select` chỉ chọn (không điều hướng,
+        // không đọc preview); tệp thường: `open` như cũ (preview + chọn).
+        let is_dir = self
+            .gw
+            .tree()
+            .get(node)
+            .and_then(|n| n.label.as_deref())
+            .is_some_and(|label| label.ends_with('/'));
+        let name = if is_dir { "select" } else { "open" };
+        let action = Action::Invoke {
+            node,
+            name: String::from(name),
+            arg: Value::None,
+        };
+        self.send_local_action(action, Some(node));
+    }
+
+    /// **`KT-873`** — mở mục đang chọn (tệp: preview; thư mục: đi vào thư mục con).
+    pub fn open_file_node(&mut self, node: NodeId) {
         let action = Action::Invoke {
             node,
             name: String::from("open"),
@@ -95,6 +75,15 @@ impl GuestDesktop {
         Some(generation)
     }
 
+    /// **`KT-873`** — dựng app Elm Files/Processes/Text + render lần đầu **sau** `Desktop::init`
+    /// (stack termsrv sát đáy; xem `DesktopBackend::ensure_elm`). Fail-closed nếu render lỗi.
+    pub fn boot_elm(&mut self) {
+        let deliveries = self.gw.with_backend_and_tree(|backend, tree| {
+            backend.ensure_elm(tree);
+        });
+        self.capture_deliveries(deliveries, None);
+    }
+
     /// **`KT-843`** — thế hệ Files hiện tại (đọc 1 IPC; dùng cho chẩn đoán/host test).
     pub fn files_generation(&mut self) -> Option<u64> {
         self.gw.backend_mut().files_generation()
@@ -111,13 +100,10 @@ impl GuestDesktop {
 
     pub fn file_nodes(&self) -> Vec<Node> {
         let mut out = Vec::new();
-        let files = self.gw.backend().files_window_id();
-        if let Some(win) = self.gw.tree().get(files) {
-            for &cid in &win.children {
-                if let Some(n) = self.gw.tree().get(cid) {
-                    if n.role == Role::ListItem {
-                        out.push(n.clone());
-                    }
+        for i in 0..self.gw.backend().file_len() {
+            if let Some(id) = self.gw.backend().file_node_id(i) {
+                if let Some(n) = self.gw.tree().get(id) {
+                    out.push(n.clone());
                 }
             }
         }

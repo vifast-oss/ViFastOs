@@ -254,6 +254,14 @@ impl Desktop {
                 self.gw.editor_close();
                 // **`KT-849`** — vẽ thưa, không chặn đường phím.
                 self.mark_render_dirty();
+                // **`KT-873`** — Editor dựng metadata trên SDK ⇒ `editor_close` phát delivery
+                // (Label `editor`, khung COBS trong `out`). Đẩy khung đang chờ ra UART trước khi
+                // đo heap để marker `editor op=close` ổn định giữa các chu kỳ (chỉ còn trạng
+                // thái bền, không phụ thuộc số khung dồn từ các phím trước).
+                if self.gw.has_out() {
+                    self.gw.flush_out(|bytes| vifast_user_abi::put(bytes));
+                    vifast_user_abi::put(b"\n");
+                }
                 let (used, cap) = vifast_user_abi::heap::heap_stats();
                 uigw_line!(
                     "editor op=close path={} len={} heap={}/{}",
@@ -318,7 +326,18 @@ impl Desktop {
                 // Local confirm accepted (no gateway pending ticket): execute via gateway.
                 if self.files_panel() == Some(p) {
                     if let Some(node) = self.gw.find_file_index(i) {
-                        self.gw.delete_file_node(node);
+                        // **`KT-873`** — thư mục: `open` đi vào thư mục con; tệp: xoá như cũ.
+                        let is_dir = self
+                            .gw
+                            .tree()
+                            .get(node)
+                            .and_then(|n| n.label.as_deref())
+                            .is_some_and(|label| label.ends_with('/'));
+                        if is_dir {
+                            self.gw.open_file_node(node);
+                        } else {
+                            self.gw.delete_file_node(node);
+                        }
                     }
                     self.sync_selection_from_gateway();
                     self.flush_gateway_out();
@@ -375,6 +394,52 @@ impl Desktop {
                     if self.gw.editor_open() {
                         self.handle_editor_bytes(&buf[..n]);
                         continue;
+                    }
+                    // **`KT-873`** — prompt nhập tên (tạo tệp/thư mục/đổi tên) đang mở: mọi phím
+                    // vào prompt; Enter gửi action gateway (policy/audit), Esc huỷ.
+                    if self.gw.file_prompt_active() {
+                        match self.gw.file_prompt_key(&buf[..n]) {
+                            PromptOutcome::Pending => {}
+                            PromptOutcome::Cancel => {
+                                term_line!("desktop: prompt cancel");
+                            }
+                            PromptOutcome::Submit { op, ok } => {
+                                // marker: tên lệnh + kết quả audit; không in tên tệp (đã có trong
+                                // audit summary nếu là save; tạo/đổi tên chỉ tên action).
+                                term_line!("desktop: prompt submit op={} ok={}", op, ok as u8);
+                            }
+                        }
+                        self.mark_render_dirty();
+                        continue;
+                    }
+                    // **`KT-873`** — phím Files (focus Files, không modal): `Alt+N` tạo tệp,
+                    // `Alt+M` tạo thư mục, `Alt+W` đổi tên mục đang chọn, `Alt+U` lên thư mục
+                    // cha. Đều đi qua gateway Local (lease/policy/audit); không bypass quyền.
+                    if self.files_panel() == Some(self.ui.focus) && self.ui.confirm.is_none() {
+                        let prompt = match &buf[..n] {
+                            [0x1b, b'n'] => Some(PromptKind::CreateFile),
+                            [0x1b, b'm'] => Some(PromptKind::CreateDir),
+                            [0x1b, b'w'] => Some(PromptKind::Rename),
+                            _ => None,
+                        };
+                        if let Some(kind) = prompt {
+                            let ok = self.gw.file_prompt_begin(kind);
+                            if ok {
+                                self.mark_render_dirty();
+                                term_line!("desktop: prompt begin kind={} ok=1", kind.name());
+                            }
+                            continue;
+                        }
+                        if &buf[..n] == [0x1b, b'u'] {
+                            let ok = self.gw.files_up_action();
+                            self.mark_render_dirty();
+                            term_line!(
+                                "desktop: files op=up ok={} cwd={}",
+                                ok as u8,
+                                self.gw.files_cwd()
+                            );
+                            continue;
+                        }
                     }
                     // **`KT-865`** — pairing chỉ Local (native): Alt+P mint Agent, Alt+T mint
                     // Remote-ro ngắn hạn, Alt+R thu hồi tất cả. Không nhận từ mạng/query.

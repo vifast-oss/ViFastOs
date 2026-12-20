@@ -47,6 +47,9 @@ pub const KT742_WATCH: &[&str] = &[
     // `termsrv_desktop.elf` (T2 đo ảnh cũ mà vẫn xanh).
     "../../user/uigw/src/backend.rs",
     "../../user/uigw/src/editor.rs",
+    // **`KT-873`** — Files/Processes/Editor/Notes trên SDK Elm (`vifast-ui-elm`).
+    "../../user/uigw/src/elm_desktop.rs",
+    "../../user/uigw/src/file_prompt.rs",
     "../../user/uigw/src/file_panel.rs",
     "../../user/uigw/src/guest.rs",
     "../../user/uigw/src/text.rs",
@@ -71,6 +74,11 @@ pub const KT742_WATCH: &[&str] = &[
     "../../lib/vifast-ui-proto/src/msg.rs",
     "../../lib/vifast-ui-proto/src/codec.rs",
     "../../lib/vifast-ui-proto/src/frame.rs",
+    // **`KT-873`** — SDK Elm `vifast-ui-elm` link vào `termsrv_desktop.elf`.
+    "../../lib/vifast-ui-elm/src/lib.rs",
+    "../../lib/vifast-ui-elm/src/diff.rs",
+    "../../lib/vifast-ui-elm/src/elm.rs",
+    "../../lib/vifast-ui-elm/src/key.rs",
     "../../user/termsrv/src/lib.rs",
     "../../user/uigw/Cargo.toml",
     // **KT-862** — heap desktop đổi sang free-list; watch nguồn runtime để sửa allocator/page
@@ -273,6 +281,14 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 ],
             )
             .with(&rt_alloc_small),
+            // **`KT-873`** — SDK Elm (`vifast-ui-elm`, `no_std + alloc`, 0 unsafe, 0 dep ngoài
+            // `vifast-ui-proto`): Files/Processes/Editor/Notes của desktop dùng SDK.
+            Rlib::new(
+                "vifast_ui_elm",
+                "../../lib/vifast-ui-elm/src/lib.rs",
+                &[("vifast_ui_proto", 11)],
+            )
+            .with(&empty_small),
             Rlib::new(
                 "vifast_rt",
                 "../../user/rt/lib.rs",
@@ -300,9 +316,11 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 "../../user/uigw/src/lib.rs",
                 &[
                     ("vifast_ui_proto", 11),
-                    ("vifast_termsrv", 14),
-                    ("vifast_gateway_core", 16),
-                    ("vifast_net", 17),
+                    // **`KT-873`** — SDK Elm cho Files/Processes/Editor/Notes.
+                    ("vifast_ui_elm", 13),
+                    ("vifast_termsrv", 15),
+                    ("vifast_gateway_core", 17),
+                    ("vifast_net", 18),
                     // **`KT-880`** — IME service native dùng engine vendored.
                     ("vfk_core", 2),
                 ],
@@ -323,15 +341,21 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         ("vifast_inputsrv", libs[10].as_path()),
         ("vifast_ui_proto", libs[11].as_path()),
         ("vifast_gpusrv", libs[12].as_path()),
-        ("vifast_rt", libs[13].as_path()),
-        ("vifast_termsrv", libs[14].as_path()),
-        ("vifast_ring", libs[15].as_path()),
-        ("vifast_gateway_core", libs[16].as_path()),
-        ("vifast_net", libs[17].as_path()),
-        ("vifast_uigw_guest", libs[18].as_path()),
+        ("vifast_ui_elm", libs[13].as_path()),
+        ("vifast_rt", libs[14].as_path()),
+        ("vifast_termsrv", libs[15].as_path()),
+        ("vifast_ring", libs[16].as_path()),
+        ("vifast_gateway_core", libs[17].as_path()),
+        ("vifast_net", libs[18].as_path()),
+        ("vifast_uigw_guest", libs[19].as_path()),
     ];
     let sets: [&[(&str, &Path)]; 1] = [&set];
     let mut args: Vec<&str> = rt_alloc_small.to_vec();
+    // **`KT-873`** — LTO fat: termsrv_desktop.elf nhúng .rodata kernel; không LTO thì ELF +28,7 KB
+    // đẩy `.perhart` quá 2 MiB (`mmu: guard khong o 0x8040_0000`, ảnh app-rig). Đo: 123/160
+    // (401.928 B, -20.480 B so base) thay vì 136/160 (451.080 B).
+    args.push("-C");
+    args.push("lto=fat");
     args.push("--cfg");
     args.push("desktop_gpu");
     args.push("--check-cfg=cfg(desktop_gpu)");

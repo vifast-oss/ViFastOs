@@ -236,9 +236,10 @@ impl Desktop {
         // **KT-835** — map buffer `fs.vidl` một lần, dựng Files backend TRƯỚC `Gateway::new`
         // (sau KT-831 `Gateway` không mở `tree_mut()`): `DesktopBackend::init` cần đọc `/` thật.
         let termsrv_audit::Prepared { files, mapped } = termsrv_audit::prepare();
+        // **`KT-873`** — dựng **lazy** (chưa Elm): `boot_elm` chạy sau khi khung init trả về.
         let gw = match files {
-            Some(files) => GuestDesktop::new_with_files(files),
-            None => GuestDesktop::new(),
+            Some(files) => GuestDesktop::new_with_files_lazy(files),
+            None => GuestDesktop::new_lazy(),
         };
         let mut desktop = Box::new(Desktop {
             gpu,
@@ -323,6 +324,12 @@ impl Desktop {
             }
         }
         Some(desktop)
+    }
+
+    /// **`KT-873`** — dựng app Elm Files/Processes/Text + render lần đầu sau khi khung
+    /// `Desktop::init` đã trả về (stack 7 trang sát đáy, xem `DesktopBackend::ensure_elm`).
+    pub(super) fn boot_elm(&mut self) {
+        self.gw.boot_elm();
     }
 
     /// **KT-831** — marker `[UIGW] ready heap=<used>/<cap>` sau khi desktop dựng xong.
