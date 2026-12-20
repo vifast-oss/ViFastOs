@@ -285,6 +285,7 @@ impl Desktop {
             proc_pending: false,
             // **`KT-880`** — IME native khởi động Off (không đổi hành vi ảnh khi không toggle).
             ime: desktop_ime::ImeState::new(),
+            app_bridge: app_bridge::AppBridge::new(),
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -815,6 +816,9 @@ impl Desktop {
             // không chặn; chỉ refresh cây Gateway khi nhận `PS_REPLY` (không thêm poll/không
             // đụng nhịp idle KT-858).
             self.poll_processes(tick);
+            // **`KT-872`** — transport app bridge thật (app process ↔ gateway) trước khi vẽ
+            // thưa: patch/register/teardown đánh dấu dirty + phát event tới WS/client.
+            self.poll_app_bridge();
             // **`KT-849`** — vẽ khung thưa sau khi đã im; xong trước khi in marker của lượt này
             // để ảnh/scanout khớp trạng thái mà harness đọc từ marker.
             self.render_if_quiet(tick);

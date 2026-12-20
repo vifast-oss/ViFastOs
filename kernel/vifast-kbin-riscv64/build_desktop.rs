@@ -37,6 +37,8 @@ pub const KT742_WATCH: &[&str] = &[
     // **`KT-870`** — app bridge trong guest (`app_selftest.rs`) + codec/authority app (`appbr.rs`,
     // `app.rs`); thiếu watch ⇒ sửa các tệp này không dựng lại `termsrv_desktop.elf`.
     "../../user/programs/termsrv_qemu/app_selftest.rs",
+    // **`KT-872`** — transport app bridge thật (app process ↔ gateway, `poll_app_bridge`).
+    "../../user/programs/termsrv_qemu/app_bridge.rs",
     "../../user/uigw/src/lib.rs",
     "../../user/uigw/src/audit_fs.rs",
     "../../user/uigw/src/files_fs.rs",
@@ -333,6 +335,14 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     args.push("--cfg");
     args.push("desktop_gpu");
     args.push("--check-cfg=cfg(desktop_gpu)");
+    // **`KT-872`** — ảnh `app-rig-kt872*` bỏ self-test app (KT-870, 12 bản ghi audit + ~10 KiB
+    // heap desktop) để heap 64 KiB còn chỗ cho **relaunch** (2 phiên Register) của app mẫu;
+    // các ảnh khác giữ nguyên self-test.
+    if cargo::feature("APP_RIG_KT872") {
+        args.push("--cfg");
+        args.push("app_rig_kt872");
+        args.push("--check-cfg=cfg(app_rig_kt872)");
+    }
     // **`KT-884`** — ICF (lld) gộp code/rodata trùng hệt sau LTO: `termsrv_desktop.elf` đang
     // chạm trần 96/96 trang (0 dự phòng); 0 đổi hành vi/ABI, chỉ giảm byte trùng.
     args.push("-C");

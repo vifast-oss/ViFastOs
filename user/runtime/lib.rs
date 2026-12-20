@@ -1058,11 +1058,17 @@ pub mod heap {
     /// `rt_heap_64k` = **16 trang = 64 KiB** cho termsrv desktop có Gateway (KT-831: tên cfg lịch
     /// sử; bump không free nên 24 trang từng cạn; KT-862 bật thêm `rt_freelist` trên cùng arena
     /// 64 KiB để thu hồi/tái dùng).
+    /// **`KT-872`** — heap **96 KiB** (24 trang) cho **app ngoài mẫu** (process riêng, bump):
+    /// chỉ ảnh `app-rig-kt872*` bật; cần >64 KiB cho relaunch (2 phiên Register) nhưng 128 KiB
+    /// làm termsrv `Obj(NotEnoughMemory)` lúc boot. `.bss` nên 0 byte thêm vào file ELF.
     #[allow(unexpected_cfgs)]
-    #[cfg(rt_heap_64k)]
+    #[cfg(rt_heap_96k)]
+    pub const HEAP_PAGES: usize = 24;
+    #[allow(unexpected_cfgs)]
+    #[cfg(all(rt_heap_64k, not(rt_heap_96k)))]
     pub const HEAP_PAGES: usize = 16;
     #[allow(unexpected_cfgs)]
-    #[cfg(not(rt_heap_64k))]
+    #[cfg(not(any(rt_heap_64k, rt_heap_96k)))]
     pub const HEAP_PAGES: usize = 2;
 
     /// Số **khung** của arena PoC: mỗi khung [`PAGE_SIZE`] byte (một trang) — đây là số được in
@@ -1297,14 +1303,14 @@ pub mod heap {
         // **KT-831**: heap lớn (rt_heap_64k) dùng **một khung** `HEAP_FRAMES` trang để
         // `alloc_pages(n)` cấp được dải liền cho allocation > 4 KiB (FramePages không cắt
         // ngang khung). Heap mặc định giữ 2 khung 1 trang để giữ evidence `src=frame frames=2`.
-        #[cfg(rt_heap_64k)]
+        #[cfg(any(rt_heap_64k, rt_heap_96k))]
         {
             // FramePages<N> cần N khung; với N=HEAP_FRAMES ta chỉ dùng khung đầu ⇒ count=1.
             let mut arr = [Frame::new(PAGE_SIZE, 1)?; HEAP_FRAMES];
             arr[0] = Frame::new(base, HEAP_FRAMES)?;
             FramePages::restore(arr, 1, issued)
         }
-        #[cfg(not(rt_heap_64k))]
+        #[cfg(not(any(rt_heap_64k, rt_heap_96k)))]
         {
             let mut frames = [Frame::new(PAGE_SIZE, 1)?; HEAP_FRAMES];
             let mut index = 0;

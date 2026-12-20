@@ -224,7 +224,26 @@ pub(crate) fn service(m: &mut vifast_plat_riscv64::KernelMachine, rig: &mut Rig,
                 rig.tcb_obj[T_SHELL],
                 rig.tcb_obj[T_VICTIM],
             ];
-            let (words, n) = crate::proc_spawn_pool::ps_words(m, base, &svc.spawn_pids);
+            let (mut words, mut n) = crate::proc_spawn_pool::ps_words(m, base, &svc.spawn_pids);
+            // **`KT-872`** (`v0.1-17`) — app process (rig CNode riêng, ô 11) cũng là tiến trình
+            // thật: thêm TCB app vào ô trống kế của `PS_REPLY` (tối đa 8) để panel Processes
+            // (KT-884) hiển thị đúng pid/state app. Chỉ ảnh `app-rig-kt872*` (feature mới).
+            #[cfg(feature = "app-rig-kt872")]
+            if n < 8 {
+                if let Some(app) = crate::proc_app::pid() {
+                    if let Ok(state) = m.tcb_state(app) {
+                        let suspended = m
+                            .tcb_info_obj(app)
+                            .map(|info| info.suspended)
+                            .unwrap_or(false);
+                        let entry = (u64::from(app) << 5)
+                            | ((state.index() as u64) << 1)
+                            | u64::from(suspended);
+                        words[n / 2] |= (entry & 0xFFFF) << ((n % 2) * 16);
+                        n += 1;
+                    }
+                }
+            }
             let _ = m.nb_send(
                 rig.tcb_obj[T_KERN],
                 vifast_core::SlotRef::new(rig.root, crate::proc_termsrv::PS_REPLY_ROOT_SLOT),

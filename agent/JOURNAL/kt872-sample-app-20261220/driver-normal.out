@@ -1,0 +1,6 @@
+RESULT 1 ok WS guest-direct Hello Agent(2) + Attach Ack; seq=21 windows=5
+RESULT 2 ok app Window id=10 label=Sample children=4 [Count: 0, Go, Sleep, Note] TextField=ViFastOs; seq=21
+RESULT 3 ok Processes (KT-884) hiển thị pid=250 state=1 (pid app thật từ PS_REPLY)
+RESULT 4 ok Invoke go ⇒ Ack + Upsert Label "Count: 1" + TextField "ViFastOs 1" (app update(Msg::Inc) → Patch); seq=24
+RESULT 5 ok sleep ⇒ ngừng heartbeat ⇒ gateway timeout 50 tick: Rejected/App app_timeout + gỡ subtree (old root=10); seq=32
+RESULT 6 ok relaunch (Register lại kênh mới) Window id=30≠10 Count: 0 + TextField ViFastOs + pid=250 state=1; seq=42

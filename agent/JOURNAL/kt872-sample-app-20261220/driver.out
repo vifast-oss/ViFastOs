@@ -1,0 +1,6 @@
+RESULT 1 ok WS guest-direct Hello Agent(2) + Attach Ack; seq=21 windows=5
+RESULT 2 ok app Window id=10 label=Sample children=4 [Count: 0, Go, Sleep, Note] TextField=ViFastOs; seq=21
+RESULT 3 ok Processes (KT-884) hiển thị pid=250 state=1 (pid app thật từ PS_REPLY)
+RESULT 4 ok crash: app Window cũ (root=10) bị gỡ khỏi cây WS; seq=28
+RESULT 5 ok gateway còn sống sau app fault: Session Heartbeat ⇒ Ack, WS không rớt
+RESULT 6 ok Processes vẫn thấy app pid thật sau fault, state chuyển 1→0: pid=250 state=0

@@ -245,6 +245,14 @@ impl GuestDesktop {
         }
     }
 
+    /// **`KT-872`** — đưa delivery của **app bridge** (`Register`/`Patch`/`Close`/timeout — do
+    /// `Gateway::app_*` trả về, actor `Actor::App`) vào **cùng** đường `capture_deliveries` như
+    /// request của client: WS nhận `Event` (Upsert/Remove/Rejected…), serial nhận khung COBS;
+    /// Local đọc thẳng cây (suppress) và native vẽ lại từ cây gateway. Không đổi policy/audit.
+    pub fn deliver_app(&mut self, ds: Vec<Delivery>) {
+        self.capture_deliveries(ds, None);
+    }
+
     pub fn push_snapshot_to_remote(&mut self) {
         let nodes = self.gw.tree().snapshot();
         let root = self.gw.tree().root();
