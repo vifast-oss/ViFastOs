@@ -1,0 +1,6 @@
+RESULT 1 ok https / /app.js /proto.js /config.js=200 (config chứa wss://127.0.0.1:62255/ws)
+RESULT 2 ok WSS subprotocol 101 + Hello Agent(2) + Attach Ack + Snapshot nodes=10
+RESULT 3 ok WSS Bearer 101 + Hello Agent(2)
+RESULT 4 ok WSS /ws không token ⇒ 403 (không 101/Accept)
+RESULT 5 ok WSS query legacy (?role=/?token=/? rỗng) ⇒ 403 (không 101/Accept)
+RESULT 6 ok WSS token giả ⇒ 403 (guest xác thực token, edge chỉ forward)

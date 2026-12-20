@@ -1,0 +1,14 @@
+edge: TLS 1.2+ bật (dev preview self-signed; host root/TLS termination thấy traffic/token; guest vẫn xác thực token/policy/audit)
+edge: listen https://127.0.0.1:62255 (static=127.0.0.1:62254 ws=127.0.0.1:62253 tls=1)
+edge: req route=static status=200
+edge: req route=static status=200
+edge: req route=static status=200
+edge: req route=static status=200
+edge: req route=ws status=101
+edge: req route=ws status=101
+edge: req route=ws status=403
+edge: req route=ws status=403
+edge: req route=ws status=403
+edge: req route=ws status=403
+edge: req route=ws status=403
+edge: req route=ws status=403

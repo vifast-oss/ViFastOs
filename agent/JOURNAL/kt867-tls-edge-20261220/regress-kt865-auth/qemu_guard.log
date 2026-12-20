@@ -1,0 +1,3 @@
+# qemu_guard: pid=28398 date_utc=2026-12-20T06:50:20Z
+# boot_start seq=1 pid=28438 pgid=28438 isolated=1 timeout_ds=900 log=/Users/mps/dvchd/wt-kt867/agent/JOURNAL/kt867-tls-edge-20261220/regress-kt865-auth/positive.log
+# boot_start seq=2 pid=28809 pgid=28809 isolated=1 timeout_ds=600 log=/Users/mps/dvchd/wt-kt867/agent/JOURNAL/kt867-tls-edge-20261220/regress-kt865-auth/negative.log

@@ -1,0 +1,37 @@
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt867/tools/vifast-uigw)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.97s
+     Running tests/kt866b_audit_verify.rs (target-task/kt867/debug/build/vifast-uigw/2f6bb86f4b776c26/out/kt866b_audit_verify-2f6bb86f4b776c26)
+
+running 12 tests
+test aud10_legacy_va_chuoi_tuong_thich_voi_format_v1 ... ok
+test aud11_sua_xoa_trao_chen_giua_deu_la_tamper ... ok
+test aud12_cat_duoi_co_anchor_la_truncated ... ok
+test aud13_rollback_prefix_cu_la_rollback ... ok
+test aud14_ghi_lai_toan_bo_chuoi_hop_le_voi_anchor_cu_la_tamper ... ok
+test aud17_unanchored_tail_va_torn_tach_biet ... ok
+test aud18_marker_gia_sai_tag_bi_bo_va_cat_that_van_truncated ... ok
+test aud19_tag_khong_ro_trong_json_va_audit_log ... ok
+test aud23_cli_du_trang_thai_exit_code_va_json ... ok
+test aud23b_loi_dung_va_io_exit1_json_error ... ok
+test aud27_hai_boot_anchor_ben_va_khong_cap_nhat_khi_fail ... ok
+test aud28_marker_cu_van_khop_va_head_moi_khong_lam_vo ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+     Running tests/relay_roles.rs (target-task/kt867/debug/build/vifast-uigw/4d6c33365209388d/out/relay_roles-4d6c33365209388d)
+
+running 1 test
+test relay_chi_nhan_remote_agent_va_tu_choi_local_role_la_truoc_upgrade ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/static_host.rs (target-task/kt867/debug/build/vifast-uigw/9fb967d7bfb5f47b/out/static_host-9fb967d7bfb5f47b)
+
+running 3 tests
+test static_chi_phuc_vu_file_tinh_va_config_guest_direct ... ok
+test static_loopback_guard_khong_mo_cong_khac ... ok
+test static_tu_choi_ws_url_query_role_token_va_non_loopback ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+rc=0

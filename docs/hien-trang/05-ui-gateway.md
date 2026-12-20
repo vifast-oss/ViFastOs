@@ -75,6 +75,7 @@ rt.on_patched(&versions); // mirror version từ Patched.versions / TreeUpsert
 4. **Hành động phá huỷ (ví dụ `delete`) của `Agent`/`Remote`**: trả `NeedsConfirmation { ticket }` + phát `ConfirmRequest` tới `Local`; chỉ thực thi khi `Local` gửi `SessionOp::Confirm { ticket, approve: true }`.
 5. **Audit log bất biến**: mọi hành động (kể cả bị từ chối/chờ duyệt) ghi `(seq, tick, client, actor, action_id, node, summary, outcome)`.
 6. **Không đưa UI protocol vào `spec/abi.toml`**: kernel chỉ thấy IPC, không biết khái niệm UI.
+7. **Mạng/edge không phải nguồn thẩm quyền**: mọi endpoint HTTP/WS **trần** của `vifast-uigw` (`static` sản phẩm + dev `serve`/`hub`/`--desktop-relay`) chỉ bind loopback, non-loopback bị **từ chối trước khi bind**; TLS chỉ nằm ở edge host **dev preview** (`tools/uigw-edge.py`) ngoài ảnh guest — edge chỉ chuyển tiếp nguyên văn, guest `/ws` vẫn xác thực token + policy + audit; `Actor::Local` không có đường mạng (xem §4).
 
 ## 3. Chạy nhanh (vòng lặp tính bằng giây)
 
@@ -184,13 +185,77 @@ Local seat = native desktop; Web renderer generic (`KT-860` DONE); host relay/co
 `KT-865b` bỏ `?role=` khỏi sản phẩm; `KT-867` TLS edge/loopback guard; nợ 2 check trần 96 cũ ngoài T2);
 Files/Processes thật: Processes DONE (`KT-884`), Files chờ `KT-873`.
 
-## 4. Kênh phản hồi về kernel (Demand Ticket)
+## 4. Mô hình tin cậy host proxy / TLS edge / loopback guard (`KT-867`)
+
+**Trạng thái:** `KT-867` triển khai **loopback guard** host-side + **TLS edge dev preview**
+host-only (`tools/uigw-edge.py`, Python3 stdlib, 0 dependency Rust mới) + tài liệu mô hình tin cậy.
+**TLS ngoài `termsrv_desktop.elf`**: 0 dòng `user/`/`kernel/`/`lib/` đổi, ELF giữ `102/160`
+(`PT_LOAD=94` + stack `7` + IPC `1`) `[V1:ĐO]`. Hướng dẫn chạy + cảnh báo:
+[`../guides/edge-tls-dev.md`](../guides/edge-tls-dev.md). Hồ sơ/bằng chứng:
+[`../../agent/JOURNAL/kt867-tls-edge-20261220.md`](../../agent/JOURNAL/kt867-tls-edge-20261220.md)
+và [`../../agent/JOURNAL/kt867-tls-edge-20261220/`](../../agent/JOURNAL/kt867-tls-edge-20261220/).
+
+### 4.1. Ranh giới tin cậy
+
+| Thành phần | Vị trí | Mức tin cậy / quyền | Không được làm |
+|---|---|---|---|
+| **Local seat** (native) | Trong guest (`termsrv`); bàn phím/màn hình native | Gốc tin cậy v0.1: duyệt Confirm, cấp/thu hồi token, preempt lease | Không bao giờ có đường mạng; không nhận token từ mạng |
+| **Guest WS `/ws`** | Trong guest (TCB); `ws_guest` | **Authority duy nhất**: kiểm token (hash/TTL/revoke/boot), gán actor/scope, policy/lease/Confirm/audit | Không query (`?role=`/`?token=`/`?` rỗng ⇒ 403 trước 101); token chỉ `Authorization: Bearer` hoặc `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>`; không nhận `Actor::Local` từ mạng |
+| **Host tĩnh `vifast-uigw static`** | Host, loopback | Chỉ phục vụ `/`, `/app.js`, `/proto.js`, `/config.js`; cấu hình endpoint qua `--ws-url` (loopback `/ws`, không query) | Không `/ws`, không giữ cây/lease/snapshot/state, không phải Local, không quyết actor/audit; bind non-loopback bị từ chối **trước khi bind** |
+| **TLS edge host (`tools/uigw-edge.py`)** | Host, **dev preview**, ngoài ảnh | Terminate TLS 1.2+ (self-signed ephemeral) + chuyển tiếp **nguyên văn** byte tới static host `/`/`/app.js`/`/proto.js`/`/config.js` và guest WS `/ws`; trần header/body/frame/timeout | **Không phải nguồn thẩm quyền**: không thêm/sửa `Authorization`/`Sec-WebSocket-Protocol`/`role`/`id`/`token`; không quyết actor/scope/Confirm/audit; không mint/revoke token; không log header/query/token; **không ghi anchor store/`audit.log`**; không cấp quyền khi thiếu token (guest vẫn 403) |
+| **Anchor store + verifier (`audit-verify`)** | Host, thư mục/CLI riêng của launcher | So `audit.log` + head `audit-head` (tag boot) theo đĩa/seat, bền qua reboot | Không nằm trên đĩa guest, **không** do edge ghi; head phát qua serial, **không** qua edge |
+| **Host operator/root** | Host | Ngoài mô hình phòng thủ: đọc/sửa được đĩa/bộ nhớ guest; root/TLS termination thấy traffic/token qua edge | v0.1 chấp nhận (token ephemeral, TTL/revoke); không tuyên bố chống host root/TPM/remote anchor |
+| **Web** | Trình duyệt (client không tin cậy) | Nhập token vào bộ nhớ tab, mở `wss://…/ws` với subprotocol; hiển thị cây bằng `textContent` | Không `?role=`/`?token=`, không localStorage/cookie, không tự nhận Local/Confirm; không tự duyệt |
+
+### 4.2. Bất biến loopback guard (host)
+
+* `net_guard::parse_loopback_bind` là cửa duy nhất cho mọi `TcpListener::bind` của
+  `vifast-uigw`: chỉ nhận `127.0.0.0/8`, `[::1]`, `localhost` (chuẩn hoá `127.0.0.1`); từ chối
+  rỗng/sai cổng/IPv6 không `[]`/hostname lạ/non-loopback. Mọi chế độ `static`, `serve`, `hub`,
+  `hub --desktop-relay` gọi guard **trước khi bind**, exit khác 0, không có listener nào.
+* Mặc định bind của mọi chế độ là `127.0.0.1:8787` (loopback). HTTP/WS **trần** không bao giờ
+  nghe non-loopback.
+* Edge: HTTP/WS trần (`--no-tls`) chỉ loopback; non-loopback cần `--cert/--key` (TLS). Thiếu TLS
+  ⇒ từ chối **trước khi bind**.
+* `Actor::Local`/`loopback=Local` không có trên endpoint mạng của đường sản phẩm: guest `/ws`
+  đã bỏ `?role=` (KT-865b) và trả 403 trước 101 cho mọi query/thiếu token/token sai; host tĩnh
+  không có `/ws`; edge không thêm role/token. Hosted dev `serve`/`hub` còn `role=local` cho
+  loopback **chỉ trong dev/test**, ngoài đường sản phẩm (launcher `uigw-desktop.sh` chỉ gọi
+  `static`; `tools/check-product-path.py` chặn quay lại đường sản phẩm).
+
+### 4.3. Cách dùng edge dev preview (tóm tắt — chi tiết ở guide)
+
+```bash
+python3 tools/uigw-edge.py --gen-cert /tmp/vf-edge-cert
+./target/debug/vifast-uigw static --bind 127.0.0.1:8787 --ws-url wss://127.0.0.1:9443/ws &
+python3 tools/uigw-edge.py --bind 127.0.0.1:9443 --static 127.0.0.1:8787 --ws 127.0.0.1:18080 \
+    --cert /tmp/vf-edge-cert/edge-cert.pem --key /tmp/vf-edge-cert/edge-key.pem
+```
+
+Web mở `https://127.0.0.1:9443/`, nhập token Local cấp trong guest (bộ nhớ tab); kết nối
+`wss://127.0.0.1:9443/ws`. Cảnh báo: self-signed chỉ để dev, không commit khoá riêng tư; token
+ephemeral theo TTL/revoke + reboot; host root/TLS termination thấy traffic/token; **v0.1 không có
+TLS trong guest**; **không tuyên bố tamper-proof** (anchor/head/verifier là lớp host riêng).
+
+### 4.4. Bằng chứng đo `[V1:ĐO]`
+
+| Phép kiểm | Kết quả | Nguồn (log trong repo) |
+|---|---|---|
+| Host guard (binary thật: `static`/`serve`/`hub`/relay, non-loopback trước bind) | đỏ-trước `0/6`, xanh `6/6` test | [`red-host-bind-guard.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/red-host-bind-guard.log), [`green-host-bind-guard.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/green-host-bind-guard.log) |
+| Edge host test (TLS, static, WSS frame echo, 403, trần, log sạch) | đỏ-trước `not ok 1` (thiếu tool), xanh `26/26` | [`red-host-edge.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/red-host-edge.log), [`green-host-edge.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/green-host-edge.log) |
+| QEMU E2E `kt867-tls-edge.sh` (ảnh `product-desktop`, token Local thật, HTTPS/WSS qua edge, 403 không token/query/token giả, log sạch, edge không audit/anchor, ảnh không TLS stack) | xanh `16/16` | [`qemu-kt867-tls-edge.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/qemu-kt867-tls-edge.log) |
+| Hồi quy host (`static_host`/`kt866b_audit_verify`/`relay_roles`) | xanh | [`host-regression-static-kt866b-relay.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/host-regression-static-kt866b-relay.log) |
+| Hồi quy QEMU (`guest-direct-web.sh`, `desktop-actor-roles.sh`, `kt865-auth.sh`) | xanh | [`regress-guest-direct-web.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/regress-guest-direct-web.log), [`regress-desktop-actor-roles.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/regress-desktop-actor-roles.log), [`regress-kt865-auth.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/regress-kt865-auth.log) |
+| ELF `termsrv_desktop.elf` (TLS ngoài ELF) | `102/160` (`PT_LOAD=94` + stack `7` + IPC `1`); 0 byte `user/`/`kernel/`/`lib/`/`Cargo*` đổi; 0 marker TLS stack | [`elf-proof.txt`](../../agent/JOURNAL/kt867-tls-edge-20261220/elf-proof.txt), [`build-product-desktop.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/build-product-desktop.log) |
+| `./bin/vifast check` (fmt/clippy/R1..R5/checkers/docs/evidence) | xanh | [`check.log`](../../agent/JOURNAL/kt867-tls-edge-20261220/check.log) |
+
+## 5. Kênh phản hồi về kernel (Demand Ticket)
 
 Khi triển khai app thật trong ViFastOs hoặc dịch vụ gateway mà gặp giới hạn ở kernel/ABI (ví dụ timeout `Recv`/`Wait` cho busy-poll của `KT-845`, hoặc preemption `DM-17`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel. Các phiếu đã đóng: `DM-02`, `DM-06`, `DM-07` (phần mã), `DM-11`, `DM-13`, `DM-14`, `DM-15`, `DM-16`.
 `DM-18` đang mở, đã duyệt hướng (`D2-389`): syscall 16/17 `RecvTimeout`/`WaitTimeout`, `Timeout` 16, deadline kernel
 idle `wfi`; task `KT-856`/`KT-857`/`KT-858`.
 
-## 5. Đã đạt tới 2026-12-13 (mức host, **0 dòng `kernel/`, 0 dòng `spec/`**)
+## 6. Đã đạt tới 2026-12-13 (mức host, **0 dòng `kernel/`, 0 dòng `spec/`**)
 
 | Pha | Nội dung | Bằng chứng |
 |---|---|---|

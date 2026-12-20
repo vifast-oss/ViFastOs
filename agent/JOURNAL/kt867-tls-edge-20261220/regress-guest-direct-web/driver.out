@@ -1,0 +1,7 @@
+RESULT 1 ok host tĩnh: / + /config.js (ws=ws://127.0.0.1:62200/ws) + /app.js OK; /ws,/audit,/health ⇒ 404; không relay
+RESULT 2 ok 2 tab WS guest-direct (client=3/4) cùng cây/seq=12; Lease Agent(2) tới cả 2; Upsert broadcast, Ack chỉ tới chủ
+RESULT 3 ok host tĩnh đã tắt; WS A/B vẫn sống, Invoke open ⇒ Upsert tới 2 tab (seq=16) — host không nằm trên luồng dữ liệu
+RESULT 4 ok B cũ client=4 đóng; A Upsert trong lúc vắng (seq 16→19); B2 client=5 Attach{last_seq=16} ⇒ delta không Snapshot, cùng cây (seq=22); lease A giữ nguyên
+RESULT 5 ok Agent delete ⇒ NeedsConfirmation ticket=1; Agent Confirm ⇒ Forbidden; không Remove, hello.txt còn, không ConfirmRequest tới Web
+RESULT 6 ok 6 ca query/legacy/thiếu-token/scheme-sai ⇒ 403 không Accept (Local/token chỉ native+subprotocol)
+# guest-direct-web: OK failures=0

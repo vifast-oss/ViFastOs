@@ -420,7 +420,15 @@ impl HostedServer {
 
     /// Khởi động với chế độ backend chọn tường minh.
     pub fn start_with(bind: &str, lease_ttl_ticks: u64, mode: WorkspaceMode) -> io::Result<Self> {
-        let listener = TcpListener::bind(bind)?;
+        // **`KT-867`** — dev `serve`/`hub` cũng chỉ bind loopback, kiểm **trước** `TcpListener::bind`
+        // (HTTP/WS trần không có TLS edge đứng trước; non-loopback ⇒ từ chối).
+        let bind_addr = crate::net_guard::parse_loopback_bind(bind).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("từ chối bind {bind}: {e}"),
+            )
+        })?;
+        let listener = TcpListener::bind(bind_addr)?;
         listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));

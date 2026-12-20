@@ -1,0 +1,82 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt867/lib/vifast-ui-proto)
+   Compiling vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt867/lib/vifast-virtio)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt867/lib/vifast-gateway-core)
+   Compiling vifast-gateway-hosted v0.1.0 (/Users/mps/dvchd/wt-kt867/lib/vifast-gateway-hosted)
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt867/tools/vifast-uigw)
+warning: value assigned to `status` is never read
+  --> tools/vifast-uigw/tests/kt867_bind_guard.rs:48:22
+   |
+48 |     let mut status = None;
+   |                      ^^^^ this value is reassigned later and never used
+...
+52 |                 status = Some(st);
+   |                 ----------------- `status` is overwritten here before the previous value is read
+   |
+   = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `vifast-uigw` (test "kt867_bind_guard") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.05s
+     Running tests/kt867_bind_guard.rs (target-task/kt867/debug/build/vifast-uigw/1bf9f64c4536d5db/out/kt867_bind_guard-1bf9f64c4536d5db)
+
+running 6 tests
+test hub_tu_choi_non_loopback_truoc_khi_bind ... FAILED
+test relay_tu_choi_non_loopback_truoc_khi_bind ... FAILED
+test serve_tu_choi_non_loopback_truoc_khi_bind ... FAILED
+test static_chap_nhan_loopback_v4_localhost_v6 ... FAILED
+test static_tu_choi_bind_khong_hop_le_va_khong_phai_loopback ... FAILED
+test static_tu_choi_non_loopback_truoc_khi_bind ... FAILED
+
+failures:
+
+---- hub_tu_choi_non_loopback_truoc_khi_bind stdout ----
+
+thread 'hub_tu_choi_non_loopback_truoc_khi_bind' (417023272) panicked at tools/vifast-uigw/tests/kt867_bind_guard.rs:95:5:
+hub --bind 0.0.0.0:62029: tiến trình không được treo/khởi động (stdout=vifast-uigw hub listening on http://0.0.0.0:62029
+ stderr=)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- relay_tu_choi_non_loopback_truoc_khi_bind stdout ----
+
+thread 'relay_tu_choi_non_loopback_truoc_khi_bind' (417023298) panicked at tools/vifast-uigw/tests/kt867_bind_guard.rs:107:5:
+relay --bind 0.0.0.0:62030: stderr phải nói non-loopback: desktop-relay: serial tcp:127.0.0.1:1: Connection refused (os error 61)
+
+
+---- serve_tu_choi_non_loopback_truoc_khi_bind stdout ----
+
+thread 'serve_tu_choi_non_loopback_truoc_khi_bind' (417023300) panicked at tools/vifast-uigw/tests/kt867_bind_guard.rs:95:5:
+serve --bind 0.0.0.0:62032: tiến trình không được treo/khởi động (stdout=vifast-uigw listening on http://0.0.0.0:62032
+ stderr=)
+
+---- static_chap_nhan_loopback_v4_localhost_v6 stdout ----
+
+thread 'static_chap_nhan_loopback_v4_localhost_v6' (417023375) panicked at tools/vifast-uigw/tests/kt867_bind_guard.rs:233:9:
+static --bind localhost:62034: readiness phải chứa `http://127.0.0.1:62034`, nhận `static: http://[::1]:62034
+`
+
+---- static_tu_choi_bind_khong_hop_le_va_khong_phai_loopback stdout ----
+
+thread 'static_tu_choi_bind_khong_hop_le_va_khong_phai_loopback' (417023379) panicked at tools/vifast-uigw/tests/kt867_bind_guard.rs:174:9:
+assertion `left == right` failed: static --bind `` phải exit 2: stderr=static: bind : invalid socket address
+
+  left: Some(1)
+ right: Some(2)
+
+---- static_tu_choi_non_loopback_truoc_khi_bind stdout ----
+
+thread 'static_tu_choi_non_loopback_truoc_khi_bind' (417023382) panicked at tools/vifast-uigw/tests/kt867_bind_guard.rs:149:9:
+static --bind 0.0.0.0:62035: thông điệp phải nói rõ từ chối trước khi bind: static: từ chối bind non-loopback 0.0.0.0:62035 (chỉ 127.0.0.1/::1)
+
+
+
+failures:
+    hub_tu_choi_non_loopback_truoc_khi_bind
+    relay_tu_choi_non_loopback_truoc_khi_bind
+    serve_tu_choi_non_loopback_truoc_khi_bind
+    static_chap_nhan_loopback_v4_localhost_v6
+    static_tu_choi_bind_khong_hop_le_va_khong_phai_loopback
+    static_tu_choi_non_loopback_truoc_khi_bind
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.58s
+
+error: test failed, to rerun pass `-p vifast-uigw --test kt867_bind_guard`
+rc=101

@@ -1,0 +1,34 @@
+KT-867 ELF proof (TLS ngoài termsrv_desktop.elf)
+base=eac98dcc commit_on_branch=eac98dcc8c432bc015166a054f7e2f29fa7d21e9
+
+$ git diff --stat eac98dcc -- user kernel lib Cargo.toml Cargo.lock spec
+(rỗng — 0 byte đổi)
+$ git status --porcelain -- user kernel lib Cargo.toml Cargo.lock spec
+(rỗng — sạch)
+
+image=target-task/kt867/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+image_sha256=fc650d3381340ff19b5e392d3937d53527b5012413f1005a991f0a6a8a873489
+image_bytes=1520768
+
+elf=target-task/kt867/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf
+termsrv_desktop_elf_sha256=9d60e174de80d6b771d1be239cfb5a0c635cb02f44a1ddef60194540e5d5c8fc
+termsrv_desktop_elf_bytes=311816
+build_log=warning: vifast-kbin-riscv64@0.1.0: KT-888 ratchet termsrv_desktop.elf: 102/160 (PT_LOAD=94 stack=7 ipc=1)
+image_marker_uigw-edge=0
+image_marker_OpenSSL=0
+image_marker_rustls=0
+image_marker_mbedtls=0
+image_marker_BoringSSL=0
+image_marker_TLSv1=0
+image_marker_SSL_CTX=0
+image_marker_ssl_ctx=0
+termsrv_desktop_elf_marker_uigw-edge=0
+termsrv_desktop_elf_marker_OpenSSL=0
+termsrv_desktop_elf_marker_rustls=0
+termsrv_desktop_elf_marker_mbedtls=0
+termsrv_desktop_elf_marker_BoringSSL=0
+termsrv_desktop_elf_marker_TLSv1=0
+termsrv_desktop_elf_marker_SSL_CTX=0
+termsrv_desktop_elf_marker_ssl_ctx=0
+
+Kết luận: 0 byte user/ kernel/ lib/ Cargo.toml Cargo.lock spec/ đổi so base; ELF giữ 102/160 (PT_LOAD=94 stack=7 ipc=1); 0 marker TLS stack trong ảnh/ELF; edge TLS nằm hoàn toàn ngoài ảnh (Python host).

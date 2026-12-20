@@ -1,0 +1,26 @@
+# kt867-tls-edge.sh: image=/Users/mps/dvchd/wt-kt867/target-task/kt867/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 sha256=fc650d3381340ff19b5e392d3937d53527b5012413f1005a991f0a6a8a873489 bytes=1520768
+# kt867-tls-edge.sh: uigw=/Users/mps/dvchd/wt-kt867/target-task/kt867/debug/vifast-uigw edge=/Users/mps/dvchd/wt-kt867/tools/uigw-edge.py
+# kt867-tls-edge.sh: cert self-signed trong TMP (không commit key); openssl=/opt/homebrew/bin/openssl
+TAP version 13
+ok 1 host-static-tu-choi-non-loopback-truoc-khi-bind
+ok 2 host-edge-tu-choi-non-loopback-khong-tls
+ok 3 host-edge-chap-nhan-non-loopback-khi-co-tls
+# kt867-tls-edge.sh: QEMU pid=29137 pgid=29137 hostfwd=127.0.0.1:62253 edge=127.0.0.1:62255
+ok 4 boot-desktop-rng-ready
+# kt867-tls-edge.sh: boot ready=1 (log=/Users/mps/dvchd/wt-kt867/agent/JOURNAL/kt867-tls-edge-20261220/qemu-kt867-logs/boot.log)
+ok 5 mint-token-agent-local-pairing (len=68 prefix=vf1_)
+ok 6 driver-1 https / /app.js /proto.js /config.js=200 (config chứa wss://127.0.0.1:62255/ws)
+ok 7 driver-2 WSS subprotocol 101 + Hello Agent(2) + Attach Ack + Snapshot nodes=10
+ok 8 driver-3 WSS Bearer 101 + Hello Agent(2)
+ok 9 driver-4 WSS /ws không token ⇒ 403 (không 101/Accept)
+ok 10 driver-5 WSS query legacy (?role=/?token=/? rỗng) ⇒ 403 (không 101/Accept)
+ok 11 driver-6 WSS token giả ⇒ 403 (guest xác thực token, edge chỉ forward)
+ok 12 edge-log-khong-lo-token-header (req_lines=12 leak=0)
+ok 13 guest-serial-token-chi-dong-local-pair (occurrences=1 uigw=0 header=0)
+ok 14 edge-khong-ghi-audit-anchor (cwd_files=0 help_options=0)
+ok 15 image-khong-nhung-tls-edge (hits=0)
+ok 16 positive-no-panic
+# kt867-tls-edge.sh: logdir=/Users/mps/dvchd/wt-kt867/agent/JOURNAL/kt867-tls-edge-20261220/qemu-kt867-logs
+1..16
+# kt867-tls-edge.sh: 16/16 phép kiểm xanh
+own_rc=0

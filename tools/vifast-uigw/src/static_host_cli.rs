@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
-use vifast_uigw::ws;
+use vifast_uigw::{net_guard, ws};
 
 const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
 const PROTO_JS: &[u8] = include_bytes!("../web/proto.js");
@@ -175,10 +175,19 @@ pub fn run(bind: &str, ws_url: &str) -> ExitCode {
         eprintln!("static: --ws-url bị từ chối: {e}");
         return ExitCode::from(2);
     }
-    let listener = match TcpListener::bind(bind) {
+    // **`KT-867`** — loopback guard **trước khi bind**: non-loopback bị từ chối rõ ràng (exit 2),
+    // không có listener nào được mở (trước đây bind trước rồi mới kiểm `local_addr`).
+    let bind_addr = match net_guard::parse_loopback_bind(bind) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("static: từ chối bind {bind} trước khi bind: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let listener = match TcpListener::bind(bind_addr) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("static: bind {bind}: {e}");
+            eprintln!("static: bind {bind_addr}: {e}");
             return ExitCode::from(1);
         }
     };
@@ -189,7 +198,7 @@ pub fn run(bind: &str, ws_url: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    // Loopback guard: bind non-loopback bị từ chối trước khi phục vụ bất kỳ request nào.
+    // Phòng thủ nhiều lớp: địa chỉ bind đã được kiểm loopback từ trước; giữ kiểm lại `local_addr`.
     if !addr.ip().is_loopback() {
         eprintln!("static: từ chối bind non-loopback {addr} (chỉ 127.0.0.1/::1)");
         return ExitCode::from(2);

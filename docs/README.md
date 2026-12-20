@@ -33,6 +33,7 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 | [`hien-trang/07-lich-su-v1-v2.md`](hien-trang/07-lich-su-v1-v2.md) | Lịch sử v1 → v2 (đã bỏ khỏi cây, `D2-372`) |
 | [`hien-trang/08-lich-su-u1-u3.md`](hien-trang/08-lich-su-u1-u3.md) | Chắt lọc kế hoạch `D2-373` (U1 → U3) & bài học vận hành; toàn văn ở tag `docs-archive-2026-12-18` |
 | [`guides/scope-matrix.md`](guides/scope-matrix.md) | Ma trận chọn tầng kiểm theo phạm vi thay đổi (`D2-342`) |
+| [`guides/edge-tls-dev.md`](guides/edge-tls-dev.md) | `KT-867` — TLS edge host **dev preview** (`tools/uigw-edge.py`), loopback guard, cảnh báo mô hình tin cậy (TLS ngoài ELF) |
 | [`guides/k6-git-guard.md`](guides/k6-git-guard.md) | Quy ước hook `git-guard` và bảo vệ nhánh |
 | [`guides/k6-machine-rules.md`](guides/k6-machine-rules.md) | Luật máy về số liệu (`verify-numbers.py`) |
 | [`guides/scn-format.md`](guides/scn-format.md) | Định dạng kịch bản `.scn` cho L1/sim |

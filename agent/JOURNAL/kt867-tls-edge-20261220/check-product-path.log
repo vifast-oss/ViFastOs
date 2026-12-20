@@ -1,0 +1,27 @@
+ok 1 - ca 1 (dương): cây đường sản phẩm tối thiểu sạch
+ok 2 - ca 2 (âm): DemoWorkspace trong bao đóng guest ⇒ E_DEMO_IN_PRODUCT
+ok 3 - ca 3 (âm): LiveGuestWorkspace ⇒ E_DEMO_IN_PRODUCT (A2)
+ok 4 - ca 4 (âm): fixture `hello.txt` trong mã sản phẩm ⇒ E_FIXTURE_IN_PRODUCT
+ok 5 - ca 5 (dương): fixture trong #[cfg(test)] được miễn
+ok 6 - ca 6 (âm): ConsoleFilter ⇒ E_CONSOLE_PARSE_IN_PRODUCT
+ok 7 - ca 7 (âm): parse_actor trong bao đóng ⇒ E_HOST_RELAY_IN_PRODUCT (C3)
+ok 8 - ca 8 (dương): định danh cấm trong comment không bị bắt
+ok 9 - ca 9 (âm): launcher `--desktop-relay`/`--serial`/`hub` ⇒ E_LAUNCHER_DEV_PATH
+ok 10 - ca 10 (dương): `-serial none` + comment dev không bị bắt oan
+ok 11 - ca 11 (âm): launcher thiếu `vifast-uigw static` ⇒ E_LAUNCHER_NO_STATIC
+ok 12 - ca 12 (âm): `ui desktop` trỏ `uigw-os.sh` ⇒ E_PRODUCT_DISPATCH
+ok 13 - ca 13 (âm): help `ui os` thiếu dev/legacy ⇒ E_HELP_DEV_LABEL
+ok 14 - ca 14 (âm): static host dùng DemoWorkspace ⇒ E_STATIC_HOST_BANNED
+ok 15 - ca 15 (âm): mod thiếu tệp ⇒ E_CLOSURE_MISSING (fail-closed)
+ok 16 - ca 16 (âm): manifest guest phụ thuộc crate hosted ⇒ E_CLOSURE_HOST_CRATE
+ok 17 - ca 17 (dương): allowlist demo_tree_vi hợp lệ được miễn và in ra
+ok 18 - ca 18 (âm): allowlist che DemoWorkspace ⇒ E_ALLOW_BAD + vẫn ĐỎ
+ok 19 - ca 19 (âm): allowlist lệch trần ⇒ E_ALLOW_STALE
+ok 20 - ca 20 (âm/dương): ảnh quét marker cấm đúng (DemoWorkspace/hello.txt/ConsoleFilter)
+ok 21 - ca 21 (âm): Web role local + thiếu VIFAST_ENDPOINT ⇒ E_WEB_LOCAL_ROLE/E_WEB_NO_ENDPOINT
+ok 22 - ca 22 (dương): bao đóng không mở `#[cfg(test)] mod tests;` (closure=5)
+SELFTEST OK cases=22/22
+check-product-path: closure=130 launchers=2 allowlist=1 hits=0 ok=1
+check-product-path: allowlist (1 mục):
+  - user/gpusrv/src/render.rs token=demo_tree_vi trần=1 — bằng chứng pixel QEMU gpu_qemu.rs (KT-754/KT-760) trong crate dùng chung gpusrv; không gọi trên đường product-desktop; chủ lead; rà lại KT-875/đóng gói
+rc=0

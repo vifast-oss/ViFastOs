@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running unittests src/lib.rs (target-task/kt867/debug/build/vifast-uigw/ac4fd8b1b6b19c00/out/vifast_uigw-ac4fd8b1b6b19c00)
+
+running 3 tests
+test net_guard::tests::nhan_loopback_v4_v6_localhost ... ok
+test net_guard::tests::tu_choi_cu_phap_hong ... ok
+test net_guard::tests::tu_choi_non_loopback_kem_ly_do ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+rc=0

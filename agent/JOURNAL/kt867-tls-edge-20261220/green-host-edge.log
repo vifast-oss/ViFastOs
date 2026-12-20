@@ -1,0 +1,30 @@
+ok 1 - edge-tool-present
+ok 2 - gen-cert-self-signed-trong-tmp
+ok 3 - tu-choi-non-loopback-khong-tls (0.0.0.0:62296) # rc=2 stderr=edge: từ chối bind non-loopback 0.0.0.0:62296 trước khi bind: cần --cert/--key (TLS) cho non-loopback; HTTP/WS trần chỉ được bind loopback 127.0.0.1/[::1]
+ok 4 - tu-choi-non-loopback-khong-tls (192.0.2.1:62297) # rc=2 stderr=edge: từ chối bind non-loopback 192.0.2.1:62297 trước khi bind: cần --cert/--key (TLS) cho non-loopback; HTTP/WS trần chỉ được bind loopback 127.0.0.1/[::1]
+ok 5 - non-loopback-tls-chap-nhan-bind # edge: TLS 1.2+ bật (dev preview self-signed; host root/TLS termination thấy traffic/token; guest vẫn xác thực token/policy/audit)
+edge: listen https://0.0.0.0:6
+ok 6 - https-app-js-200-qua-edge # HTTP/1.1 200 OK
+ok 7 - static-request-nguyen-van-khong-chen-header
+ok 8 - https-get-index-200
+ok 9 - https-get-proto.js-200
+ok 10 - https-get-config.js-200
+ok 11 - https-duong-la-404-tu-upstream
+ok 12 - loopback-khong-tls-http-thuong
+ok 13 - wss-subprotocol-101-va-echo-vifast-ui # HTTP/1.1 101 Switching Protocols
+ok 14 - wss-subprotocol-header-nguyen-van-toi-upstream
+ok 15 - wss-frame-echo-nguyen-ven # b'edge-echo'
+ok 16 - wss-frame-upstream-to-client
+ok 17 - wss-bearer-101-va-header-nguyen-van
+ok 18 - wss-khong-token-403-tu-upstream-khong-101 # HTTP/1.1 403 Forbidden
+ok 19 - edge-khong-tu-cap-quyen-khong-token (van forward toi upstream)
+ok 20 - wss-query-nguyen-van-bi-upstream-tu-choi (role)
+ok 21 - wss-query-nguyen-van-bi-upstream-tu-choi (token)
+ok 22 - tran-header-khong-toi-upstream
+ok 23 - tran-body-413-khong-toi-upstream # HTTP/1.1 413 Payload Too Large
+ok 24 - tran-frame-khong-forward-upstream
+ok 25 - log-edge-khong-lo-token-authorization-subprotocol # bytes=1039
+ok 26 - edge-khong-ghi-audit-anchor # []
+1..26
+# test-uigw-edge: 26/26 xanh
+rc=0

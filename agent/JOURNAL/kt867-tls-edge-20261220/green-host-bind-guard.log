@@ -1,0 +1,15 @@
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt867/tools/vifast-uigw)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.31s
+     Running tests/kt867_bind_guard.rs (target-task/kt867/debug/build/vifast-uigw/1bf9f64c4536d5db/out/kt867_bind_guard-1bf9f64c4536d5db)
+
+running 6 tests
+test hub_tu_choi_non_loopback_truoc_khi_bind ... ok
+test relay_tu_choi_non_loopback_truoc_khi_bind ... ok
+test serve_tu_choi_non_loopback_truoc_khi_bind ... ok
+test static_chap_nhan_loopback_v4_localhost_v6 ... ok
+test static_tu_choi_bind_khong_hop_le_va_khong_phai_loopback ... ok
+test static_tu_choi_non_loopback_truoc_khi_bind ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+
+rc=0

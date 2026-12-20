@@ -1,0 +1,2 @@
+# qemu_guard: pid=27796 date_utc=2026-12-20T06:50:01Z
+# boot_start seq=1 pid=27849 pgid=27849 isolated=1 timeout_ds=400 log=/Users/mps/dvchd/wt-kt867/agent/JOURNAL/kt867-tls-edge-20261220/regress-guest-direct-web/ws-direct-web.log

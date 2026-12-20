@@ -534,7 +534,15 @@ pub fn run(
     log_path: Option<&str>,
     serial_log_path: Option<&str>,
 ) -> ExitCode {
-    let listener = match TcpListener::bind(bind) {
+    // **`KT-867`** — relay dev (WS trần) cũng chỉ bind loopback; từ chối non-loopback trước khi bind.
+    let bind_addr = match vifast_uigw::net_guard::parse_loopback_bind(bind) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("desktop-relay: từ chối bind {bind} trước khi bind: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let listener = match TcpListener::bind(bind_addr) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("desktop-relay: bind {bind}: {e}");

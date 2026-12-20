@@ -4,6 +4,7 @@
 
 pub mod bridge;
 pub mod client;
+pub mod net_guard;
 pub mod render;
 pub mod render_png;
 pub mod server;
