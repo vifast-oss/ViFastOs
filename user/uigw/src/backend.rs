@@ -121,6 +121,13 @@ impl DesktopBackend {
     /// **`KT-873`** — dựng Files/Processes/Text + Editor trên SDK Elm. Gọi **sau** `Desktop::init`
     /// (từ `rt_main`, khung init đã giải phóng): stack termsrv 7 trang sát đáy, dựng Elm trong
     /// `init` làm tràn guard (đo fault Write 0x400f8ff8).
+    ///
+    /// **`KT-880b` merge** — public cho test/host dựng `Gateway<DesktopBackend>` trực tiếp (như
+    /// `GuestDesktop::new()` làm trong `boot_elm`); không đổi hành vi production.
+    pub fn init_elm(&mut self, tree: &mut TreeStore) {
+        self.ensure_elm(tree);
+    }
+
     pub(crate) fn ensure_elm(&mut self, tree: &mut TreeStore) {
         if self.elm.is_some() {
             return;

@@ -107,6 +107,9 @@ fn key_raw(
 
 fn setup(engine: Box<dyn ImeEngine>) -> (G, ClientId, NodeId) {
     let mut g: G = Gateway::new(DesktopBackend::new(), "kt880b", 100, Policy::new(1000));
+    // KT-873: node TextField (cửa sổ Text) dựng bởi app Elm — backend trực tiếp phải gọi init_elm
+    // (GuestDesktop::new() tự boot_elm; test này dùng Gateway thô để kiểm Web boundary).
+    let _ = g.with_backend_and_tree(|backend, tree| backend.init_elm(tree));
     let (agent, _) = g.connect(Actor::Agent(1));
     let out = send(
         &mut g,
