@@ -1,0 +1,3 @@
+check-product-path: closure=144 launchers=2 allowlist=1 hits=0 ok=1
+check-product-path: allowlist (1 mục):
+  - user/gpusrv/src/render.rs token=demo_tree_vi trần=1 — bằng chứng pixel QEMU gpu_qemu.rs (KT-754/KT-760) trong crate dùng chung gpusrv; không gọi trên đường product-desktop; chủ lead; rà lại KT-875/đóng gói

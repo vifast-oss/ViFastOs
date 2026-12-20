@@ -9,6 +9,9 @@ Nguồn: `cargo metadata --locked` của workspace `Cargo.toml`; allowlist: `den
 
 | Gói | Phiên bản | Giấy phép | Nguồn |
 |---|---|---|---|
+| `arrayvec` | `0.7.8` | `MIT OR Apache-2.0` | `path (nội bộ)` |
+| `vfk-core` | `0.1.3` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
+| `vi-syllable` | `0.1.3` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-abi` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-agentctl` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-alloc` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
@@ -32,5 +35,6 @@ Nguồn: `cargo metadata --locked` của workspace `Cargo.toml`; allowlist: `den
 | `vifast-uigw` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-vfs` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-virtio` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
+| `vifastkey-conformance` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 
-Tổng: **23** gói (nội bộ/workspace: **23**, từ registry/git: **0**).
+Tổng: **27** gói (nội bộ/workspace: **27**, từ registry/git: **0**).

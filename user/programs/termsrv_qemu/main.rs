@@ -1202,6 +1202,8 @@ pub extern "C" fn _start() -> ! {
     init_ipc_buffer();
     set_recv_window(WINDOW);
     put(b"# term: up ok=1\n");
+    #[cfg(vfk_probe)]
+    vfk_probe::run();
     core_selftest();
     register_name();
     rt_main()
@@ -1216,3 +1218,7 @@ fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     put(b"# term: panic\n");
     exit(99)
 }
+
+// **`KT-889`** — probe engine ViFastKey vendored (rig `vfk-probe`, không bật mặc định).
+#[cfg(vfk_probe)]
+mod vfk_probe;

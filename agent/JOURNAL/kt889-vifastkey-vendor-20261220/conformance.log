@@ -1,0 +1,24 @@
+   Compiling arrayvec v0.7.8 (/Users/mps/dvchd/wt-kt889/vendor/arrayvec)
+   Compiling vfk-core v0.1.3 (/Users/mps/dvchd/wt-kt889/lib/vifastkey/vfk-core)
+   Compiling vifastkey-conformance v0.1.0 (/Users/mps/dvchd/wt-kt889/lib/vifastkey/conformance)
+    Finished `release` profile [optimized] target(s) in 1.81s
+     Running unittests src/lib.rs (target-task/kt889-host/release/build/vifastkey-conformance/33e470454efe429f/out/vifastkey_conformance-33e470454efe429f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/conformance.rs (target-task/kt889-host/release/build/vifastkey-conformance/a75ed1e1cc6b35c3/out/conformance-a75ed1e1cc6b35c3)
+
+running 1 test
+vifastkey-conformance: fixture=/Users/mps/dvchd/wt-kt889/lib/vifastkey/conformance/../../../test/fixtures/vifastkey-conformance-core.jsonl vectors=10404 telex=5252 vni=5152 transform_str=10404/10404 composer=10404/10404 elapsed=175.1515ms
+test core_conformance_vendored ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+   Doc-tests vifastkey_conformance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,54 @@
+# check-wake-depinfo: root=/Users/mps/dvchd/wt-kt889
+# phạm vi (cargo metadata): 36 crate bảo vệ, 1 crate từ chối rõ
+#   bảo vệ: vifast-core (kernel/vifast-core)
+#   bảo vệ: vifast-kbin-aarch64 (kernel/vifast-kbin-aarch64)
+#   bảo vệ: vifast-kbin-riscv64 (kernel/vifast-kbin-riscv64)
+#   bảo vệ: vifast-kbin-x86_64 (kernel/vifast-kbin-x86_64)
+#   bảo vệ: vifast-kbuild (kernel/vifast-kbuild)
+#   bảo vệ: vifast-ktest (kernel/vifast-ktest)
+#   bảo vệ: vifast-plat-aarch64 (kernel/vifast-plat-aarch64)
+#   bảo vệ: vifast-plat-common (kernel/vifast-plat-common)
+#   bảo vệ: vifast-plat-riscv64 (kernel/vifast-plat-riscv64)
+#   bảo vệ: vifast-plat-riscv64-logic (kernel/vifast-plat-riscv64-logic)
+#   bảo vệ: vifast-plat-x86_64 (kernel/vifast-plat-x86_64)
+#   bảo vệ: vifast-abi (lib/vifast-abi)
+#   bảo vệ: vifast-alloc (lib/vifast-alloc)
+#   bảo vệ: vifast-elf (lib/vifast-elf)
+#   bảo vệ: vifast-fs (lib/vifast-fs)
+#   bảo vệ: vifast-fsutil (lib/vifast-fsutil)
+#   bảo vệ: vifast-gateway-core (lib/vifast-gateway-core)
+#   bảo vệ: vifast-gateway-hosted (lib/vifast-gateway-hosted)
+#   bảo vệ: vifast-idl (lib/vifast-idl)
+#   bảo vệ: vifast-net (lib/vifast-net)
+#   bảo vệ: vifast-objmem (lib/vifast-objmem)
+#   bảo vệ: vifast-pte (lib/vifast-pte)
+#   bảo vệ: vifast-ring (lib/vifast-ring)
+#   bảo vệ: vifast-scenario (lib/vifast-scenario)
+#   bảo vệ: vifast-sync (lib/vifast-sync)
+#   bảo vệ: vifast-traceformat (lib/vifast-traceformat)
+#   bảo vệ: vifast-ui-elm (lib/vifast-ui-elm)
+#   bảo vệ: vifast-ui-proto (lib/vifast-ui-proto)
+#   bảo vệ: vifast-vfs (lib/vifast-vfs)
+#   bảo vệ: vifast-virtio (lib/vifast-virtio)
+#   bảo vệ: vifastkey-conformance (lib/vifastkey/conformance)
+#   bảo vệ: vfk-core (lib/vifastkey/vfk-core)
+#   bảo vệ: vi-syllable (lib/vifastkey/vi-syllable)
+#   bảo vệ: vifast-sim (sim/vifast-sim)
+#   bảo vệ: vifast-uigw (tools/vifast-uigw)
+#   bảo vệ: arrayvec (vendor/arrayvec)
+#   từ chối rõ: vifast-agentctl (tools/vifast-agentctl) — công cụ (tools/), không phải sản phẩm
+# đơn vị host: /Users/mps/.cargo/bin/cargo check --manifest-path /Users/mps/dvchd/wt-kt889/Cargo.toml --workspace --message-format=json → RC=0 (0.87 s), 30 artifact, 30 tệp .d, 188 tệp .rs [target dir: /Users/mps/dvchd/wt-kt889/target]
+# đơn vị kernel: /Users/mps/.cargo/bin/cargo check --manifest-path /Users/mps/dvchd/wt-kt889/kernel/Cargo.toml --workspace --message-format=json --target riscv64gc-unknown-none-elf → RC=0 (1.43 s), 23 artifact, 22 tệp .d, 223 tệp .rs [target dir: /Users/mps/dvchd/wt-kt889/kernel/target]
+# rustc nạp: 385 tệp .rs trong cây (gộp 2 đơn vị)
+# quét: 385 tệp (tệp cửa wake: 2 — KHÔNG miễn cả tệp; miễn 0 tệp test-only)
+# tệp sinh trong target dir (đã quét): 0
+# test-only: đồ thị module (180 tệp test-only)
+# tệp CHỈ tới được qua #[path]/include!/macro (ngoài mọi <crate>/src): 6
+#   kernel/vifast-kbin-riscv64/build_desktop.rs
+#   kernel/vifast-kbin-riscv64/build_fsbridge.rs
+#   kernel/vifast-kbin-riscv64/build_rng.rs
+#   tools/vifast-uigw/web/app.js
+#   tools/vifast-uigw/web/index.html
+#   tools/vifast-uigw/web/proto.js
+# tệp ngoài phạm vi luật wake tĩnh (in_test_only_wake_scope): 159
+# check-wake-depinfo: errors=0 warnings=0 (18.67 s)

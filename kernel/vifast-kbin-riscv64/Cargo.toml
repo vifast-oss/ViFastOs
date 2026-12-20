@@ -114,6 +114,10 @@ product-desktop = ["product-general", "vifast-plat-riscv64/desktop"]
 # `app_fault.elf` (fault U-mode) để kiểm `fault_ep` báo đúng.
 app-rig = ["product-desktop"]
 app-rig-fault = ["app-rig"]
+# **`KT-889`** — rig **đo engine ViFastKey** trong `termsrv_desktop.elf` (vendor `vfk-core` +
+# `vi-syllable` + `arrayvec`, probe `vfk_probe.rs`): chỉ ảnh build kèm `vfk-probe` bật (harness
+# ngoài T2 `test/boot/vfk-probe.sh`); `product-desktop` không bật ⇒ ELF/ảnh mặc định 0 byte đổi.
+vfk-probe = ["product-desktop"]
 # **`KT-892`** (`DM-21b`) — chẩn đoán **ngoài T2**, không default: watermark stack (`# stack:`) và
 # ca tràn guard (`stack-guard-probe`). Ảnh T2/ảnh không bật giữ nguyên mã/hành vi.
 stack-probe = ["vifast-plat-riscv64/stack-probe"]
