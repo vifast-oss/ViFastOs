@@ -34,8 +34,8 @@
 #      `alloc fail` trên serial.
 #  15. disk-real-after-shutdown: `vifast-fsutil` trên đĩa sau khi tắt VM — `hello.txt` đã bị xoá
 #      thật (Local duyệt Confirm), `notes.txt`/`z-alpha.txt` còn nguyên nội dung.
-#  16. elf-frozen-pages: `termsrv_desktop.elf` ≤ 88 PT_LOAD + 7 stack + 1 IPC = ≤ 96/96
-#      (D2-395 đóng băng `termsrv`; harness chỉ thêm file `test/boot/`, 0 sửa guest/product).
+#  16. elf-frozen-pages: `termsrv_desktop.elf` ≤ 152 PT_LOAD + 7 stack + 1 IPC = ≤ 160/160
+#      (KT-888/DM-21 nâng cap profile-gated 160; giữ 7 stack + 1 IPC; 0 nới thêm).
 #  17. launcher-product-scan: `tools/uigw-desktop.sh` không chứa hub/`--desktop-relay`/`--serial`.
 #
 # # Phạm vi trung thực / nợ đã biết
@@ -424,7 +424,7 @@ else
     bad "disk-real-after-shutdown: hello_missing=$host_hello_missing notes_ok=$host_notes_ok alpha_ok=$host_alpha_ok (disk=$DISK)"
 fi
 
-# --- 16: trần trang termsrv_desktop.elf (đóng băng D2-395) ------------------------------------
+# --- 16: trần trang termsrv_desktop.elf (cap 160 KT-888/DM-21; giữ stack 7 + IPC 1) -----------
 ELF="$ELF_OVERRIDE"
 if [ -z "$ELF" ]; then
     ELF="$(find "$TD" -name termsrv_desktop.elf -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -1 || true)"
@@ -448,10 +448,10 @@ PYEOF
     elf_bytes="$(wc -c <"$ELF" | tr -d ' ')"
     elf_sha="$(shasum -a 256 "$ELF" | cut -c1-16)"
     echo "# elf: $ELF bytes=$elf_bytes sha256_16=$elf_sha"
-    if [ -n "$pages" ] && [ "$pages" -le 88 ]; then
-        good "elf-frozen-pages: termsrv_desktop.elf $pages PT_LOAD + 7 stack + 1 IPC = $((pages + 8))/96 (≤ 96, D2-395; 0 sửa guest/product)"
+    if [ -n "$pages" ] && [ "$pages" -le 152 ]; then
+        good "elf-frozen-pages: termsrv_desktop.elf $pages PT_LOAD + 7 stack + 1 IPC = $((pages + 8))/160 (≤ 160, KT-888/DM-21 profile-general; 7 stack + 1 IPC)"
     else
-        bad "elf-frozen-pages: termsrv_desktop.elf PT_LOAD=${pages:-?} (cần ≤ 88 + 8 = ≤ 96)"
+        bad "elf-frozen-pages: termsrv_desktop.elf PT_LOAD=${pages:-?} (cần ≤ 152 + 8 = ≤ 160)"
     fi
 else
     bad "elf-frozen-pages: không thấy termsrv_desktop.elf (ELF=${ELF:-none}, TD=$TD)"

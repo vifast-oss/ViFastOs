@@ -5,7 +5,7 @@
 #
 # # Bằng chứng (TAP — 1 boot `product-desktop`, 0 relay)
 #   1. kernel cấp cap cho termsrv: `# product term: proc ps ep=33 reply=34 caps=1`;
-#   2. trần trang: `termsrv_desktop.elf` ≤ 88 PT_LOAD + 7 stack + 1 IPC = 96/96 (0 dự phòng);
+#   2. trần trang: `termsrv_desktop.elf` ≤ 152 PT_LOAD + 7 stack + 1 IPC = 160/160 (KT-888/DM-21; giữ 7+1);
 #   3. Web WS guest-direct Attach ⇒ Snapshot Window `Processes` có đúng 3 `ListItem`
 #      `pid=<pid> state=<mã>` (mã TCB 0..=10; `proc_state_name` là bảng tên host-test/đối chiếu);
 #   4. đối chiếu nguồn thật: gõ `ps` qua bàn phím ảo (monitor `sendkey`) → tập pid trong
@@ -311,7 +311,7 @@ main() {
     else
         bad "boot: thiếu '# term: desktop=1' hoặc '# product term: proc ps ep=33 reply=34 caps=1'"
     fi
-    # ---- 2) trần trang: termsrv_desktop.elf ≤ 88 PT_LOAD + 7 stack + 1 IPC = 96/96 ---------
+    # ---- 2) trần trang: termsrv_desktop.elf ≤ 152 PT_LOAD + 7 stack + 1 IPC = 160/160 (KT-888) --
     local elf="" pages=""
     elf="$(find "$TD" -name termsrv_desktop.elf -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -1 || true)"
     if [ -n "$elf" ]; then
@@ -331,10 +331,10 @@ print(n)
 PYEOF
 )"
     fi
-    if [ -n "$pages" ] && [ "$pages" -le 88 ]; then
-        good "trần trang: termsrv_desktop.elf $pages PT_LOAD + 7 stack + 1 IPC = $((pages + 8))/96 (≤ 96, không nới hằng)"
+    if [ -n "$pages" ] && [ "$pages" -le 152 ]; then
+        good "trần trang: termsrv_desktop.elf $pages PT_LOAD + 7 stack + 1 IPC = $((pages + 8))/160 (≤ 160, KT-888/DM-21 profile-general; không nới thêm)"
     else
-        bad "termsrv_desktop.elf vượt trần trang (PT_LOAD=${pages:-?}, cần ≤ 88 + 7 stack + 1 IPC ≤ 96)"
+        bad "termsrv_desktop.elf vượt trần trang (PT_LOAD=${pages:-?}, cần ≤ 152 + 7 stack + 1 IPC ≤ 160)"
     fi
     if wait_log '^shell>$' 60 && wait_log '^# \[UIGW\] ws listen port=8080 ok=1' 30; then
         good "shell u-mode lên + WS guest-direct listener 8080 sẵn sàng"
