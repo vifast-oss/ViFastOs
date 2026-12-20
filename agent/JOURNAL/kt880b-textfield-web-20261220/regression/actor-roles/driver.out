@@ -1,0 +1,4 @@
+RESULT 2 ok 12 đường cấm (query/legacy/thiếu token/token giả/trùng/xung đột/path lạ) ⇒ 403 trước upgrade (không Accept); Bearer Agent & subprotocol Remote ⇒ 101 + Accept RFC (echo vifast-ui)
+RESULT 3 ok 2 WS client đồng thời: A client=5 actor=Remote(3) (subprotocol); B client=6 actor=Agent(2) (Bearer); Attach ⇒ Ack+Snapshot
+RESULT 4 ok Agent(2) giữ lease (seq 10); phím Tab/Down native ⇒ Lease actor=Local (seq 11); serial lease holder=local; Agent RequestWrite#2103 ⇒ NoWriteLease
+RESULT 6 ok Remote(3) RequestWrite#1104 ⇒ Forbidden (scope read-only từ token); Agent(2) RequestWrite#2104 ⇒ NoWriteLease (Local đang giữ lease) — actor/scope tách đúng theo token

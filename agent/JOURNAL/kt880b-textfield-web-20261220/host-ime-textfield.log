@@ -1,0 +1,39 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-ui-proto)
+   Compiling arrayvec v0.7.8 (/Users/mps/dvchd/wt-kt880b/vendor/arrayvec)
+   Compiling vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-idl)
+   Compiling vi-syllable v0.1.3 (/Users/mps/dvchd/wt-kt880b/lib/vifastkey/vi-syllable)
+   Compiling vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-net)
+   Compiling vfk-core v0.1.3 (/Users/mps/dvchd/wt-kt880b/lib/vifastkey/vfk-core)
+   Compiling vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt880b/user/termsrv)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-gateway-core)
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt880b/user/uigw)
+    Finished `test` profile [optimized] target(s) in 5.30s
+     Running tests/ime.rs (target-task/kt880b-host/debug/build/vifast-uigw-guest/056196aa9eaf7531/out/ime-056196aa9eaf7531)
+
+running 11 tests
+test backspace_sua_tu_va_khong_mat_phim ... ok
+test bien_24_phim_tu_chot_khong_mat_phim ... ok
+test conformance_adapter_subset ... ok
+test engine_replace_va_ignore_giu_hop_dong ... ok
+test huy_preedit_khi_mat_focus_doi_cua_so_tat_toggle ... ok
+test password_url_number_khong_compose ... ok
+test tab_va_phim_tat_huy_preedit ... ok
+test telex_tieengss_backspace_thanh_tieng ... ok
+test telex_tieng_viet_preedit_commit ... ok
+test toggle_alt_i_cycle_va_khong_dung_alt_pairing ... ok
+test vni_tieng_viet_preedit_commit ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/text_field.rs (target-task/kt880b-host/debug/build/vifast-uigw-guest/c68574db82ccd683/out/text_field-c68574db82ccd683)
+
+running 5 tests
+test textfield_replace_theo_surrounding_hop_dong ... ok
+test guest_set_text_field_value_ghi_node_qua_gateway_setvalue ... ok
+test web_password_url_number_khong_compose_tren_textfield ... ok
+test ime_service_text_field_telex_va_cancel_khi_doi_field ... ok
+test web_raw_key_preedit_commit_mot_lan_tren_textfield_engine_vifastkey ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+RC=0

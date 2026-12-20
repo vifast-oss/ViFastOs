@@ -1,0 +1,25 @@
+# guest-direct-web.sh: ảnh=/Users/mps/dvchd/wt-kt880b/target-task/kt880b-img/images/image-product-desktop identity=unknown (không có /Users/mps/dvchd/wt-kt880b/target-task/kt880b-img/kt859-build-identity.txt)
+# guest-direct-web.sh: image_sha256_16=f396659b3e0f58a5 uigw=/Users/mps/dvchd/wt-kt880b/target-task/kt880b-img/debug/vifast-uigw
+# guest-direct-web.sh: hostfwd 127.0.0.1:49280 → guest:8080; host tĩnh http://127.0.0.1:49281/ (không relay)
+TAP version 13
+# guest-direct-web.sh: QEMU pid=59734 pgid=59734
+# guest-direct-web.sh: boot desktop + ws:8080 + shell> OK
+# guest-direct-web.sh: token Agent(2) mint qua Local (độ dài 68 B; không in token)
+ok 1 - static-config-guest-direct
+# check 1: host tĩnh: / + /config.js (ws=ws://127.0.0.1:49280/ws) + /app.js OK; /ws,/audit,/health ⇒ 404; không relay
+ok 2 - two-tabs-same-tree-same-seq
+# check 2: 2 tab WS guest-direct (client=3/4) cùng cây/seq=12; Lease Agent(2) tới cả 2; Upsert broadcast, Ack chỉ tới chủ
+ok 3 - static-host-off-ws-direct-still-alive
+# check 3: host tĩnh đã tắt; WS A/B vẫn sống, Invoke open ⇒ Upsert tới 2 tab (seq=16) — host không nằm trên luồng dữ liệu
+ok 4 - reconnect-delta-no-lease-drift
+# check 4: B cũ client=4 đóng; A Upsert trong lúc vắng (seq 16→19); B2 client=5 Attach{last_seq=16} ⇒ delta không Snapshot, cùng cây (seq=22); lease A giữ nguyên
+ok 5 - confirm-local-only
+# check 5: Agent delete ⇒ NeedsConfirmation ticket=1; Agent Confirm ⇒ Forbidden; không Remove, hello.txt còn, không ConfirmRequest tới Web
+ok 6 - legacy-query-and-no-token-403
+# check 6: 6 ca query/legacy/thiếu-token/scheme-sai ⇒ 403 không Accept (Local/token chỉ native+subprotocol)
+ok 7 - launcher-product-scan
+ok 8 - image-no-static-web-embedded
+# guest-direct-web.sh: log=/Users/mps/dvchd/wt-kt880b/agent/JOURNAL/kt880b-textfield-web-20261220/regression/guest-direct-web/ws-direct-web.log static=/Users/mps/dvchd/wt-kt880b/agent/JOURNAL/kt880b-textfield-web-20261220/regression/guest-direct-web/static.log driver=/Users/mps/dvchd/wt-kt880b/agent/JOURNAL/kt880b-textfield-web-20261220/regression/guest-direct-web/driver.out
+1..8
+# guest-direct-web.sh: 8/8 phép kiểm xanh
+RC=0

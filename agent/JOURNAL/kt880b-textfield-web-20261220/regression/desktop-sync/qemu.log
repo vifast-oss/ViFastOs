@@ -1,0 +1,2 @@
+qemu-system-riscv64: -serial tcp:127.0.0.1:49272,server=on,wait=on: info: QEMU waiting for connection on: disconnected:tcp:127.0.0.1:49272,server=on
+qemu-system-riscv64: terminating on signal 15 from pid 57931 (<unknown process>)

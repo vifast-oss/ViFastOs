@@ -172,6 +172,11 @@
       case 'NotAttached': w.u8(7); break;
       case 'Denied': w.u8(8); break;
       case 'App': w.u8(9); w.str(x.message); break;
+      // **KT-879/KT-880b** — input/IME (thẻ 10..13 append-only).
+      case 'NotFocused': w.u8(10); break;
+      case 'Unsupported': w.u8(11); break;
+      case 'InputOverflow': w.u8(12); break;
+      case 'Input': w.u8(13); w.str(x.message); break;
       default: throw new Error('BadReason');
     }
   }
@@ -188,6 +193,10 @@
       case 7: return { kind: 'NotAttached' };
       case 8: return { kind: 'Denied' };
       case 9: return { kind: 'App', message: r.str() };
+      case 10: return { kind: 'NotFocused' };
+      case 11: return { kind: 'Unsupported' };
+      case 12: return { kind: 'InputOverflow' };
+      case 13: return { kind: 'Input', message: r.str() };
       default: throw new Error('BadTag:' + t);
     }
   }
@@ -209,6 +218,19 @@
     } else if (a.kind === 'Resize') {
       // **KT-841b** — thẻ 5: đổi kích thước logic terminal (cần writer lease ở gateway).
       w.u8(5); w.uv(a.cols); w.uv(a.rows);
+    } else if (a.kind === 'Input') {
+      // **KT-879/KT-880b** — thẻ action 6; sub-tag 0 RawKey, 1 Surrounding, 2 ToggleIme, 3 Blur.
+      w.u8(6);
+      const ia = a.input || {};
+      if (ia.kind === 'RawKey') {
+        w.u8(0); w.uv(ia.node); w.uv(ia.session); w.uv(ia.key); w.u8(ia.modifiers); w.u8(ia.phase);
+      } else if (ia.kind === 'Surrounding') {
+        w.u8(1); w.uv(ia.node); w.uv(ia.session); w.uv(ia.cursor); w.str(ia.text);
+      } else if (ia.kind === 'ToggleIme') {
+        w.u8(2); w.u8(ia.mode);
+      } else if (ia.kind === 'Blur') {
+        w.u8(3);
+      } else throw new Error('BadInputAction');
     } else if (a.kind === 'Session') {
       w.u8(4);
       const op = a.op;
@@ -238,7 +260,16 @@
     else if (t === 2) action = { kind: 'Focus', node: r.uv() };
     else if (t === 3) action = { kind: 'Key', node: r.uv(), key: r.str() };
     else if (t === 5) action = { kind: 'Resize', cols: r.uv(), rows: r.uv() };
-    else if (t === 4) {
+    else if (t === 6) {
+      const it = r.u8();
+      let input;
+      if (it === 0) input = { kind: 'RawKey', node: r.uv(), session: r.uv(), key: r.uv(), modifiers: r.u8(), phase: r.u8() };
+      else if (it === 1) input = { kind: 'Surrounding', node: r.uv(), session: r.uv(), cursor: r.uv(), text: r.str() };
+      else if (it === 2) input = { kind: 'ToggleIme', mode: r.u8() };
+      else if (it === 3) input = { kind: 'Blur' };
+      else throw new Error('BadTag:' + it);
+      action = { kind: 'Input', input };
+    } else if (t === 4) {
       const st = r.u8();
       let op;
       if (st === 0) op = { kind: 'Attach', last_seq: r.optUv() };
@@ -273,6 +304,20 @@
       case 'Ack': w.u8(5); w.uv(e.action_id); w.uv(e.seq); break;
       case 'Rejected': w.u8(6); w.uv(e.action_id); wReason(w, e.reason); break;
       case 'ConfirmRequest': w.u8(7); w.uv(e.ticket); wActor(w, e.actor); w.str(e.summary); break;
+      // **KT-879/KT-880b** — thẻ event 8 (InputEvent; không vào EventLog/seq).
+      case 'Input': {
+        w.u8(8);
+        const ie = e.input || {};
+        if (ie.kind === 'Focus') { w.u8(0); w.uv(ie.session); w.uv(ie.node); w.u8(ie.field_kind); }
+        else if (ie.kind === 'Blur') { w.u8(1); w.uv(ie.session); w.uv(ie.node); }
+        else if (ie.kind === 'Preedit') { w.u8(2); w.uv(ie.session); w.uv(ie.node); w.str(ie.text); w.uv(ie.cursor); w.u8(ie.mode); }
+        else if (ie.kind === 'PreeditClear') { w.u8(3); w.uv(ie.session); w.uv(ie.node); }
+        else if (ie.kind === 'Commit') { w.u8(4); w.uv(ie.session); w.uv(ie.node); w.str(ie.text); }
+        else if (ie.kind === 'Replace') { w.u8(5); w.uv(ie.session); w.uv(ie.node); w.uv(ie.start); w.uv(ie.end); w.str(ie.text); }
+        else if (ie.kind === 'PassThrough') { w.u8(6); w.uv(ie.session); w.uv(ie.node); w.uv(ie.key); w.u8(ie.modifiers); w.u8(ie.phase); w.str(ie.text); }
+        else throw new Error('BadInputEvent');
+        break;
+      }
       default: throw new Error('BadEvent');
     }
     return w.bytes();
@@ -298,6 +343,19 @@
     } else if (t === 5) ev = { kind: 'Ack', action_id: r.uv(), seq: r.uv() };
     else if (t === 6) ev = { kind: 'Rejected', action_id: r.uv(), reason: rReason(r) };
     else if (t === 7) ev = { kind: 'ConfirmRequest', ticket: r.uv(), actor: rActor(r), summary: r.str() };
+    else if (t === 8) {
+      const it = r.u8();
+      let input;
+      if (it === 0) input = { kind: 'Focus', session: r.uv(), node: r.uv(), field_kind: r.u8() };
+      else if (it === 1) input = { kind: 'Blur', session: r.uv(), node: r.uv() };
+      else if (it === 2) input = { kind: 'Preedit', session: r.uv(), node: r.uv(), text: r.str(), cursor: r.uv(), mode: r.u8() };
+      else if (it === 3) input = { kind: 'PreeditClear', session: r.uv(), node: r.uv() };
+      else if (it === 4) input = { kind: 'Commit', session: r.uv(), node: r.uv(), text: r.str() };
+      else if (it === 5) input = { kind: 'Replace', session: r.uv(), node: r.uv(), start: r.uv(), end: r.uv(), text: r.str() };
+      else if (it === 6) input = { kind: 'PassThrough', session: r.uv(), node: r.uv(), key: r.uv(), modifiers: r.u8(), phase: r.u8(), text: r.str() };
+      else throw new Error('BadTag:' + it);
+      ev = { kind: 'Input', input };
+    }
     else throw new Error('BadTag:' + t);
     r.finish();
     return ev;

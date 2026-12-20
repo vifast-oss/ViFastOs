@@ -648,6 +648,34 @@ impl Desktop {
             field_kind: ime_field,
             preedit: ime_preedit,
         };
+        // **`KT-880b`** — `TextField` trong cây đang focus: preedit/cursor hiển thị native qua
+        // `FieldView` (chỉ đọc; preedit không vào cây/`seq`/audit).
+        let field_node = self.focused_text_field();
+        let ime_field_mode = self.ime_mode_view();
+        #[cfg(not(app_rig_kt872))]
+        let tf_preedit = if field_node.is_some() {
+            self.ime.service.preedit()
+        } else {
+            ""
+        };
+        #[cfg(app_rig_kt872)]
+        let tf_preedit = "";
+        let field_cursor = field_node
+            .and_then(|n| self.gw.tree().get(n))
+            .and_then(|n| match &n.value {
+                vifast_ui_proto::Value::Text(t) => Some(t.chars().count() as u32),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let field_view = field_node.map(|node| FieldView {
+            node,
+            field_kind: vifast_ui_proto::FieldKind::Text,
+            ime_mode: ime_field_mode,
+            preedit: tf_preedit,
+            preedit_cursor: tf_preedit.chars().count() as u32,
+            cursor: field_cursor,
+            selection: None,
+        });
         let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
         render_desktop_static_with_ime(
             screen,
@@ -658,7 +686,7 @@ impl Desktop {
             "ViFastOS Desktop",
             &self.ui,
             editor.as_ref(),
-            None,
+            field_view.as_ref(),
             Some(&ime_view),
         )
         .map_err(|_| ())?;

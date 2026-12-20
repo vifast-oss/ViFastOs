@@ -78,6 +78,10 @@ impl GuestDesktop {
         let mut gw = Gateway::new(backend, "ViFastOs Desktop", 150, Policy::new(120));
         // KT-831: ảnh desktop chạy bump heap 64 KiB — cửa sổ reconnect đủ ngắn (8).
         gw.set_event_log_cap(8);
+        // **`KT-880b`** — engine ViFastKey vendored cắm vào port `ImeEngine` của gateway: Web
+        // (client ngoài cây) gửi raw key → guest compose (preedit/commit/replace); native dùng
+        // `ImeService` riêng (`desktop_ime.rs`), không đôi state (không client nào đi cả hai đường).
+        gw.set_ime_engine(Box::new(crate::ime::ViFastKeyEngine));
         // Local đọc thẳng cây gateway (native mirror) ⇒ không cần clone event cho Local.
         gw.set_suppress_local_events(true);
         let (local_client, local_hello) = gw.connect(Actor::Local);
@@ -345,6 +349,29 @@ impl GuestDesktop {
         };
         let ds = self.gw.handle_envelope(self.remote_client, env);
         self.capture_deliveries(ds, origin_node);
+    }
+
+    /// **`KT-880b`** — ghi giá trị `TextField` node qua đúng cổng gateway (local write
+    /// `SetValue`: lease → policy → backend → audit `Allowed` → Upsert tới client khác). Dùng
+    /// cho commit/Backspace/ASCII của IME native trên `TextField`; `false` ⇔ node không phải
+    /// `TextField` hoặc gateway từ chối (giữ giá trị cũ).
+    pub fn set_text_field_value(&mut self, node: NodeId, value: &str) -> bool {
+        let is_field = self
+            .gw
+            .tree()
+            .get(node)
+            .map(|n| n.role == vifast_ui_proto::Role::TextField)
+            .unwrap_or(false);
+        if !is_field {
+            return false;
+        }
+        self.send_local_write(
+            Action::SetValue {
+                node,
+                value: vifast_ui_proto::Value::Text(String::from(value)),
+            },
+            Some(node),
+        )
     }
 
     /// Cập nhật text terminal trong cây qua action local.
