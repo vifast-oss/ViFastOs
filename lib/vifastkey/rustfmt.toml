@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-889 — giữ định dạng gốc của engine ViFastKey (upstream `rust/rustfmt.toml`) để vendor
+# sát commit pin `71e1a68`; không đổi cấu hình fmt chung của ViFastOs.
+max_width = 110
+use_small_heuristics = "Max"

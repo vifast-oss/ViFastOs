@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-889 — harness host kiểm conformance ViFastKey trên crate đã vendor (không thêm dependency
+# ngoài engine/arrayvec; đọc fixture JSONL bằng parser tối giản std).
+[package]
+name = "vifastkey-conformance"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+description = "KT-889: conformance 10.404/10.404 Telex+VNI cho engine ViFastKey đã vendor"
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+vfk-core = { path = "../vfk-core", default-features = false }

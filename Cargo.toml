@@ -2,7 +2,9 @@
 # Workspace của v2 — tách hẳn workspace v1 (crates/) đã đóng băng (D2-26).
 [workspace]
 resolver = "2"
-exclude = ["kernel"]
+# **`KT-889`** — `vendor/arrayvec` là crate vendor riêng (`[workspace]`): loại khỏi
+# workspace để `cargo fmt/clippy --workspace` không sửa/lint mã bên thứ ba.
+exclude = ["kernel", "vendor/arrayvec"]
 members = [
     "lib/vifast-abi",
     "lib/vifast-alloc",
@@ -23,6 +25,11 @@ members = [
     "lib/vifast-gateway-core",
     "lib/vifast-gateway-hosted",
     "lib/vifast-ui-elm",
+    # **`KT-889`** — engine ViFastKey vendored (pin `71e1a68`, tag `v0.1.3-kt885-no-std-slim`):
+    # `vfk-core` + `vi-syllable` bản `no_std` gọn; conformance host đọc fixture pin.
+    "lib/vifastkey/vfk-core",
+    "lib/vifastkey/vi-syllable",
+    "lib/vifastkey/conformance",
     "tools/vifast-agentctl",
     "tools/vifast-uigw",
     "sim/vifast-sim",

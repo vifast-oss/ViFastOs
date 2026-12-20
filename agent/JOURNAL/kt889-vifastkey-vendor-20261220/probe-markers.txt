@@ -1,0 +1,11 @@
+# KT-889 probe output trong guest (2 boot desktop.sh: positive + negative)
+$ grep -a "vfk: probe" desktop/positive.log desktop/negative.log
+agent/JOURNAL/kt889-vifastkey-vendor-20261220/desktop/positive.log:# term: vfk: probe pin=71e1a68 vectors=6/6 composer=1 heap=0/65536 delta=0
+agent/JOURNAL/kt889-vifastkey-vendor-20261220/desktop/negative.log:# term: vfk: probe pin=71e1a68 vectors=6/6 composer=1 heap=0/65536 delta=0
+
+$ grep -a "\[UIGW\] ready\|\[UIGW\] stats" desktop/positive.log | head -5
+# [UIGW] stats audit=0 seq=1 heap=11888/65536
+# [UIGW] ready heap=12048/65536
+# [UIGW] stats audit=0 seq=2 heap=13384/65536
+# [UIGW] stats audit=0 seq=8 heap=16568/65536
+# [UIGW] stats audit=0 seq=9 heap=16816/65536

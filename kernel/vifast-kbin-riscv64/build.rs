@@ -286,6 +286,9 @@ fn main() {
     // **`KT-742`** (B3a) — WATCH của nguồn `termsrv_desktop.elf` mở rộng (ở `build_desktop` để
     // giữ R1 của tệp này ≤1.500 dòng): thiếu ⇒ sửa gateway/uigw không dựng lại ELF.
     cargo::rerun_if_changed(build_desktop::KT742_WATCH);
+    // **`KT-889`** — nguồn engine ViFastKey vendored + probe `vfk-probe` (chỉ dựng khi feature
+    // bật; thiếu watch ⇒ sửa engine/probe không dựng lại `termsrv_desktop.elf`).
+    cargo::rerun_if_changed(build_desktop::VFK_PROBE_WATCH);
     // **`KT-449`** — `profile-general` đổi `--cfg` của `netsrv_qemu.elf` (nhánh daemon) ⇒ build
     // script **phải** chạy lại khi feature lật, nếu không artefact cũ được nhúng (KT-76).
     cargo::rerun_if_features(&[
@@ -293,6 +296,7 @@ fn main() {
         "TERM_SRV",
         "TERM_SLOT_RED",
         "PRODUCT_DESKTOP",
+        "VFK_PROBE",
     ]);
 
     // Chỉ ảnh test/sản phẩm mới cần ELF user; ảnh tối giản (feature off) không sinh/không nhúng.

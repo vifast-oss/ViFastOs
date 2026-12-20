@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-889 — vendor nguồn `arrayvec 0.7.8` từ crates.io (sha256 crate:
+# d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56, MIT OR Apache-2.0).
+# `src/*.rs`, `LICENSE-*`, `README.md`: nguyên văn crates.io.
+# Manifest rút gọn: bỏ `[[test]]`/`[[bench]]`/dev-deps/optional deps (không vendor
+# tests/benches; không bật feature ngoài default/std); thêm `[workspace]` để crate đứng
+# riêng (path dep của `vfk-core`), không bị `cargo fmt/clippy --workspace` quét như mã OS.
+
+[package]
+edition = "2018"
+rust-version = "1.51"
+name = "arrayvec"
+version = "0.7.8"
+authors = ["bluss"]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "A vector with fixed capacity, backed by an array (it can be stored on the stack too). Implements fixed capacity ArrayVec and ArrayString."
+documentation = "https://docs.rs/arrayvec/"
+readme = "README.md"
+keywords = [
+    "stack",
+    "vector",
+    "array",
+    "data-structure",
+    "no_std",
+]
+categories = [
+    "data-structures",
+    "no-std",
+]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bluss/arrayvec"
+
+[features]
+default = ["std"]
+std = []
+serde = []
+borsh = []
+zeroize = []
+
+[lib]
+name = "arrayvec"
+path = "src/lib.rs"
+
+[profile.release]
+debug = 2
+
+[workspace]

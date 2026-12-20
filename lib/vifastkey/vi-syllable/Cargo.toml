@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-889 — bản vendor của `vi-syllable` 0.1.3 từ ViFastKey commit
+# 71e1a68771bbead9c97e7c5111813085b9347b2a (tag `v0.1.3-kt885-no-std-slim`, nhánh
+# `kt885-no-std-slim`). Nguồn: https://github.com/vifast-oss/ViFastKey
+#
+# Khác upstream **chỉ ở manifest và header SPDX** (R3):
+#   * trường `workspace = true` viết cụ thể (version/edition/rust-version/license);
+#   * bỏ `[dev-dependencies]` và không vendor `tests/` (dev-only, không vào ảnh);
+#   * `default = []` — profile sản phẩm chỉ dùng bản `no_std` (không std);
+#   * bỏ dependency optional std-only (`unicode-normalization`, `serde`); feature `std`/`serde`
+#     giữ tên rỗng để `#[cfg(feature = ...)]` trong nguồn không cảnh báo `unexpected_cfgs`,
+#     nhưng không bao giờ bật trong ViFastOs.
+[package]
+name = "vi-syllable"
+description = "Mô hình âm tiết tiếng Việt: tách âm, kiểm tra chính tả 3 trạng thái, đặt thanh (thuần, không I/O)."
+version = "0.1.3"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+autotests = false
+autoexamples = false
+autobenches = false
+
+[features]
+default = []
+std = []
+serde = []

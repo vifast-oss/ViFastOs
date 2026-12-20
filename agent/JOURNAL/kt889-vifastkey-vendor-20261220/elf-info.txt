@@ -1,0 +1,20 @@
+# KT-889 — ELF thật: base product-desktop vs probe product-desktop,app-rig,vfk-probe (trạng thái cuối, sau khi vendor arrayvec khôi phục module upstream + lib.rs format)
+default out: target-task/kt889/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf
+probe out:   target-task/kt889/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/b0060d841172b852/out/termsrv_desktop.elf
+c37ef18fec5113daa7e587b527925f280c59faa69c26977f1686a3fc67cd847f  target-task/kt889-base/termsrv_desktop.elf
+c37ef18fec5113daa7e587b527925f280c59faa69c26977f1686a3fc67cd847f  target-task/kt889/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf
+3fada7a2f4478ec43697ccee9cdcff0b44133deaeaf27d5cd3cd47be2d421db2  target-task/kt889/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/b0060d841172b852/out/termsrv_desktop.elf
+target-task/kt889-base/termsrv_desktop.elf 311816 B
+target-task/kt889/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf 311816 B
+target-task/kt889/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/b0060d841172b852/out/termsrv_desktop.elf 336392 B
+
+ratchet default=102/160 probe=108/160
+warning: vifast-kbin-riscv64@0.1.0: KT-888 ratchet termsrv_desktop.elf: 102/160 (PT_LOAD=94 stack=7 ipc=1)
+warning: vifast-kbin-riscv64@0.1.0: KT-888 ratchet termsrv_desktop.elf: 108/160 (PT_LOAD=100 stack=7 ipc=1)
+warning: vifast-kbin-riscv64@0.1.0: KT-888 ratchet termsrv_desktop.elf: 102/160 (PT_LOAD=94 stack=7 ipc=1)
+
+probe ELF sha = 3fada7a2… — đúng byte với ELF đã chạy desktop.sh 21/21 (2 boot QEMU, log desktop/positive.log|negative.log); xác nhận cùng sha sau mọi thay đổi sắp xếp vendor.
+
+## kernel image sha256 (tham chiếu; ảnh đổi do build-identity inputs, ELF user giữ nguyên)
+6c476e78e82fae547408335d8cc5e8ebc245b2babe2b59b99b6a504ffbf0cde6  target-task/kt889-base/vifast-kbin-riscv64
+6c0e9139d56f1598f1602668f8a443774bdc1ae3ae17d9884b367e7bee3e192e  target-task/kt889/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64

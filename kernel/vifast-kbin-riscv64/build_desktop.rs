@@ -69,6 +69,25 @@ pub const KT742_WATCH: &[&str] = &[
     "../../user/rngsrv/src/wire.rs",
 ];
 
+/// **`KT-889`** — nguồn engine ViFastKey vendored (`vfk-core`, `vi-syllable`, `arrayvec`) và
+/// probe `vfk_probe.rs` của rig `vfk-probe`; sửa một tệp phải dựng lại `termsrv_desktop.elf`.
+pub const VFK_PROBE_WATCH: &[&str] = &[
+    "../../user/programs/termsrv_qemu/vfk_probe.rs",
+    "../../lib/vifastkey/vfk-core/src/lib.rs",
+    "../../lib/vifastkey/vfk-core/src/rules.rs",
+    "../../lib/vifastkey/vfk-core/src/transform.rs",
+    "../../lib/vifastkey/vfk-core/src/charset.rs",
+    "../../lib/vifastkey/vfk-core/src/emoji.rs",
+    "../../lib/vifastkey/vi-syllable/src/lib.rs",
+    "../../vendor/arrayvec/src/lib.rs",
+    "../../vendor/arrayvec/src/array_string.rs",
+    "../../vendor/arrayvec/src/arrayvec.rs",
+    "../../vendor/arrayvec/src/arrayvec_impl.rs",
+    "../../vendor/arrayvec/src/char.rs",
+    "../../vendor/arrayvec/src/errors.rs",
+    "../../vendor/arrayvec/src/utils.rs",
+];
+
 /// Dựng `termsrv_desktop.elf` vào `OUT_DIR` (điều kiện feature kiểm ở [`build_if_desktop`]).
 pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     if !cargo::feature("PRODUCT_DESKTOP") {
@@ -244,7 +263,45 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
             .with(&rt_alloc_heap64_small),
         ],
     );
-    let set = [
+    // **`KT-889`** — rig đo engine ViFastKey trong `termsrv_desktop.elf`: chỉ khi feature
+    // `vfk-probe`. Rlib engine + `arrayvec` (nguồn vendor trong repo) + `--cfg vfk_probe`;
+    // ảnh `product-desktop` không bật ⇒ danh sách rlib/set/cờ y hệt trước, ELF 0 byte đổi.
+    let probe = cargo::feature("VFK_PROBE");
+    let vk_remap = format!(
+        "--remap-path-prefix={}=vk",
+        dir.join("../../lib/vifastkey").display()
+    );
+    let av_remap = format!(
+        "--remap-path-prefix={}=av",
+        dir.join("../../vendor/arrayvec").display()
+    );
+    let mut engine_flags: Vec<&str> = empty_small.clone();
+    engine_flags.push(&vk_remap);
+    engine_flags.push(&av_remap);
+    let probe_libs = if probe {
+        user::rlibs(
+            dir,
+            crate::TARGET,
+            &[
+                Rlib::new("arrayvec", "../../vendor/arrayvec/src/lib.rs", &[]).with(&engine_flags),
+                Rlib::new(
+                    "vi_syllable",
+                    "../../lib/vifastkey/vi-syllable/src/lib.rs",
+                    &[],
+                )
+                .with(&engine_flags),
+                Rlib::new(
+                    "vfk_core",
+                    "../../lib/vifastkey/vfk-core/src/lib.rs",
+                    &[("arrayvec", 0), ("vi_syllable", 1)],
+                )
+                .with(&engine_flags),
+            ],
+        )
+    } else {
+        Vec::new()
+    };
+    let mut set: Vec<(&str, &Path)> = vec![
         ("vifast_user_abi", libs[0].as_path()),
         ("vifast_idl", libs[2].as_path()),
         ("vifast_virtio", libs[3].as_path()),
@@ -261,6 +318,11 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         ("vifast_net", libs[14].as_path()),
         ("vifast_uigw_guest", libs[15].as_path()),
     ];
+    if probe {
+        set.push(("arrayvec", probe_libs[0].as_path()));
+        set.push(("vi_syllable", probe_libs[1].as_path()));
+        set.push(("vfk_core", probe_libs[2].as_path()));
+    }
     let sets: [&[(&str, &Path)]; 1] = [&set];
     let mut args: Vec<&str> = rt_alloc_small.to_vec();
     args.push("--cfg");
@@ -270,6 +332,11 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     // chạm trần 96/96 trang (0 dự phòng); 0 đổi hành vi/ABI, chỉ giảm byte trùng.
     args.push("-C");
     args.push("link-arg=--icf=all");
+    if probe {
+        args.push("--cfg");
+        args.push("vfk_probe");
+        args.push("--check-cfg=cfg(vfk_probe)");
+    }
     // **`KT-890`** — tách `termsrv_qemu.rs` thành crate thư mục `termsrv_qemu/`: ELF đang chạm
     // trần 96/96 trang, `.rodata` còn 89 B; mỗi tệp mới có panic `Location` sẽ thêm full path
     // (~90–100 B) ⇒ 97/96. `--remap-path-prefix` chỉ cho **các tệp termsrv**; path bytes giữ
@@ -280,7 +347,7 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     // của ảnh khác.
     let term_modules = programs_dir.join("termsrv_qemu");
     let term_audit_old = programs_dir.join("termsrv_audit.rs");
-    let remap_flags = [
+    let mut remap_flags = vec![
         format!(
             "--remap-path-prefix={}=termsrv_qemu.rs",
             term_modules.join("main.rs").display()
@@ -311,6 +378,12 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
             term_audit_old.display()
         ),
     ];
+    if probe {
+        remap_flags.push(format!(
+            "--remap-path-prefix={}=tq/vfk_probe.rs",
+            term_modules.join("vfk_probe.rs").display()
+        ));
+    }
     let args: Vec<&str> = args
         .iter()
         .copied()

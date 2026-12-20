@@ -1,0 +1,37 @@
+# KT-889 pin upstream ViFastKey — raw output (2026-12-20)
+$ git -C /Users/mps/dvchd/wt-vfk-kt885 status --short --branch
+## kt885-no-std-slim
+$ git log --oneline -1 71e1a68
+71e1a68 core: profile no_std gọn — bỏ unicode-normalization/spin/BTree
+$ git show --stat --oneline 71e1a68 | tail -8
+71e1a68 core: profile no_std gọn — bỏ unicode-normalization/spin/BTree
+ rust/Cargo.lock                       |   7 -
+ rust/crates/vfk-core/Cargo.toml       |   6 +-
+ rust/crates/vfk-core/src/transform.rs |  73 ++++--
+ rust/crates/vi-syllable/Cargo.toml    |   5 +-
+ rust/crates/vi-syllable/src/lib.rs    | 405 +++++++++++++++++++++++++---------
+ 5 files changed, 356 insertions(+), 140 deletions(-)
+$ git ls-remote origin refs/heads/kt885-no-std-slim refs/tags/v0.1.3-kt885-no-std-slim
+71e1a68771bbead9c97e7c5111813085b9347b2a	refs/heads/kt885-no-std-slim
+7efa2ed70013aa8deed8822cd247615a0ab9be03	refs/tags/v0.1.3-kt885-no-std-slim
+$ git cat-file -t v0.1.3-kt885-no-std-slim; git rev-parse v0.1.3-kt885-no-std-slim^{commit}
+tag
+71e1a68771bbead9c97e7c5111813085b9347b2a
+$ git for-each-ref refs/tags/v0.1.3-kt885-no-std-slim
+7efa2ed70013aa8deed8822cd247615a0ab9be03 tag	refs/tags/v0.1.3-kt885-no-std-slim
+$ git cat-file -p v0.1.3-kt885-no-std-slim | head -8
+object 71e1a68771bbead9c97e7c5111813085b9347b2a
+type commit
+tag v0.1.3-kt885-no-std-slim
+tagger vifastoss <vifastoss@gmail.com> 1797748756 +0900
+
+KT-885/889: ViFastKey engine no_std gọn cho ViFastOs (vfk-core + vi-syllable, 10.404/10.404, 0 B heap lazy)
+
+# Raw output lúc push/tag (chép từ phiên chạy thật, 2026-12-20 15:42 JST):
+$ git push origin kt885-no-std-slim
+To https://github.com/vifast-oss/ViFastKey.git
+ * [new branch]      kt885-no-std-slim -> kt885-no-std-slim
+$ git tag -a v0.1.3-kt885-no-std-slim 71e1a68771bbead9c97e7c5111813085b9347b2a -m "KT-885/889: ..."
+$ git push origin refs/tags/v0.1.3-kt885-no-std-slim
+To https://github.com/vifast-oss/ViFastKey.git
+ * [new tag]         v0.1.3-kt885-no-std-slim -> v0.1.3-kt885-no-std-slim
