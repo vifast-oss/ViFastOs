@@ -35,7 +35,8 @@
 //! `rate_limited`, `no_write_lease`, `version_mismatch`, `unknown_action`, `forbidden`,
 //! `lease_busy`, `confirm_non_local`, `app_err`) + index 10 `"unknown"`; **KT-866** append các
 //! mã mới **sau** index 10 (`confirm_expired`, `confirm_cancelled`, `audit_read_only`) — không
-//! đổi thứ tự/nghĩa mã cũ; mã lạ vẫn ghi/đọc thành `"unknown"` — không đoán mã gần đúng.
+//! đổi thứ tự/nghĩa mã cũ; **KT-865** append `pair_denied` (index 14) cho mint bị từ chối
+//! (RNG/registry/TTL/audit). Mã lạ vẫn ghi/đọc thành `"unknown"` — không đoán mã gần đúng.
 //!
 //! Giới hạn trung thực: CRC phát hiện **sửa/cụt cục bộ**; hash-chain phát hiện sửa payload,
 //! sửa header/CRC và xoá bản ghi **giữa** chuỗi; cắt bớt **đuôi** vẫn không phát hiện nếu không
@@ -93,7 +94,8 @@ const OUTCOME_REJECTED: u8 = 5;
 
 /// Bảng mã ổn định cho `AuditOutcome::Rejected(&'static str)`: chỉ số mảng = byte ghi xuống đĩa.
 /// **KT-866**: chỉ append sau `"unknown"` (index 10 giữ nguyên = `REJECT_UNKNOWN`).
-const REJECT_CODES: [&str; 14] = [
+/// **KT-865**: append `pair_denied` (index 14).
+const REJECT_CODES: [&str; 15] = [
     "not_attached",
     "unknown_node",
     "rate_limited",
@@ -108,6 +110,7 @@ const REJECT_CODES: [&str; 14] = [
     "confirm_expired",
     "confirm_cancelled",
     "audit_read_only",
+    "pair_denied",
 ];
 /// Mã dành cho `"unknown"` và mọi mã `Rejected` lạ.
 const REJECT_UNKNOWN: u8 = 10;

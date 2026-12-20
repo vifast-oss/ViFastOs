@@ -364,6 +364,19 @@ macro_rules! term_line {
     }};
 }
 
+/// **`KT-865`** — dòng hiển thị **Local seat** một lần (vd plaintext token lúc mint); không
+/// phải marker log, không đi vào audit/WS/cây. Chỉ gọi từ đường native Local.
+#[cfg(desktop_gpu)]
+macro_rules! local_line {
+    ($($arg:expr),* $(,)?) => {{
+        let mut line = Line::new();
+        let _ = write!(line, "# [LOCAL] ");
+        let _ = write!(line, $($arg),*);
+        let _ = writeln!(line);
+        line.flush();
+    }};
+}
+
 /// **KT-831** — marker `[UIGW]` trên serial (text ngoài COBS), 1 dòng ≤ 224 B, **0 alloc**.
 #[cfg(desktop_gpu)]
 macro_rules! uigw_line {
@@ -612,6 +625,8 @@ fn open_tablet(
 
 #[cfg(desktop_gpu)]
 mod desktop;
+#[cfg(desktop_gpu)]
+mod desktop_pair;
 #[cfg(desktop_gpu)]
 mod desktop_ui;
 #[cfg(desktop_gpu)]

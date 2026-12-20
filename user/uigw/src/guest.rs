@@ -8,7 +8,8 @@ use alloc::vec::Vec;
 
 use vifast_gateway_core::store::TreeStore;
 use vifast_gateway_core::{
-    AuditEntry, AuditOutcome, BackendTextOutcome, Delivery, Gateway, Policy,
+    AuditEntry, AuditOutcome, AuthError, BackendTextOutcome, Delivery, Gateway, Policy, TokenGrant,
+    TokenProfile, TOKEN_ENTROPY_BYTES,
 };
 use vifast_ui_proto::{
     decode_envelope, encode_event_into, encode_upsert_into, frame, Action, ActionId, Actor,
@@ -377,6 +378,45 @@ impl GuestDesktop {
     pub fn tick(&mut self, now_tick: u64) {
         let ds = self.gw.tick(now_tick);
         self.capture_deliveries(ds, None);
+        // **`KT-865`** — token hết hạn đã `disconnect` ở gateway ⇒ đóng slot WS tương ứng.
+        self.sweep_ws_clients();
+    }
+
+    /// **`KT-865`** — Local mint token (pairing): `fill` lấy 32 B từ RNG guest (Desktop nối
+    /// `termsrv_rng`); trả `false` ⇒ fail-closed, audit `Rejected("pair_denied")`. Chỉ `Local`
+    /// (client nội bộ) gọi được; audit đi qua Policy KT-866 (lỗi ⇒ không cấp token).
+    pub fn pair_mint<F>(
+        &mut self,
+        profile: TokenProfile,
+        ttl_ticks: u64,
+        fill: F,
+    ) -> Result<TokenGrant, AuthError>
+    where
+        F: FnOnce(&mut [u8; TOKEN_ENTROPY_BYTES]) -> bool,
+    {
+        self.gw
+            .pair_mint(self.local_client, profile, ttl_ticks, fill)
+    }
+
+    /// **`KT-865`** — Local thu hồi token: đóng mọi WS của actor, nhả lease/huỷ Confirm, audit
+    /// `pair revoke` + `token_revoke`. Trả `Ok(audited)`: audit lỗi ⇒ `Ok(false)` và policy
+    /// read-only nhưng token vẫn bị thu hồi (an toàn hơn).
+    pub fn pair_revoke(&mut self, token_id: u64) -> Result<bool, AuthError> {
+        let rev = self.gw.pair_revoke(self.local_client, token_id)?;
+        let audited = rev.audited;
+        self.capture_deliveries(rev.deliveries, None);
+        self.sweep_ws_clients();
+        Ok(audited)
+    }
+
+    /// Số token đang sống (Local/UI/chẩn đoán).
+    pub fn token_count(&self) -> usize {
+        self.gw.token_count()
+    }
+
+    /// Id token đang sống (Local thu hồi tất cả).
+    pub fn token_ids(&self) -> Vec<u64> {
+        self.gw.token_ids()
     }
 
     pub fn set_terminal_text(&mut self, text: &str) {

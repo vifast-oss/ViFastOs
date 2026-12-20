@@ -201,6 +201,13 @@ impl Policy {
         self.scopes.insert(actor, scope);
     }
 
+    /// **`KT-865`** — quên scope + bucket rate của actor đã bị thu hồi/hết hạn token (actor
+    /// id không tái sử dụng; xoá để map không phình theo số lần pairing).
+    pub fn remove_scope(&mut self, actor: Actor) {
+        self.scopes.remove(&actor);
+        self.rates.remove(&actor);
+    }
+
     pub fn scope_for(&self, actor: Actor) -> ActorScope {
         if let Some(s) = self.scopes.get(&actor) {
             return s.clone();

@@ -16,6 +16,7 @@ use vifast_ui_proto::{
     RejectReason, Role, Seq, Value,
 };
 
+use crate::auth::AuthRegistry;
 use crate::ime::ImeEngine;
 use crate::input::{InputCounters, InputFocus, InputHub};
 use crate::policy::{AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
@@ -122,6 +123,9 @@ pub struct Gateway<B: AppBackend> {
     /// **`KT-879`** — state input/IME: focus + `InputSessionId` + field kind + preedit (không vào
     /// cây/`seq`/audit) + hàng đợi raw key có biên + engine port (`NoEngine` mặc định).
     pub(crate) input: InputHub,
+    /// **`KT-865`** — token registry (chỉ hash; ephemeral theo boot). Mint/revoke chỉ Local;
+    /// hết hạn được dọn trong [`Gateway::tick`] (`expire_tokens`).
+    pub(crate) auth: AuthRegistry,
 }
 
 impl<B: AppBackend> Gateway<B> {
@@ -158,6 +162,7 @@ impl<B: AppBackend> Gateway<B> {
             },
             last_resize: None,
             input: InputHub::default(),
+            auth: AuthRegistry::new(),
         }
     }
 
@@ -330,6 +335,8 @@ impl<B: AppBackend> Gateway<B> {
     pub fn tick(&mut self, now_tick: u64) -> Vec<Delivery> {
         self.now_tick = now_tick;
         let mut out = Vec::new();
+        // **`KT-865`** — token hết hạn: gỡ registry, audit `token_expire`, đóng client/lease.
+        self.expire_tokens(&mut out);
         // **`KT-866`** (`D-08`/`AUD-22`) — phiếu Confirm quá TTL bị huỷ + audit `confirm_expired`.
         self.expire_pending_confirms(&mut out);
         if let Some((holder, actor)) = self.lease {

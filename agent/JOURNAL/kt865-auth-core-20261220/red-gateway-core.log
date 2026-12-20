@@ -1,0 +1,338 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt865/lib/vifast-ui-proto)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt865/lib/vifast-gateway-core)
+error[E0432]: unresolved import `vifast_gateway_core::crypto`
+  --> lib/vifast-gateway-core/tests/kt865_auth.rs:12:26
+   |
+12 | use vifast_gateway_core::crypto::{hmac_sha256, sha256, HmacSha256};
+   |                          ^^^^^^ could not find `crypto` in `vifast_gateway_core`
+
+error[E0432]: unresolved imports `vifast_gateway_core::AuthError`, `vifast_gateway_core::AuthRegistry`, `vifast_gateway_core::Event`, `vifast_gateway_core::TokenGrant`, `vifast_gateway_core::TokenProfile`, `vifast_gateway_core::MAX_TOKENS`, `vifast_gateway_core::TOKEN_DEFAULT_TTL_TICKS`, `vifast_gateway_core::TOKEN_ENTROPY_BYTES`, `vifast_gateway_core::TOKEN_LEN`, `vifast_gateway_core::TOKEN_MAX_TTL_TICKS`, `vifast_gateway_core::TOKEN_PREFIX`, `vifast_gateway_core::TOKEN_SHORT_TTL_TICKS`
+  --> lib/vifast-gateway-core/tests/kt865_auth.rs:14:59
+   |
+14 |     AppBackend, AuditEntry, AuditOutcome, AuditSinkError, AuthError, AuthRegistry, Delivery, Event,
+   |                                                           ^^^^^^^^^  ^^^^^^^^^^^^            ^^^^^ no `Event` in the root
+   |                                                           |          |
+   |                                                           |          no `AuthRegistry` in the root
+   |                                                           no `AuthError` in the root
+15 |     Gateway, Policy, TokenGrant, TokenProfile, TreeStore, MAX_TOKENS, TOKEN_DEFAULT_TTL_TICKS,
+   |                      ^^^^^^^^^^  ^^^^^^^^^^^^             ^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^ no `TOKEN_DEFAULT_TTL_TICKS` in the root
+   |                      |           |                        |
+   |                      |           |                        no `MAX_TOKENS` in the root
+   |                      |           no `TokenProfile` in the root
+   |                      no `TokenGrant` in the root
+16 |     TOKEN_ENTROPY_BYTES, TOKEN_LEN, TOKEN_MAX_TTL_TICKS, TOKEN_PREFIX, TOKEN_SHORT_TTL_TICKS,
+   |     ^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^
+   |     |                    |          |
+   |     |                    |          no `TOKEN_MAX_TTL_TICKS` in the root
+   |     |                    no `TOKEN_LEN` in the root
+   |     no `TOKEN_ENTROPY_BYTES` in the root
+
+error[E0599]: no method named `pair_mint` found for mutable reference `&mut Gateway<ProbeBackend>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:132:7
+    |
+132 |     g.pair_mint(local, profile, ttl, |out| {
+    |       ^^^^^^^^^ method not found in `&mut Gateway<ProbeBackend>`
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:294:39
+    |
+294 |     let (client, hello, resolved) = g.connect_token(&grant.token).expect("token hợp lệ");
+    |                                       ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+294 -     let (client, hello, resolved) = g.connect_token(&grant.token).expect("token hợp lệ");
+294 +     let (client, hello, resolved) = g.connect(&grant.token).expect("token hợp lệ");
+    |
+
+error[E0599]: no method named `auth` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:304:11
+    |
+304 |         g.auth().resolve(&grant.token, 9).map(|r| r.actor),
+    |           ^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `auth` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:308:11
+    |
+308 |         g.auth().resolve(&grant.token, 10),
+    |           ^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `is_connected` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:359:16
+    |
+359 |     assert!(!g.is_connected(client), "client của token hết hạn bị ngắt");
+    |                ^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+359 -     assert!(!g.is_connected(client), "client của token hết hạn bị ngắt");
+359 +     assert!(!g.connect(client), "client của token hết hạn bị ngắt");
+    |
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:365:18
+    |
+365 |     assert_eq!(g.token_count(), 0, "bản ghi hết hạn bị gỡ khỏi registry");
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:379:11
+    |
+379 |         g.connect_token(&grant.token).is_err(),
+    |           ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+379 -         g.connect_token(&grant.token).is_err(),
+379 +         g.connect(&grant.token).is_err(),
+    |
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:394:41
+    |
+394 |     let (client, _hello, _resolved) = g.connect_token(&grant.token).expect("connect token");
+    |                                         ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+394 -     let (client, _hello, _resolved) = g.connect_token(&grant.token).expect("connect token");
+394 +     let (client, _hello, _resolved) = g.connect(&grant.token).expect("connect token");
+    |
+
+error[E0599]: no method named `pair_revoke` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:399:17
+    |
+399 |     let rev = g.pair_revoke(local, grant.token_id).expect("Local thu hồi");
+    |                 ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `is_connected` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:408:16
+    |
+408 |     assert!(!g.is_connected(client));
+    |                ^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+408 -     assert!(!g.is_connected(client));
+408 +     assert!(!g.connect(client));
+    |
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:409:18
+    |
+409 |     assert_eq!(g.token_count(), 0);
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `auth` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:411:11
+    |
+411 |         g.auth().resolve(&grant.token, 0),
+    |           ^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:415:15
+    |
+415 |     assert!(g.connect_token(&grant.token).is_err());
+    |               ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+415 -     assert!(g.connect_token(&grant.token).is_err());
+415 +     assert!(g.connect(&grant.token).is_err());
+    |
+
+error[E0599]: no method named `pair_mint` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:445:11
+    |
+445 |         g.pair_mint(agent_client, TokenProfile::Agent, 100, |out| {
+    |           ^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:452:18
+    |
+452 |     assert_eq!(g.token_count(), 0);
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `pair_revoke` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:454:18
+    |
+454 |     assert_eq!(g.pair_revoke(remote_client, 1), Err(AuthError::NotLocal));
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:456:11
+    |
+456 |         g.connect_token("vf1_garbage").map(|_| ()),
+    |           ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+456 -         g.connect_token("vf1_garbage").map(|_| ()),
+456 +         g.connect("vf1_garbage").map(|_| ()),
+    |
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:464:45
+    |
+464 |         let (_client, _hello, resolved) = g.connect_token(&grant.token).expect("connect");
+    |                                             ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+464 -         let (_client, _hello, resolved) = g.connect_token(&grant.token).expect("connect");
+464 +         let (_client, _hello, resolved) = g.connect(&grant.token).expect("connect");
+    |
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:468:18
+    |
+468 |     assert_eq!(g.token_count(), 3);
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:472:28
+    |
+472 |     let (client, _, _) = g.connect_token(&token.token).expect("connect");
+    |                            ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+472 -     let (client, _, _) = g.connect_token(&token.token).expect("connect");
+472 +     let (client, _, _) = g.connect(&token.token).expect("connect");
+    |
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:480:20
+    |
+480 |     let before = g.token_count();
+    |                    ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:502:11
+    |
+502 |         g.token_count(),
+    |           ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:522:24
+    |
+522 |     let (rc, _, _) = g.connect_token(&remote.token).expect("connect remote");
+    |                        ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+522 -     let (rc, _, _) = g.connect_token(&remote.token).expect("connect remote");
+522 +     let (rc, _, _) = g.connect(&remote.token).expect("connect remote");
+    |
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:539:24
+    |
+539 |     let (ac, _, _) = g.connect_token(&agent.token).expect("connect agent");
+    |                        ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+539 -     let (ac, _, _) = g.connect_token(&agent.token).expect("connect agent");
+539 +     let (ac, _, _) = g.connect(&agent.token).expect("connect agent");
+    |
+
+error[E0599]: no method named `pair_mint` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:632:11
+    |
+632 |         g.pair_mint(local, TokenProfile::Agent, 100, |_| false),
+    |           ^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:635:18
+    |
+635 |     assert_eq!(g.token_count(), 0, "RNG lỗi không được cấp token");
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `pair_mint` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:652:11
+    |
+652 |         g.pair_mint(local, TokenProfile::Agent, 0, |out| {
+    |           ^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `pair_mint` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:659:11
+    |
+659 |         g.pair_mint(local, TokenProfile::Agent, TOKEN_MAX_TTL_TICKS + 1, |out| {
+    |           ^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:670:18
+    |
+670 |     assert_eq!(g.token_count(), MAX_TOKENS);
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `pair_mint` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:672:11
+    |
+672 |         g.pair_mint(local, TokenProfile::Agent, 1000, |out| {
+    |           ^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:678:18
+    |
+678 |     assert_eq!(g.token_count(), MAX_TOKENS);
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `auth` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:681:15
+    |
+681 |             g.auth().resolve(token, 0).is_ok(),
+    |               ^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `auth` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:687:27
+    |
+687 |         .filter_map(|t| g.auth().resolve(t, 0).ok().map(|r| r.actor))
+    |                           ^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:712:20
+    |
+712 |     let before = g.token_count();
+    |                    ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `pair_mint` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:714:11
+    |
+714 |         g.pair_mint(local, TokenProfile::Agent, 100, |out| {
+    |           ^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:720:18
+    |
+720 |     assert_eq!(g.token_count(), before, "audit lỗi ⇒ không cấp token mới");
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `pair_mint` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:723:11
+    |
+723 |         g.pair_mint(local, TokenProfile::Agent, 100, |_| panic!(
+    |           ^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `pair_revoke` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:742:18
+    |
+742 |     let rev = g2.pair_revoke(local2, grant2.token_id).expect("revoke vẫn thu hồi");
+    |                  ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:744:19
+    |
+744 |     assert_eq!(g2.token_count(), 0, "revoke vẫn có hiệu lực khi audit lỗi");
+    |                   ^^^^^^^^^^^ method not found in `Gateway<ProbeBackend>`
+
+error[E0599]: no method named `auth` found for struct `Gateway<B>` in the current scope
+   --> lib/vifast-gateway-core/tests/kt865_auth.rs:745:16
+    |
+745 |     assert!(g2.auth().resolve(&grant2.token, 0).is_err());
+    |                ^^^^ method not found in `Gateway<ProbeBackend>`
+
+Some errors have detailed explanations: E0432, E0599.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `vifast-gateway-core` (test "kt865_auth") due to 42 previous errors

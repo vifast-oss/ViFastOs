@@ -70,6 +70,10 @@ pub enum WsReject {
     BadRole,
     BadId,
     TooLarge,
+    /// **`KT-865`** — header `Authorization` hỏng/sai scheme/trùng.
+    BadAuth,
+    /// **`KT-865`** — token sai/không có/hết hạn/đã thu hồi.
+    BadToken,
 }
 
 impl WsReject {
@@ -81,11 +85,39 @@ impl WsReject {
             WsReject::BadRole => "bad-role",
             WsReject::BadId => "bad-id",
             WsReject::TooLarge => "too-large",
+            WsReject::BadAuth => "bad-auth",
+            WsReject::BadToken => "bad-token",
         }
     }
 }
 
 const HTTP_403: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+/// **`KT-865`** — lấy token từ đúng **một** header `Authorization: Bearer <token>` (không
+/// query, không cookie). Trả `Err(())` nếu scheme khác/rỗng/trùng header ⇒ fail-closed, không
+/// fallback về đường `?role=`. Header khác bị bỏ qua (upgrade do `parse_http_request` kiểm).
+fn bearer_token(head: &[u8]) -> Result<Option<&str>, ()> {
+    let text = core::str::from_utf8(head).map_err(|_| ())?;
+    let mut found: Option<&str> = None;
+    for line in text.split("\r\n") {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("authorization") {
+            continue;
+        }
+        if found.is_some() {
+            return Err(());
+        }
+        let value = value.trim();
+        let bytes = value.as_bytes();
+        if bytes.len() < 7 || !bytes[..7].eq_ignore_ascii_case(b"bearer ") {
+            return Err(());
+        }
+        found = Some(value[7..].trim());
+    }
+    Ok(found)
+}
 
 struct WsConn {
     state: WsState,
@@ -222,6 +254,19 @@ impl WsHub {
             self.conns[s].msg_len = 0;
             self.conns[s].message.reset();
         }
+    }
+
+    /// **`KT-865`** — đóng slot Open của `client` (token hết hạn/thu hồi): gửi Close thường
+    /// rồi đánh dấu đóng sau khi ra hết đệm.
+    pub(crate) fn close_client(&mut self, client: ClientId) -> bool {
+        let mut closed = false;
+        for s in 0..WS_MAX_CLIENTS {
+            if self.conns[s].client == Some(client) && self.conns[s].state == WsState::Open {
+                self.close_with(s, Some(CLOSE_NORMAL));
+                closed = true;
+            }
+        }
+        closed
     }
 
     fn consume(&mut self, s: usize, n: usize) {
@@ -623,6 +668,63 @@ impl GuestDesktop {
             self.ws_reject(s, WsReject::BadPath);
             return Err(WsReject::BadPath);
         }
+        // **`KT-865`** — token bearer (Local cấp) thay cho query role/id. Có header
+        // `Authorization` ⇒ chỉ đường token, query phải rỗng, không fallback `?role=`.
+        let bearer = match bearer_token(head) {
+            Ok(value) => value,
+            Err(_) => {
+                self.ws_reject(s, WsReject::BadAuth);
+                return Err(WsReject::BadAuth);
+            }
+        };
+        if let Some(token) = bearer {
+            if !req.query.is_empty() {
+                self.ws_reject(s, WsReject::BadQuery);
+                return Err(WsReject::BadQuery);
+            }
+            let key = match req.validate_upgrade() {
+                Ok(key) => key,
+                Err(_) => {
+                    self.ws_reject(s, WsReject::BadRequest);
+                    return Err(WsReject::BadRequest);
+                }
+            };
+            let (client, hello, resolved) = match self.gw.connect_token(token) {
+                Ok(triple) => triple,
+                Err(_) => {
+                    self.ws_reject(s, WsReject::BadToken);
+                    return Err(WsReject::BadToken);
+                }
+            };
+            let mut head_out = [0u8; 160];
+            let head_len = match write_switching_protocols(key, &mut head_out) {
+                Ok(n) => n,
+                Err(_) => {
+                    self.ws_reject(s, WsReject::BadRequest);
+                    return Err(WsReject::BadRequest);
+                }
+            };
+            {
+                let hub = self.ws_hub_mut();
+                let conn = &mut hub.conns[s];
+                conn.client = Some(client);
+                conn.actor = Some(resolved.actor);
+                conn.state = WsState::Open;
+                conn.rx_len = 0;
+                conn.tx_len = 0;
+                conn.msg_len = 0;
+                conn.close_after_out = false;
+                conn.message = MessageState::new(WS_MAX_MESSAGE);
+            }
+            if !self.ws_hub_mut().push_raw(s, &head_out[..head_len]) {
+                return Err(WsReject::TooLarge);
+            }
+            self.capture_delivery(hello, None);
+            if request.len() > end {
+                self.ws_feed(slot, &request[end..]);
+            }
+            return Ok(());
+        }
         let actor = match parse_ws_actor(req.query) {
             Ok(actor) => actor,
             Err(reason) => {
@@ -699,6 +801,30 @@ impl GuestDesktop {
             let origin = env.action.node();
             let deliveries = self.gw.handle_envelope(client, env);
             self.capture_deliveries(deliveries, origin);
+        }
+    }
+
+    /// **`KT-865`** — client trong slot WS không còn sống ở gateway (token hết hạn/thu hồi đã
+    /// `disconnect`) ⇒ gửi Close + đánh dấu đóng slot. Quét 3 slot cố định, 0 cấp phát (gọi
+    /// mỗi tick/revoke).
+    pub(crate) fn sweep_ws_clients(&mut self) {
+        let mut dead = [None::<ClientId>; WS_MAX_CLIENTS];
+        if let Some(hub) = self.ws.as_ref() {
+            for (index, conn) in hub.conns.iter().enumerate() {
+                if conn.state != WsState::Open {
+                    continue;
+                }
+                if let Some(client) = conn.client {
+                    if !self.gw.is_connected(client) {
+                        dead[index] = Some(client);
+                    }
+                }
+            }
+        }
+        for client in dead.into_iter().flatten() {
+            if let Some(hub) = self.ws.as_mut() {
+                hub.close_client(client);
+            }
         }
     }
 

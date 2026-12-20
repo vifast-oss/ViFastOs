@@ -2,7 +2,8 @@
 //! SHA-256 (FIPS 180-4) — bản tối giản `no_std`, 0 `unsafe`, 0 cấp phát.
 //!
 //! Sao chép từ `user/programs/bigfile.rs` (cùng repo, cùng giấy phép) cho audit hash-chain
-//! KT-847; không thêm crate ngoài allowlist.
+//! KT-847; không thêm crate ngoài allowlist. **`KT-865`** mở `Sha256` cho module công khai
+//! [`crate::crypto`] (token hash + HMAC-SHA256 dùng chung với `KT-866b`); không nhân bản.
 
 /// Hằng vòng của SHA-256 (FIPS 180-4 §4.2.2).
     #[rustfmt::skip]
@@ -27,15 +28,22 @@
     ];
 
 /// Trạng thái SHA-256: 8 từ `H`, khối đệm 64 B, số byte đã nhận và tổng độ dài bit (mod 2^64).
-pub(crate) struct Sha256 {
+pub struct Sha256 {
     state: [u32; 8],
     block: [u8; 64],
     used: usize,
     bytes: u64,
 }
 
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Sha256 {
-    pub(crate) const fn new() -> Self {
+    /// Trạng thái ban đầu (FIPS 180-4 §5.3.3).
+    pub const fn new() -> Self {
         Self {
             state: INIT,
             block: [0u8; 64],
@@ -45,7 +53,7 @@ impl Sha256 {
     }
 
     /// Nạp thêm dữ liệu; nén mỗi khi đủ 64 B.
-    pub(crate) fn update(&mut self, mut data: &[u8]) {
+    pub fn update(&mut self, mut data: &[u8]) {
         while !data.is_empty() {
             let take = core::cmp::min(64 - self.used, data.len());
             self.block[self.used..self.used + take].copy_from_slice(&data[..take]);
@@ -61,7 +69,7 @@ impl Sha256 {
     }
 
     /// Đệm `0x80` + `0x00` tới 56 B (mod 64), nối độ dài bit 64-bit big-endian, trả digest.
-    pub(crate) fn finish(mut self) -> [u8; 32] {
+    pub fn finish(mut self) -> [u8; 32] {
         let bit_length = self.bytes.saturating_mul(8);
         self.update(&[0x80]);
         while self.used != 56 {

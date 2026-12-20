@@ -1,0 +1,169 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt865/lib/vifast-ui-proto)
+   Compiling vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt865/lib/vifast-idl)
+   Compiling vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt865/lib/vifast-net)
+   Compiling vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt865/user/termsrv)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt865/lib/vifast-gateway-core)
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt865/user/uigw)
+error[E0432]: unresolved imports `vifast_gateway_core::AuthError`, `vifast_gateway_core::TokenProfile`, `vifast_gateway_core::TOKEN_DEFAULT_TTL_TICKS`, `vifast_gateway_core::TOKEN_ENTROPY_BYTES`, `vifast_gateway_core::TOKEN_SHORT_TTL_TICKS`
+  --> uigw/tests/kt865_ws_auth.rs:10:19
+   |
+10 |     AuditOutcome, AuthError, TokenProfile, TOKEN_DEFAULT_TTL_TICKS, TOKEN_ENTROPY_BYTES,
+   |                   ^^^^^^^^^  ^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^ no `TOKEN_ENTROPY_BYTES` in the root
+   |                   |          |             |
+   |                   |          |             no `TOKEN_DEFAULT_TTL_TICKS` in the root
+   |                   |          no `TokenProfile` in the root
+   |                   no `AuthError` in the root
+11 |     TOKEN_SHORT_TTL_TICKS,
+   |     ^^^^^^^^^^^^^^^^^^^^^ no `TOKEN_SHORT_TTL_TICKS` in the root
+
+error[E0433]: cannot find `crypto` in `vifast_gateway_core`
+   --> uigw/tests/kt865_ws_auth.rs:376:49
+    |
+376 |     let hash_hex: String = vifast_gateway_core::crypto::sha256(
+    |                                                 ^^^^^^ could not find `crypto` in `vifast_gateway_core`
+
+warning: unused import: `ClientId`
+  --> uigw/tests/kt865_ws_auth.rs:17:51
+   |
+17 |     decode_event, encode_envelope, Action, Actor, ClientId, Envelope, Event, RejectReason,
+   |                                                   ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+error[E0599]: no method named `pair_mint` found for mutable reference `&mut GuestDesktop` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:108:10
+    |
+107 |     let grant = d
+108 |         .pair_mint(profile, ttl, |out| {
+    |          ^^^^^^^^^ method not found in `&mut GuestDesktop`
+
+error[E0599]: no variant, associated function, or constant named `BadToken` found for enum `WsReject` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:212:19
+    |
+212 |         WsReject::BadToken,
+    |                   ^^^^^^^^ variant, associated function, or constant not found in `WsReject`
+
+error[E0599]: no variant, associated function, or constant named `BadAuth` found for enum `WsReject` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:235:19
+    |
+235 |         WsReject::BadAuth,
+    |                   ^^^^^^^ variant, associated function, or constant not found in `WsReject`
+    |
+help: there is a variant with a similar name
+    |
+235 -         WsReject::BadAuth,
+235 +         WsReject::BadPath,
+    |
+
+error[E0599]: no variant, associated function, or constant named `BadAuth` found for enum `WsReject` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:237:72
+    |
+237 |     expect_reject(&mut d, &handshake("/ws", Some("Bearer")), WsReject::BadAuth);
+    |                                                                        ^^^^^^^ variant, associated function, or constant not found in `WsReject`
+    |
+help: there is a variant with a similar name
+    |
+237 -     expect_reject(&mut d, &handshake("/ws", Some("Bearer")), WsReject::BadAuth);
+237 +     expect_reject(&mut d, &handshake("/ws", Some("Bearer")), WsReject::BadPath);
+    |
+
+error[E0599]: no variant, associated function, or constant named `BadAuth` found for enum `WsReject` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:242:43
+    |
+242 |     expect_reject(&mut d, &dup, WsReject::BadAuth);
+    |                                           ^^^^^^^ variant, associated function, or constant not found in `WsReject`
+    |
+help: there is a variant with a similar name
+    |
+242 -     expect_reject(&mut d, &dup, WsReject::BadAuth);
+242 +     expect_reject(&mut d, &dup, WsReject::BadPath);
+    |
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:243:21
+    |
+243 |     assert_eq!(d.gw.token_count(), 1, "tấn công không được đổi/tạo token");
+    |                     ^^^^^^^^^^^ method not found in `Gateway<DesktopBackend>`
+
+error[E0599]: no variant, associated function, or constant named `BadToken` found for enum `WsReject` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:276:19
+    |
+276 |         WsReject::BadToken,
+    |                   ^^^^^^^^ variant, associated function, or constant not found in `WsReject`
+
+error[E0599]: no method named `pair_revoke` found for struct `GuestDesktop` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:289:21
+    |
+289 |     let audited = d.pair_revoke(id).expect("Local thu hồi");
+    |                     ^^^^^^^^^^^ method not found in `GuestDesktop`
+
+error[E0599]: no variant, associated function, or constant named `BadToken` found for enum `WsReject` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:305:19
+    |
+305 |         WsReject::BadToken,
+    |                   ^^^^^^^^ variant, associated function, or constant not found in `WsReject`
+
+error[E0599]: no method named `pair_mint` found for struct `Gateway<B>` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:316:14
+    |
+316 |         d.gw.pair_mint(agent_client, TokenProfile::Agent, 100, |out| {
+    |              ^^^^^^^^^ method not found in `Gateway<DesktopBackend>`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:322:21
+    |
+322 |     assert_eq!(d.gw.token_count(), 0);
+    |                     ^^^^^^^^^^^ method not found in `Gateway<DesktopBackend>`
+
+error[E0599]: no method named `pair_revoke` found for struct `Gateway<B>` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:324:21
+    |
+324 |     assert_eq!(d.gw.pair_revoke(remote_client, 1), Err(AuthError::NotLocal));
+    |                     ^^^^^^^^^^^ method not found in `Gateway<DesktopBackend>`
+
+error[E0599]: no method named `connect_token` found for struct `Gateway<B>` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:329:47
+    |
+329 |         let (client, _hello, resolved) = d.gw.connect_token(&token).expect("token hợp lệ");
+    |                                               ^^^^^^^^^^^^^
+    |
+help: there is a method `connect` with a similar name
+    |
+329 -         let (client, _hello, resolved) = d.gw.connect_token(&token).expect("token hợp lệ");
+329 +         let (client, _hello, resolved) = d.gw.connect(&token).expect("token hợp lệ");
+    |
+
+error[E0599]: no method named `pair_mint` found for struct `GuestDesktop` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:343:11
+    |
+343 |         d.pair_mint(TokenProfile::Agent, 100, |_| false),
+    |           ^^^^^^^^^ method not found in `GuestDesktop`
+
+error[E0599]: no method named `token_count` found for struct `Gateway<B>` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:346:21
+    |
+346 |     assert_eq!(d.gw.token_count(), 0);
+    |                     ^^^^^^^^^^^ method not found in `Gateway<DesktopBackend>`
+
+error[E0599]: no method named `pair_revoke` found for struct `GuestDesktop` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:352:18
+    |
+352 |     assert_eq!(d.pair_revoke(1), Err(AuthError::UnknownTokenId));
+    |                  ^^^^^^^^^^^ method not found in `GuestDesktop`
+
+error[E0599]: no variant, associated function, or constant named `BadToken` found for enum `WsReject` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:357:19
+    |
+357 |         WsReject::BadToken,
+    |                   ^^^^^^^^ variant, associated function, or constant not found in `WsReject`
+
+error[E0599]: no method named `pair_revoke` found for struct `GuestDesktop` in the current scope
+   --> uigw/tests/kt865_ws_auth.rs:367:15
+    |
+367 |     let _ = d.pair_revoke(1).expect("revoke");
+    |               ^^^^^^^^^^^ method not found in `GuestDesktop`
+
+Some errors have detailed explanations: E0432, E0433, E0599.
+For more information about an error, try `rustc --explain E0432`.
+warning: `vifast-uigw-guest` (test "kt865_ws_auth") generated 1 warning
+error: could not compile `vifast-uigw-guest` (test "kt865_ws_auth") due to 20 previous errors; 1 warning emitted

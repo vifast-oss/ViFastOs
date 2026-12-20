@@ -43,7 +43,10 @@ pub use guest::{FeedResult, GuestDesktop, PendingConfirm};
 pub use proc_panel::{
     decode_ps_reply, format_proc_label, proc_state_name, ProcEntry, PROC_LABEL_BUF, PS_PANEL_MAX,
 };
-pub use vifast_gateway_core::{AuditEntry, AuditOutcome, AuditSinkError, FsVidl};
+pub use vifast_gateway_core::{
+    AuditEntry, AuditOutcome, AuditSinkError, AuthError, FsVidl, TokenGrant, TokenProfile,
+    TOKEN_DEFAULT_TTL_TICKS, TOKEN_ENTROPY_BYTES, TOKEN_SHORT_TTL_TICKS,
+};
 pub use vifast_ui_proto::Actor;
 pub use ws_guest::{
     WsReject, WsState, WS_HANDSHAKE_MAX, WS_LISTEN_PORT, WS_MAX_CLIENTS, WS_MAX_MESSAGE, WS_RX_CAP,

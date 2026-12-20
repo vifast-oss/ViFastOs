@@ -349,6 +349,11 @@ impl Desktop {
                         self.handle_editor_bytes(&buf[..n]);
                         continue;
                     }
+                    // **`KT-865`** — pairing chỉ Local (native): Alt+P mint Agent, Alt+T mint
+                    // Remote-ro ngắn hạn, Alt+R thu hồi tất cả. Không nhận từ mạng/query.
+                    if self.handle_pair_key(&buf[..n]) {
+                        continue;
+                    }
                     if let Some(key) = ui_key_from_bytes(&buf[..n]) {
                         let counts = self.panel_counts();
                         if self.handle_ui_key(key, counts) {
