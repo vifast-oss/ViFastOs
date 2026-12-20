@@ -237,10 +237,14 @@ impl Desktop {
         // (sau KT-831 `Gateway` không mở `tree_mut()`): `DesktopBackend::init` cần đọc `/` thật.
         let termsrv_audit::Prepared { files, mapped } = termsrv_audit::prepare();
         // **`KT-873`** — dựng **lazy** (chưa Elm): `boot_elm` chạy sau khi khung init trả về.
-        let gw = match files {
+        let mut gw = match files {
             Some(files) => GuestDesktop::new_with_files_lazy(files),
             None => GuestDesktop::new_lazy(),
         };
+        // **compat `app-rig-kt872`** — ảnh rig KT-872 giữ `NodeId`/số node cũ (app root=10);
+        // ảnh sản phẩm/app-rig không bật.
+        #[cfg(app_rig_kt872)]
+        gw.set_legacy_ids(true);
         let mut desktop = Box::new(Desktop {
             gpu,
             gpu_bus,

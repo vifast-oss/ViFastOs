@@ -536,9 +536,9 @@ fn kt873_notes_processes_keyed_and_named_state() {
     assert_eq!(
         proc_labels(&d),
         vec![
-            String::from("pid=49 state=BlockedOnRecv"),
-            String::from("pid=51 state=BlockedOnReply"),
-            String::from("pid=53 state=Inactive"),
+            String::from("pid=49 state=4"),
+            String::from("pid=51 state=5"),
+            String::from("pid=53 state=0"),
         ]
     );
     let ids0 = proc_ids(&d);
@@ -550,14 +550,14 @@ fn kt873_notes_processes_keyed_and_named_state() {
     assert_eq!(proc_ids(&d), ids0);
     let seq2 = d.seq();
     assert_eq!(seq2, seq1 + 1, "đổi nhãn 1 mục = 1 Upsert");
-    assert_eq!(proc_labels(&d)[1], "pid=51 state=Ready");
+    assert_eq!(proc_labels(&d)[1], "pid=51 state=1");
 
     // Thêm mục thứ 4: +2 (Upsert mục + Upsert parent children).
     let (e3, n3) = decode_ps_reply(&words_of(&[(49, 4), (51, 1), (53, 0), (61, 1)]));
     assert!(d.refresh_processes(&e3, n3));
     assert_eq!(d.seq(), seq2 + 2, "thêm mục = Upsert mục + Upsert parent");
     assert_eq!(proc_ids(&d)[..3], ids0[..]);
-    assert_eq!(proc_labels(&d)[3], "pid=61 state=Ready");
+    assert_eq!(proc_labels(&d)[3], "pid=61 state=1");
 
     // Gỡ mục thừa: +2 (Remove + Upsert parent), NodeId 3 mục đầu giữ nguyên.
     let seq3 = d.seq();

@@ -229,10 +229,12 @@ impl Desktop {
     fn ime_editor_apply(&mut self, new: &str) {
         let (delete, insert_at) = preedit_diff(&self.ime.editor_display, new);
         for _ in 0..delete {
-            self.gw.editor_backspace();
+            // KT-880 fix: preedit không phát metadata cây/seq trong cùng lời gọi IME.
+            self.gw.editor_backspace_quiet();
         }
         if insert_at < new.len() {
-            self.gw.editor_insert_bytes(new[insert_at..].as_bytes());
+            self.gw
+                .editor_insert_bytes_quiet(new[insert_at..].as_bytes());
         }
         self.ime.editor_display.clear();
         self.ime.editor_display.push_str(new);
@@ -363,6 +365,11 @@ impl Desktop {
                 cap
             );
             self.mark_render_dirty();
+        }
+        // KT-880 fix: đồng bộ metadata Editor SAU khi marker `ime:` đã đo dseq/daudit (preedit/
+        // commit/cancel không được làm đổi seq/audit trong cùng lời gọi xử lý phím).
+        if self.gw.editor_open() {
+            self.gw.sync_editor_meta_now();
         }
         if !decision.pass {
             return true;

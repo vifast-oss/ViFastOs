@@ -31,7 +31,7 @@ pub struct DesktopBackend {
     files_window: NodeId,
     /// **`KT-884`** — Window Processes (panel 2): con `ListItem` là các process thật do
     /// `refresh_processes` dựng từ `PS_REPLY` (≤ 8 ô, xem `proc_panel`).
-    processes_window: NodeId,
+    pub(crate) processes_window: NodeId,
     /// **`KT-884`** — số mục Processes đã dựng (cache cho panel Native; cây là nguồn sự thật).
     pub(crate) proc_count: usize,
     selected_file: Option<NodeId>,
@@ -46,6 +46,9 @@ pub struct DesktopBackend {
     /// `Box` để cấu trúc `Gateway<DesktopBackend>` không phình trên stack `Desktop::init`
     /// (stack termsrv 7 trang sát đáy — đo fault Write 0x400f8f38 khi để thẳng).
     elm: Option<Box<DesktopElm>>,
+    /// **compat `app-rig-kt872`** — giữ `NodeId` app root=10 của cây cũ (KT-872 harness):
+    /// ẩn Label editor lúc boot + id SDK nhảy cao sau frame đầu.
+    pub(crate) legacy_ids: bool,
     /// **`KT-841b`** — yêu cầu `Resize` gateway đã duyệt quyền, chờ `termsrv` xác nhận biên và
     /// áp dụng (`termsrv_qemu` lấy ra rồi gọi `TermSrv::resize`, sau đó `finish_resize`).
     /// Hàng đợi **cố định** theo thứ tự frame tới (nhiều frame có thể cùng một slot UART); trước
@@ -68,6 +71,7 @@ impl DesktopBackend {
             files_cache: Vec::new(),
             size_node: 0,
             elm: None,
+            legacy_ids: false,
             pending_resize: [(0, 0); PENDING_RESIZE_MAX],
             pending_resize_head: 0,
             pending_resize_len: 0,
@@ -128,8 +132,19 @@ impl DesktopBackend {
         self.ensure_elm(tree);
     }
 
+    /// **compat `app-rig-kt872`** — bật giữ id cũ (gọi trước `boot_elm`).
+    pub fn set_legacy_ids(&mut self, on: bool) {
+        self.legacy_ids = on;
+    }
+
     pub(crate) fn ensure_elm(&mut self, tree: &mut TreeStore) {
         if self.elm.is_some() {
+            return;
+        }
+        // **compat `app-rig-kt872`** — cây trực tiếp kiểu trước KT-873 (không Elm): KT-872
+        // harness đòi app root=10 + heap 64 KiB đủ cho relaunch (Ảnh sản phẩm không bật).
+        if self.legacy_ids {
+            self.init_legacy(tree);
             return;
         }
         let mut entries: Vec<PanelItem> = Vec::new();
@@ -144,9 +159,10 @@ impl DesktopBackend {
         } else {
             self.files_cache.clear();
         }
-        let state = DesktopState::new(entries, String::from("ViFastOs"));
+        let mut state = DesktopState::new(entries, String::from("ViFastOs"));
+        state.hide_editor = self.legacy_ids;
         let first_child = tree.next_id();
-        if let Some(mut elm) = DesktopElm::new(state, tree, first_child) {
+        if let Some(mut elm) = DesktopElm::new(state, tree, first_child, self.legacy_ids) {
             if elm.render_first(tree) {
                 self.files_window = elm.files_window_id().unwrap_or(0);
                 self.processes_window = elm.procs_window_id().unwrap_or(0);
@@ -156,6 +172,58 @@ impl DesktopBackend {
         }
         // **`KT-883`** — cửa sổ 4 `Window "Text"` + TextField `note` do SDK dựng (`win-text`/`note`).
         // **`KT-881`** — không gieo fixture tệp khi thiếu FS (fail-closed, danh sách rỗng).
+    }
+
+    /// **compat `app-rig-kt872`** — dựng Files/Processes/Text trực tiếp như trước KT-873:
+    /// đúng 9 node (root, Terminal window/term/size, Files, Processes, Text, note, hello) ⇒
+    /// `tree.next_id() == 10` cho app root KT-872.
+    fn init_legacy(&mut self, tree: &mut TreeStore) {
+        let root = tree.root();
+        let files_window = tree
+            .add_node(root, Role::Window, Some("Files"), Value::None, &[])
+            .unwrap_or(0);
+        let processes = tree
+            .add_node(root, Role::Window, Some("Processes"), Value::None, &[])
+            .unwrap_or(0);
+        let text_win = tree
+            .add_node(root, Role::Window, Some("Text"), Value::None, &[])
+            .unwrap_or(0);
+        let mut note = String::with_capacity(16);
+        note.push_str("ViFastOs");
+        let _ = tree.add_node(
+            text_win,
+            Role::TextField,
+            Some("note"),
+            Value::Text(note),
+            &["set_value"],
+        );
+        let listed = match self.files.as_mut() {
+            Some(files) => files.list_root_into(&mut self.files_cache).is_ok(),
+            None => false,
+        };
+        if !listed {
+            self.files_cache.clear();
+        }
+        let mut first: Option<NodeId> = None;
+        for item in &self.files_cache {
+            if let Some(node) = tree.add_node(
+                files_window,
+                Role::ListItem,
+                Some(item.name.as_str()),
+                Value::Text(String::new()),
+                &["open", "delete", "save"],
+            ) {
+                if first.is_none() {
+                    first = Some(node);
+                }
+            }
+        }
+        if let Some(id) = first {
+            self.selected_file = Some(id);
+            let _ = tree.update_node(id, |n| n.state |= vifast_ui_proto::state::SELECTED);
+        }
+        self.files_window = files_window;
+        self.processes_window = processes;
     }
 
     fn set_term(&mut self, text: &str, tree: &mut TreeStore) {

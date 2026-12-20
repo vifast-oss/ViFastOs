@@ -81,6 +81,11 @@ impl GuestDesktop {
         Self::with_backend_lazy(DesktopBackend::with_files(files))
     }
 
+    /// **compat `app-rig-kt872`** — giữ id cây cũ (app root=10; xem `DesktopBackend::set_legacy_ids`).
+    pub fn set_legacy_ids(&mut self, on: bool) {
+        self.gw.backend_mut().set_legacy_ids(on);
+    }
+
     /// **`KT-873`** — như [`Self::new`] nhưng chưa dựng Elm (xem [`Self::new_with_files_lazy`]).
     pub fn new_lazy() -> Self {
         Self::with_backend_lazy(DesktopBackend::new())

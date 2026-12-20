@@ -184,6 +184,26 @@ impl Renderer {
         self.block.base
     }
 
+    /// `NodeId` kế tiếp Renderer sẽ cấp (chẩn đoán/compat id).
+    pub fn next_id(&self) -> NodeId {
+        self.next_id as NodeId
+    }
+
+    /// **compat `app-rig-kt872`** — nhảy `NodeId` kế tiếp lên `next` (trong block) mà không cấp
+    /// node; dùng sau frame boot để id SDK mới rời dải app root thấp. `false` nếu `next` không
+    /// tăng hoặc vượt block.
+    pub fn skip_ids_to(&mut self, next: NodeId) -> bool {
+        let Some(end) = self.block.base.checked_add(self.block.count) else {
+            return false;
+        };
+        let next = u64::from(next);
+        if next <= self.next_id || next >= u64::from(end) {
+            return false;
+        }
+        self.next_id = next;
+        true
+    }
+
     /// Block id đang dùng.
     pub fn block(&self) -> IdBlock {
         self.block

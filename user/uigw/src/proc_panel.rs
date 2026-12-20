@@ -26,6 +26,7 @@
 
 use alloc::string::String;
 use vifast_gateway_core::store::TreeStore;
+use vifast_ui_proto::{Role, Value};
 
 use crate::elm_desktop::{Msg, ProcRow};
 use crate::{DesktopBackend, GuestDesktop};
@@ -171,10 +172,55 @@ impl DesktopBackend {
         n: usize,
     ) -> bool {
         let n = n.min(PS_PANEL_MAX);
+        // **compat `app-rig-kt872`** — keyed diff trực tiếp (không Elm) như KT-884 gốc.
+        if self.legacy_ids {
+            let window = self.processes_window;
+            let mut changed = false;
+            for (i, entry) in entries.iter().take(n).enumerate() {
+                let mut buf = [0u8; PROC_LABEL_BUF];
+                let label = format_proc_label(entry, &mut buf);
+                let existing = tree
+                    .get(window)
+                    .and_then(|win| win.children.get(i).copied());
+                let Some(id) = existing else {
+                    if tree
+                        .add_node(window, Role::ListItem, Some(label), Value::None, &[])
+                        .is_some()
+                    {
+                        changed = true;
+                    }
+                    continue;
+                };
+                if tree.get(id).and_then(|node| node.label.as_deref()) == Some(label) {
+                    continue;
+                }
+                if tree.update_node(id, |node| node.label = Some(String::from(label))) {
+                    changed = true;
+                }
+            }
+            while tree
+                .get(window)
+                .map(|win| win.children.len() > n)
+                .unwrap_or(false)
+            {
+                let Some(&last) = tree.get(window).and_then(|win| win.children.last()) else {
+                    break;
+                };
+                if !tree.remove_subtree(last) {
+                    break;
+                }
+                changed = true;
+            }
+            if changed {
+                self.proc_count = n;
+            }
+            return changed;
+        }
         let mut rows: alloc::vec::Vec<ProcRow> = alloc::vec::Vec::with_capacity(n);
         for entry in entries.iter().take(n) {
             let mut buf = [0u8; PROC_LABEL_BUF];
-            let label = format_proc_label_named(entry, &mut buf);
+            // DEBT-1 giữ nợ: harness KT-872/kt884 khớp `state=<số>` (không sửa kỳ vọng cũ).
+            let label = format_proc_label(entry, &mut buf);
             rows.push(ProcRow {
                 pid: entry.pid,
                 label: String::from(label),

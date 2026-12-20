@@ -45,13 +45,14 @@ pub const WS_MAX_MESSAGE: usize = 512;
 /// Đệm giải khung một kết nối: header tối đa 14 B + payload tối đa.
 pub const WS_RX_CAP: usize = 14 + WS_MAX_MESSAGE;
 /// Đệm gửi một kết nối (101 + Hello; Snapshot/Upsert nhỏ — tràn ⇒ đóng client fail-closed).
-/// **`KT-873` fix** — đệm gửi WS mỗi slot: 768 → **2048 B**. Snapshot cây Elm (Files/Processes/
+/// **`KT-873` fix** — đệm gửi WS mỗi slot: 768 → **1024 B** (đo host 8 process = 563 B + 3 tệp
+/// + editor; Snapshot+Ack vượt 768, ≤1024; heap chỉ +768 B tổng 3 slot so với 768). Snapshot cây Elm (Files/Processes/
 /// Editor + 8 process + 3 tệp) + Ack vượt 768 làm `push_frame` fail ⇒ `fail(slot)` xoá luôn
 /// Ack đang xếp (driver `kt845/kt846a` timeout `Ack Attach`, đo trên T2 `@c5f58ccc0`); 2048 chứa
 /// Snapshot + Ack (host: 8 process = 563 B + 3 ListItem; còn headroom cho preview/editor).
 /// Bộ nhớ: 3 slot × (2048−768) = **+3.840 B** heap, chỉ cấp khi WS dùng (WsHub lazy); vẫn dưới
 /// ngân sách heap 64 KiB (các harness đo ~36–38 KiB sau WS). Không nới trần heap hay test.
-pub const WS_TX_CAP: usize = 2048;
+pub const WS_TX_CAP: usize = 1024;
 /// Trần phần đầu HTTP Upgrade (host/browser gửi ≤ ~600 B; vượt ⇒ 403).
 pub const WS_HANDSHAKE_MAX: usize = 1024;
 /// Cổng WS mặc định trong guest (`hostfwd` của QEMU trỏ vào đây).

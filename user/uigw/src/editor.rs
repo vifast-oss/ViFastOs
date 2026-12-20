@@ -249,6 +249,25 @@ impl GuestDesktop {
         self.sync_editor_meta();
     }
 
+    /// **`KT-880` fix (KT-873 merge)** — backspace buffer **không** phát metadata ngay (dùng
+    /// trong IME preedit: marker `ime:` phải thấy `dseq=0`; caller gọi
+    /// [`Self::sync_editor_meta_now`] sau khi in marker).
+    pub fn editor_backspace_quiet(&mut self) {
+        self.editor_backspace_inner();
+    }
+
+    /// **`KT-880` fix** — chèn byte buffer **không** phát metadata ngay (IME preedit); xem
+    /// [`Self::editor_backspace_quiet`].
+    pub fn editor_insert_bytes_quiet(&mut self, bytes: &[u8]) {
+        self.editor_insert_bytes_inner(bytes);
+    }
+
+    /// **`KT-880` fix (KT-873 merge)** — đồng bộ metadata Label `editor` theo trạng thái buffer
+    /// hiện tại (sau khi IME đã in marker `dseq=0`).
+    pub fn sync_editor_meta_now(&mut self) {
+        self.sync_editor_meta();
+    }
+
     fn editor_backspace_inner(&mut self) {
         if !self.editor.open {
             return;

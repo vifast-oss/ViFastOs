@@ -160,6 +160,9 @@ pub struct DesktopState {
     pub note: String,
     pub editor: EditorMeta,
     pub prompt: Option<Prompt>,
+    /// **compat `app-rig-kt872`** — ẩn Label `editor` khỏi cây ban đầu để giữ đúng số node/
+    /// `NodeId` cũ (app root=10 của KT-872; xem `boot_elm` + `legacy_ids`).
+    pub hide_editor: bool,
 }
 
 impl DesktopState {
@@ -172,6 +175,7 @@ impl DesktopState {
             note,
             editor: EditorMeta::closed(),
             prompt: None,
+            hide_editor: false,
         }
     }
 }
@@ -279,11 +283,13 @@ impl App for DesktopApp {
             text.push_str(&prompt.text);
             list_kids.push(Elem::new(PROMPT_KEY, Role::Label).label(text));
         }
-        list_kids.push(
-            Elem::new(EDITOR_KEY, Role::Label)
-                .label("editor")
-                .value(Value::Text(state.editor.text())),
-        );
+        if !state.hide_editor {
+            list_kids.push(
+                Elem::new(EDITOR_KEY, Role::Label)
+                    .label("editor")
+                    .value(Value::Text(state.editor.text())),
+            );
+        }
         let win_files = Elem::new(WIN_FILES_KEY, Role::Window)
             .label("Files")
             .actions(["create", "mkdir", "up"])
@@ -333,24 +339,41 @@ fn push_dec(out: &mut String, mut value: u32) {
 /// Vòng SDK + bộ áp op vào `TreeStore`.
 pub struct DesktopElm {
     rt: Runtime<DesktopApp>,
+    /// **compat `app-rig-kt872`** — id SDK cao sau frame đầu để app root=10 như cây cũ.
+    legacy_ids: bool,
 }
 
 impl DesktopElm {
     /// Dựng vòng SDK: root Gateway (host), id con đầu tiên `first_child`; `tree.next_id()` phải
     /// đang là `first_child` và `tree.reserve_id_block(ELM_BLOCK_IDS)` cấp đúng dải.
+    /// `legacy_ids` (ảnh `app-rig-kt872`): không reserve `ELM_BLOCK_IDS`; frame đầu dùng id
+    /// thấp đúng số node cũ (5..9), sau đó nhảy id SDK lên `boot_end+ELM_BLOCK_IDS` và chỉ
+    /// reserve đúng số id đã dùng ⇒ app root kế tiếp = 10 (harness KT-872); node SDK mới (process/
+    /// file) nhận id cao, không đụng block app 10..25.
     #[inline(never)]
-    pub fn new(state: DesktopState, tree: &mut TreeStore, first_child: NodeId) -> Option<Self> {
+    pub fn new(
+        state: DesktopState,
+        tree: &mut TreeStore,
+        first_child: NodeId,
+        legacy_ids: bool,
+    ) -> Option<Self> {
         let root = tree.root();
         let extra = first_child.checked_sub(root)?;
-        let count = extra.checked_add(ELM_BLOCK_IDS)?;
-        tree.reserve_id_block(ELM_BLOCK_IDS)?;
+        let count = if legacy_ids {
+            extra.checked_add(ELM_BLOCK_IDS.checked_mul(2)?)?
+        } else {
+            extra.checked_add(ELM_BLOCK_IDS)?
+        };
+        if !legacy_ids {
+            tree.reserve_id_block(ELM_BLOCK_IDS)?;
+        }
         let block = IdBlock::new(root, count);
         let rt = Runtime::new(
             DesktopApp,
             state,
             Renderer::with_host_root_from(block, first_child),
         );
-        Some(Self { rt })
+        Some(Self { rt, legacy_ids })
     }
 
     /// Frame đầu: `view(state)` → keyed diff → áp op. `false` ⇒ lỗi fail-closed, cây không đổi.
@@ -359,6 +382,18 @@ impl DesktopElm {
         match self.rt.render() {
             Ok(ops) => {
                 apply_ops(&mut self.rt, tree, &ops);
+                if self.legacy_ids {
+                    self.legacy_ids = false;
+                    let boot_end = self.rt.renderer().next_id();
+                    let skip_to = boot_end.saturating_add(ELM_BLOCK_IDS);
+                    if !self.rt.renderer_mut().skip_ids_to(skip_to) {
+                        return false;
+                    }
+                    let reserve = boot_end.saturating_sub(tree.next_id());
+                    if tree.reserve_id_block(reserve).is_none() {
+                        return false;
+                    }
+                }
                 true
             }
             Err(_) => false,
