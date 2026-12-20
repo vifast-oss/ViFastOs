@@ -34,11 +34,12 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 | [`hien-trang/08-lich-su-u1-u3.md`](hien-trang/08-lich-su-u1-u3.md) | Chắt lọc kế hoạch `D2-373` (U1 → U3) & bài học vận hành; toàn văn ở tag `docs-archive-2026-12-18` |
 | [`guides/scope-matrix.md`](guides/scope-matrix.md) | Ma trận chọn tầng kiểm theo phạm vi thay đổi (`D2-342`) |
 | [`guides/edge-tls-dev.md`](guides/edge-tls-dev.md) | `KT-867` — TLS edge host **dev preview** (`tools/uigw-edge.py`), loopback guard, cảnh báo mô hình tin cậy (TLS ngoài ELF) |
-| [`guides/quickstart.md`](guides/quickstart.md) | `KT-874` — quickstart v0.1: `./bin/vifast ui desktop`, pairing Local `Alt+P/O/T/R`, token trong Web, IME, audit, reboot |
-| [`guides/workflow-agent.md`](guides/workflow-agent.md) | `KT-874` — workflow Agent: token/WSS strict `/ws`, lease/Confirm/audit, policy mặc định, ví dụ `tools/workflow-agent-demo.sh` |
-| [`guides/app-sdk.md`](guides/app-sdk.md) | `KT-874` — App SDK `vifast-ui-elm`, app ngoài process riêng (`KT-872`), Files/Processes/Editor/Notes trên SDK (`KT-873`) |
-| [`guides/security-model.md`](guides/security-model.md) | `KT-874` — mô hình tin cậy: Local-seat, token/pairing, WS strict, loopback guard, audit head/anchor, app capability |
-| [`guides/limits.md`](guides/limits.md) | `KT-874` — giới hạn đo được (ELF/heap/Editor/IME/Web/app) + nợ công khai |
+| [`guides/quickstart.md`](guides/quickstart.md) | `KT-874/875` — quickstart v0.1: `./bin/vifast ui desktop`, đĩa mẫu, pairing Local `Alt+P/O/T/R`, token đọc từ `$LOGDIR/serial.desktop.log`, IME, audit, reboot |
+| [`guides/workflow-agent.md`](guides/workflow-agent.md) | `KT-874/875` — workflow Agent: token/WSS strict `/ws`, lease/Confirm/audit, policy mặc định, trạng thái script `tools/workflow-agent-demo.sh` |
+| [`guides/app-sdk.md`](guides/app-sdk.md) | `KT-874/875` — App SDK `vifast-ui-elm`, app ngoài process riêng (`KT-872`), Files/Processes/Editor/Notes trên SDK (`KT-873` + sửa cycle5) |
+| [`guides/security-model.md`](guides/security-model.md) | `KT-874/875` — mô hình tin cậy: Local-seat, token/pairing + serial log, WS strict, loopback guard, audit head/anchor, app capability |
+| [`guides/limits.md`](guides/limits.md) | `KT-874/875` — giới hạn đo được (ELF/heap/Editor/IME/Web/app) + nợ công khai; placeholder số merge cuối chờ lead điền |
+| [`releases/v0.1.0.md`](releases/v0.1.0.md) | `KT-875` — release notes v0.1.0: môi trường, M0–M4, một lệnh + token qua serial log, IME, audit, giới hạn, **placeholder bằng chứng cổng cuối** (T2/nightly/soak/commit/tag) |
 | [`guides/k6-git-guard.md`](guides/k6-git-guard.md) | Quy ước hook `git-guard` và bảo vệ nhánh |
 | [`guides/k6-machine-rules.md`](guides/k6-machine-rules.md) | Luật máy về số liệu (`verify-numbers.py`) |
 | [`guides/scn-format.md`](guides/scn-format.md) | Định dạng kịch bản `.scn` cho L1/sim |

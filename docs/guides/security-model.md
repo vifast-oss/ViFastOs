@@ -1,9 +1,12 @@
 # Security model — ViFastOs v0.1 (guest-direct, Local-seat, token, audit, app)
 
-**Phạm vi:** mô hình tin cậy của bản v0.1.3 (base `b5a34892a`). Nguồn sự thật là code + harness;
-tài liệu này mô tả đúng hiện trạng và **nợ đã biết**. Kiến trúc: [`../hien-trang/05-ui-gateway.md`](../hien-trang/05-ui-gateway.md)
-§2, §4; hướng dẫn dùng: [`quickstart.md`](quickstart.md), [`workflow-agent.md`](workflow-agent.md),
-[`limits.md`](limits.md), TLS dev preview: [`edge-tls-dev.md`](edge-tls-dev.md).
+**Phạm vi:** mô hình tin cậy của bản **v0.1.0** (mã tham chiếu: `main` sau merge KT-880b + KT-873
+và sửa cycle5 `028cc157e`; docs dựa trên KT-874). Nguồn sự thật là code + harness; tài liệu này mô
+tả đúng hiện trạng và **nợ đã biết**. Số cổng cuối (T2/nightly/soak, ELF merge) là placeholder
+chờ lead điền trong [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. Kiến trúc:
+[`../hien-trang/05-ui-gateway.md`](../hien-trang/05-ui-gateway.md) §2, §4; hướng dẫn dùng:
+[`quickstart.md`](quickstart.md), [`workflow-agent.md`](workflow-agent.md), [`limits.md`](limits.md),
+TLS dev preview: [`edge-tls-dev.md`](edge-tls-dev.md).
 
 > **Tuyên bố phòng thủ (không quá mức):** v0.1 là bản một người dùng trên QEMU, **không phải**
 > production hardening. Không tuyên bố chống host root/TPM/remote anchor, không có TLS trong guest,
@@ -19,8 +22,9 @@ tài liệu này mô tả đúng hiện trạng và **nợ đã biết**. Kiến
 | **Host tĩnh** `vifast-uigw static` | Host, loopback | Chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; cấu hình endpoint qua `--ws-url` (loopback `/ws`, không query/fragment/userinfo) | Không `/ws`, không giữ cây/lease/snapshot/state, không phải Local, không quyết actor/audit; bind non-loopback bị từ chối **trước khi bind** |
 | **Web** | Trình duyệt (client không tin cậy) | Nhập token vào **bộ nhớ tab**, mở WS với subprotocol; hiển thị bằng `textContent` | Không `?role=`/`?token=`, không localStorage/cookie/URL/history/log; xoá token khi unload; không auto-connect/auto-lease; không tự nhận Local/Confirm |
 | **TLS edge** (`tools/uigw-edge.py`) | Host, **dev preview**, ngoài ảnh | Terminate TLS 1.2+ (self-signed ephemeral), chuyển tiếp **nguyên văn** byte; trần header/body/frame/timeout/max-conns | **Không phải nguồn thẩm quyền**: không thêm/sửa `Authorization`/`Sec-WebSocket-Protocol`/`role`/`id`/`token`; không mint/revoke token; không log header/query/token; không quyết actor/scope/Confirm/audit; không ghi anchor/`audit.log`; **không phải TLS sản phẩm** |
-| **Anchor store + verifier** (`audit-verify`) | Host, thư mục/CLI riêng của launcher | So `audit.log` + head (tag boot) theo đĩa/seat, bền qua reboot | Không nằm trên đĩa guest; không do edge ghi; head phát qua serial, **không** qua edge |
-| **Host operator/root** | Host | Ngoài mô hình phòng thủ: đọc/sửa được đĩa/bộ nhớ guest; root/TLS termination thấy traffic/token | v0.1 chấp nhận (token ephemeral, TTL/revoke); không tuyên bố chống host root/TPM/remote anchor |
+| **Serial log** (`$LOGDIR/serial.desktop.log`, KT-875) | Host, tệp log cục bộ do QEMU ghi (`-serial file:…`; vẫn `-monitor none`) | Bản ghi serial guest: token Local in một lần + marker `audit-head`; **người dùng đọc thủ công** rồi dán token vào Web | Launcher **không** parse/relay serial/token vào Web/host tĩnh/relay; không nối Web/host; không commit/chia sẻ tệp (plaintext); tệp mới mỗi lần chạy |
+| **Anchor store + verifier** (`audit-verify`) | Host, thư mục/CLI riêng của launcher | So `audit.log` + head (tag boot) theo đĩa/seat, bền qua reboot | Không nằm trên đĩa guest; không do edge ghi; head phát qua serial (`$LOGDIR/serial.desktop.log`), **không** qua edge |
+| **Host operator/root** | Host | Ngoài mô hình phòng thủ: đọc/sửa được đĩa/bộ nhớ guest, **tệp serial log**; root/TLS termination thấy traffic/token | v0.1 chấp nhận (token ephemeral, TTL/revoke); không tuyên bố chống host root/TPM/remote anchor |
 | **App process** (ngoài) | Process riêng trong guest, CNode riêng | `Actor::App(id)` qua app bridge; chỉ ghi subtree của mình | Không Confirm/System, không cross-subtree; quota/lifecycle ở §5 |
 | **App in-tree** (Files/Editor/Processes/Text) | Trong `termsrv` (SDK Elm) | Cùng gateway/policy/audit/lease, không bypass | Không tự ghi cây ngoài gateway (`send_local_write`/SetValue) |
 
@@ -37,9 +41,14 @@ tài liệu này mô tả đúng hiện trạng và **nợ đã biết**. Kiến
   (KT-865b). `Agent(1)` được reserve. Mọi query/header trùng/xung đột/scheme sai/token giả-hết hạn-thu
   hồi/path lạ ⇒ 403 **trước** 101, không tạo client/Hello. Subprotocol hợp lệ echo `vifast-ui`;
   Bearer không echo subprotocol. Tối đa 3 WS client, thứ 4 ⇒ `503` (không 101/Hello).
-- **Nợ UX**: dòng token đi qua `DebugPutStr`/serial; launcher `ui desktop` dùng `-serial none` nên
-  người dùng chưa đọc được token (chờ launcher/UI hiển thị — không dùng host relay/console-parse
-  để bù).
+- **Lấy token trên launcher (KT-875 — nợ UX cũ đã đóng):** dòng token đi qua `DebugPutStr`/serial;
+  launcher ghi serial guest ra **tệp log** `$LOGDIR/serial.desktop.log` (`-serial file:…`, vẫn
+  `-monitor none`) để người dùng đọc dòng `# [LOCAL] pair mint … token=vf1_…` sau khi bấm
+  `Alt+P/O/T` trên ghế native rồi tự dán token vào Web. Launcher **không** parse/relay token/serial
+  vào Web/host tĩnh/relay (không có đường demo/relay bù trừ). Hệ quả mô hình tin cậy: tệp serial là
+  **host file** chứa token plaintext một lần + head marker — thuộc trust boundary host operator
+  (đọc được), người dùng phải bảo vệ/xoá, không commit; `--display none` không có ghế Local để
+  mint token (dùng `gtk`/`cocoa`/`vnc`).
 
 ## 3. Chính sách, lease, Confirm, audit
 
@@ -77,9 +86,10 @@ tài liệu này mô tả đúng hiện trạng và **nợ đã biết**. Kiến
   `[::1]`, `localhost` (chuẩn hoá `127.0.0.1`); từ chối rỗng/sai cổng/IPv6 không `[]`/hostname lạ/
   non-loopback, exit khác 0, **không có listener nào**. Mặc định bind `127.0.0.1:8787`.
 - **Đường sản phẩm**: launcher `tools/uigw-desktop.sh` chỉ gọi `vifast-uigw static` loopback +
-  QEMU hostfwd `127.0.0.1:<port> → guest:8080`; không serial/monitor/hub/relay trong luồng dữ liệu.
-  Guest `/ws` là authority; host tĩnh không có `/ws`; `GET /` trên cổng WS ⇒ 403 (guest không phục
-  vụ web). Host tĩnh tắt giữa phiên ⇒ WS vẫn sống (host không nằm trên luồng dữ liệu).
+  QEMU hostfwd `127.0.0.1:<port> → guest:8080`; không monitor/hub/relay trong luồng dữ liệu; serial
+  chỉ ghi **tệp log cục bộ** để người đọc token (không nối vào Web/host tĩnh). Guest `/ws` là
+  authority; host tĩnh không có `/ws`; `GET /` trên cổng WS ⇒ 403 (guest không phục vụ web). Host
+  tĩnh tắt giữa phiên ⇒ WS vẫn sống (host không nằm trên luồng dữ liệu).
 - **Edge TLS dev preview**: `tools/uigw-edge.py` (Python3 stdlib, self-signed ephemeral,
   `--gen-cert`); HTTPS/WSS chuyển tiếp nguyên văn tới static host + guest WS; trần mặc định
   max-header 16 KiB, max-body 64 KiB, max-frame 64 KiB, max-response 1 MiB, io-timeout 300 s,
@@ -99,13 +109,16 @@ tài liệu này mô tả đúng hiện trạng và **nợ đã biết**. Kiến
   8/dedupe 16; 1 app sống; heartbeat timeout 50 tick ⇒ teardown subtree/focus/preedit/session/pending;
   audit fail-closed (`REJECT_CODES` 38 mã). Audit `app_register/app_patch/app_timeout`.
 - **Cô lập lỗi**: app fault ⇒ `fault_ep` mã 139, gateway gỡ subtree, gateway/shell/WS sống, 0 PANIC
-  (`kt872-sample-app.sh --fault` **31/31**). App mẫu chạy bump heap 96 KiB; 64 KiB không đủ phiên 2
-  (nợ freelist KT-862); 128 KiB làm termsrv boot `Obj(NotEnoughMemory)`.
+  (`kt872-sample-app.sh --fault` **31/31**; đo lại trên merge cycle5 theo commit `028cc157e`). App
+  mẫu chạy bump heap 96 KiB; 64 KiB không đủ phiên 2 (nợ freelist KT-862); 128 KiB làm termsrv
+  boot `Obj(NotEnoughMemory)`. Ảnh `app-rig-kt872*` dùng **compat direct tree** (root app=10,
+  không Elm/block 1024 id) + stub IME ZST + bỏ self-test để vừa heap termsrv 64 KiB; ảnh sản
+  phẩm/app-rig dùng Elm (node host/gateway cấp sau boot ≥ 1029) + IME thật.
 - **App in-tree (Files/Editor/Processes/Text)** không tách process (KT-873): cùng gateway, mọi ghi
   qua lease/policy/audit; Editor 4096 B; sees only gateway tree.
 - **Nợ/giới hạn**: app TextField chưa test QEMU (ảnh `app-rig-kt872` dùng stub IME ZST vì heap
-  termsrv 64 KiB); ảnh gộp IME+app chưa vừa heap termsrv; chưa harness QEMU KT-873; `--fault` harness
-  là công cụ test ngoài T2; chưa có red-before ảnh base cũ cho KT-872; app heap bump.
+  termsrv 64 KiB); ảnh gộp IME+app chưa vừa heap termsrv; chưa harness QEMU KT-873; `--fault`
+  harness là công cụ test ngoài T2; chưa có red-before ảnh base cũ cho KT-872; app heap bump.
 
 ## 6. Bằng chứng bảo mật đo được (tái dùng)
 
@@ -119,6 +132,7 @@ tài liệu này mô tả đúng hiện trạng và **nợ đã biết**. Kiến
 | Audit head/anchor/verifier | host 9/9 + 12/12; QEMU **34/34** (2 boot, tamper, cắt, torn, rollback, no-RNG) | `agent/JOURNAL/kt866b-audit-head-20261220/`; `kt866b-audit-head.sh` |
 | Cổng kiến trúc chống demo | `check-product-path.py --selftest` 22/22; closure=129, hits=0 | `agent/JOURNAL/kt865b-ws-auth-20261220/`; `kt867-tls-edge-20261220/check-product-path.log` |
 | MD-21 trần trang profile-gated | cap 160/96 + ratchet; 161/160 reject `kind=Image`, 160 boot OK | [`kt888-tran-trang-20261220.md`](../../agent/JOURNAL/kt888-tran-trang-20261220.md) |
+| Merge cycle5 (`028cc157e`) — hồi quy sau KT-873 | KT-872 **35/35** + `--fault` **31/31**; `kt880-ime.sh` **21/21**; `kt845` **5/5**; `kt846a` **6/6**; `kt840` **15/15** (`desktop-sync` flake — **chưa tính xanh**, chờ T2 cuối) | commit `028cc157e` (lead đo); log T2 cuối xác nhận |
 
 ## 7. Nợ bảo mật / giới hạn công khai
 
@@ -128,10 +142,14 @@ tài liệu này mô tả đúng hiện trạng và **nợ đã biết**. Kiến
 - Web: chưa gửi `Surrounding`/con trỏ giữa chuỗi; bỏ draft lạc quan khi `Rejected` bất kỳ (chưa đối
   chiếu `action_id`); không có `TextField` native cho Password/URL/Number (chỉ service+host test);
   chưa có QEMU WS driver bấm phím TextField; app field chưa test QEMU.
-- Launcher chưa hiển thị token Local (serial `none`); agent CLI hosted (`--role`) còn dev-only.
+- Serial log của launcher (`$LOGDIR/serial.desktop.log`) chứa token Local plaintext một lần + head
+  marker; người dùng đọc thủ công, launcher không relay/parse; bảo vệ/xoá tệp log, không commit;
+  `--display none` không có ghế Local. Agent CLI hosted (`--role`) còn dev-only.
 - Ảnh `app-rig`/`app-rig-kt872` phải bỏ self-test + stub IME do heap termsrv 64 KiB; `STACK_PAGES=6`
-  đổi hành vi ảnh app-rig (chưa đo lại đủ trên merge); ELF default/merge sau KT-873 chưa có T2 mới
-  trong đợt này (lead xác nhận); kernel chỉ còn ~17,4 KB headroom trên ảnh app-rig (no-LTO
-  136/160 PANIC mmu guard — buộc LTO fat còn 123/160 trên nhánh KT-873).
-- `docs/hien-trang/05-ui-gateway.md` / `agent/STATE.md` có thể còn số cũ trước merge; ưu tiên code +
-  log + tài liệu này.
+  đổi hành vi ảnh app-rig (chưa đo lại đủ trên merge); **ELF default/merge + ảnh `app-rig-kt872`
+  merge cuối là placeholder chờ T2** (`⟨T2 cuối — lead điền⟩`; không dùng 123/130/118 làm số
+  merge); kernel chỉ còn ~17,4 KB headroom trên ảnh app-rig (no-LTO 136/160 PANIC mmu guard — buộc
+  LTO fat còn 123/160 trên nhánh KT-873).
+- `desktop-sync` có ghi nhận flake — không tính xanh, chờ T2 cuối. `docs/hien-trang/05-ui-gateway.md`
+  / `agent/STATE.md` có thể còn số cũ trước merge; ưu tiên code + log + tài liệu này; số cổng cuối
+  chỉ lấy từ log T2/nightly/soak của lead.

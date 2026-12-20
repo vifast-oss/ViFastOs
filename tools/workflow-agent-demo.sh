@@ -12,10 +12,12 @@
 #   textfield-ime   test/boot/kt880b-textfield.sh    IME native TextField trong cây (Telex/VNI/Off)
 #   audit           test/boot/kt866b-audit-head.sh   audit head/anchor/verifier (`audit-verify`), 2 boot
 #
-# **Chưa chạy E2E trong đợt KT-874** (lead đang chạy T2): mới kiểm `bash -n`. Kết quả đã biết:
-# token 15/15, ws-auth 12/12, roles 6/6, app-demo 35/35 (--fault 31/31), textfield-ime 14/14,
-# audit 34/34 — nguồn: các journal trong `agent/JOURNAL/kt865*-2026122*`,
-# `kt872-sample-app-20261220.md`, `kt880b-textfield-web-20261220.md`, `kt866b-audit-head-20261220.md`.
+# **Chưa có log chạy toàn bộ script** trong KT-874/KT-875 — mới kiểm `bash -n` (lead chưa cung cấp
+# log E2E toàn bộ). Các chặng lẻ đã chạy xanh riêng: token 15/15, ws-auth 12/12, roles 6/6,
+# app-demo 35/35 (--fault 31/31; đo lại merge cycle5 `028cc157e`), textfield-ime 14/14, audit 34/34
+# — nguồn: các journal trong `agent/JOURNAL/kt865*-2026122*`, `kt872-sample-app-20261220.md`,
+# `kt880b-textfield-web-20261220.md`, `kt866b-audit-head-20261220.md`. Xem
+# `docs/guides/workflow-agent.md` §3; số cổng cuối chờ lead điền ở `docs/releases/v0.1.0.md` §8.
 #
 # Dùng:
 #   bash tools/workflow-agent-demo.sh [--only <tên>] [--logdir <dir>] [--list]
@@ -116,7 +118,7 @@ FAILS=0
 RAN=0
 
 echo "# workflow-agent-demo: root=$ROOT logdir=$LOGDIR"
-echo "# chỉ điều phối harness QEMU sẵn có; CHƯA CHẠY E2E trong đợt KT-874 (lead đang chạy T2)."
+echo "# chỉ điều phối harness QEMU sẵn có; chưa có log chạy toàn bộ script (KT-874/875) — xem docs/guides/workflow-agent.md §3."
 for entry in "${STEPS[@]}"; do
   name="${entry%%|*}"
   harness="${entry#*|}"

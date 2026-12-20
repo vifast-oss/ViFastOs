@@ -8,6 +8,10 @@ __pycache__/
 artifacts/
 /content/
 
+# KT-875 — đĩa raw cục bộ của launcher `ui desktop` / `tools/make-sample-disk.sh` (không commit)
+/os-desktop.img
+/os.img
+
 target-task/
 target-check/
 

@@ -8,14 +8,21 @@
 # `Alt+T` Remote-ro ngắn hạn, `Alt+R` thu hồi) và người dùng nhập vào Web; Web gửi token qua
 # `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>` (không URL/query/storage).
 #
+# **KT-875** (v0.1-20): serial của guest được ghi ra **tệp log** `$LOGDIR/serial.desktop.log`
+# (QEMU `-serial file:...`, vẫn `-monitor none`) để người dùng đọc token Local do `Alt+P/O/T`
+# in ra rồi tự dán vào Web. Launcher **không** parse/relay token/serial vào Web/host tĩnh/relay
+# (chỉ tệp log cục bộ + người đọc). Build kernel image + fsutil + `vifast-uigw` dùng **cùng**
+# `CARGO_TARGET_DIR` (`$TD`) để `$IMAGE`/`$FSUTIL`/`$UIGW_BIN` khớp nhau. Đĩa mới seed bằng
+# `tools/make-sample-disk.sh` (`/hello.txt` = `ViFast desktop\n`, `/notes.txt` = `notes`).
+#
 # Host tĩnh chỉ phục vụ `/`, `/app.js`, `/proto.js`, `/config.js` (endpoint do launcher cấp):
 # **không** `/ws`, **không** giữ cây/lease/snapshot, **không** nối serial/console, **không** chạy
 # workspace/relay. Đường parse console/relay chỉ còn là công cụ dev ngoài đường sản phẩm
 # (`test/boot/desktop-sync.sh` — cấm trong ảnh/đóng gói, KT-881).
 #
 # Dùng:
-#   ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|none] [--web-port 8787]
-#                           [--ws-port <p>]
+#   ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|cocoa|none]
+#                           [--web-port 8787] [--ws-port <p>] [--build] [--no-seed]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,19 +32,25 @@ os_root_init "$HERE"
 
 usage() {
   cat >&2 <<'EOF'
-uigw-desktop — KT-859: QEMU product-desktop + host tĩnh; Web nối WS guest-direct (loopback).
+uigw-desktop — KT-859/875: QEMU product-desktop + host tĩnh; Web nối WS guest-direct (loopback).
 
-  ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|none] [--web-port 8787]
-                          [--ws-port <p>]
+  ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|cocoa|none]
+                          [--web-port 8787] [--ws-port <p>] [--build] [--no-seed]
 
-  --disk <path>        đĩa raw bền (mặc định ./os-desktop.img; seed hello.txt nếu mới)
-  --display <type>     display QEMU: gtk|sdl|vnc|none (mặc định: gtk nếu có, else none)
+  --disk <path>        đĩa raw bền (mặc định ./os-desktop.img; đĩa mới seed /hello.txt +
+                       /notes.txt bằng tools/make-sample-disk.sh)
+  --display <type>     display QEMU: gtk|sdl|vnc|cocoa|none (mặc định: cocoa trên macOS,
+                       gtk trên Linux; none = headless — không có ghế Local để bấm Alt+P/O/T)
   --web-port <p>       cổng host tĩnh Web UI (mặc định 8787; chỉ loopback)
   --ws-port <p>        cổng hostfwd 127.0.0.1 → guest:8080 (mặc định tự chọn cổng trống)
-  (token nhập trong Web; Local cấp bằng Alt+P/Alt+O/Alt+T trên bàn phím native của QEMU)
-  --build              ép build lại image/host tool
-  --no-seed            không seed đĩa mới
+  --build              ép build lại kernel image + vifast-fsutil + vifast-uigw (cùng $TD)
+  --no-seed            không tạo/seed đĩa mới (thiếu đĩa ⇒ lỗi)
   -h|--help
+
+  Token Local: trên ghế native bấm Alt+P (Agent) | Alt+O (Remote) | Alt+T (Remote ngắn) |
+  Alt+R (thu hồi); đọc dòng "# [LOCAL] pair mint ... token=vf1_..." trong tệp serial log
+  $VIFAST_OS_LOG_DIR/serial.desktop.log (mặc định $TMPDIR/vifast-uigw-desktop) rồi dán token
+  vào ô Token của Web. Launcher chỉ ghi serial ra tệp log; không parse/relay token.
 EOF
 }
 
@@ -99,6 +112,10 @@ SBI="$(find_opensbi || true)"
 
 TARGET="riscv64gc-unknown-none-elf"
 TD="${CARGO_TARGET_DIR:-$OS_SRC/kernel/target}"
+case "$TD" in
+  /*) ;;
+  *) TD="$(pwd)/$TD" ;;
+esac
 IMAGE="$TD/$TARGET/release/vifast-kbin-riscv64"
 FSUTIL="$TD/release/vifast-fsutil"
 # `vifast-uigw` là member workspace gốc ⇒ binary nằm trong `$TD/debug` (cùng khuôn harness
@@ -107,34 +124,39 @@ UIGW_BIN="$TD/debug/vifast-uigw"
 BIND="127.0.0.1:${WEB_PORT}"
 WS_URL="ws://127.0.0.1:${WS_PORT}/ws"
 
-# Build image + fsutil + uigw host tool.
-if [ "$FORCE_BUILD" = 1 ] || [ ! -f "$IMAGE" ]; then
-  (cd "$OS_SRC/kernel" && cargo build -p vifast-kbin-riscv64 --target "$TARGET" --release --features product-desktop)
-fi
-if [ "$FORCE_BUILD" = 1 ] || [ ! -x "$FSUTIL" ]; then
-  (cd "$OS_SRC" && CARGO_TARGET_DIR="$TD" cargo build --release -p vifast-fsutil)
-fi
-if [ "$FORCE_BUILD" = 1 ] || [ ! -x "$UIGW_BIN" ]; then
-  (cd "$OS_SRC" && CARGO_TARGET_DIR="$TD" cargo build -p vifast-uigw)
-fi
-
-# Seed disk nếu chưa có.
-if [ ! -f "$DISK" ] && [ "$NO_SEED" = 0 ]; then
-  mkdir -p "$(dirname "$DISK")"
-  TMPHELLO="$(mktemp "${TMPDIR:-/tmp}/vf-desk-hello.XXXXXX")"
-  printf 'ViFast desktop\n' >"$TMPHELLO"
-  dd if=/dev/zero of="$DISK" bs=1024 count=4096 >/dev/null 2>&1
-  "$FSUTIL" mkfs "$DISK" >/dev/null
-  "$FSUTIL" put-file "$DISK" /hello.txt "$TMPHELLO" >/dev/null
-  rm -f "$TMPHELLO"
-  echo "uigw-desktop: seeded disk $DISK" >&2
-fi
-[ -f "$DISK" ] || die "không có disk: $DISK"
-
+# Thư mục log (tạo trước khi build để đường dẫn serial log/qemu/static hiện diện suốt phiên).
 LOGDIR="${VIFAST_OS_LOG_DIR:-${TMPDIR:-/tmp}/vifast-uigw-desktop}"
-mkdir -p "$LOGDIR"
+mkdir -p "$LOGDIR" || die "không tạo được LOGDIR=$LOGDIR"
+SERIAL_LOG="$LOGDIR/serial.desktop.log"
 QEMU_LOG="$LOGDIR/qemu.desktop.log"
 STATIC_LOG="$LOGDIR/static.desktop.log"
+
+# Build image + fsutil + uigw host tool — **cùng** CARGO_TARGET_DIR=$TD (absolute) để
+# $IMAGE/$FSUTIL/$UIGW_BIN khớp nhau (trước KT-875 kernel build không truyền TD ⇒ lệch đường).
+if [ "$FORCE_BUILD" = 1 ] || [ ! -f "$IMAGE" ]; then
+  (cd "$OS_SRC" && CARGO_TARGET_DIR="$TD" cargo build --manifest-path kernel/Cargo.toml \
+    -p vifast-kbin-riscv64 --bin vifast-kbin-riscv64 --target "$TARGET" --release \
+    --features product-desktop) || die "build kernel image FAIL (TD=$TD)"
+fi
+if [ "$FORCE_BUILD" = 1 ] || [ ! -x "$FSUTIL" ]; then
+  (cd "$OS_SRC" && CARGO_TARGET_DIR="$TD" cargo build --release -p vifast-fsutil) ||
+    die "build vifast-fsutil FAIL (TD=$TD)"
+fi
+if [ "$FORCE_BUILD" = 1 ] || [ ! -x "$UIGW_BIN" ]; then
+  (cd "$OS_SRC" && CARGO_TARGET_DIR="$TD" cargo build -p vifast-uigw) ||
+    die "build host tool FAIL (TD=$TD)"
+fi
+[ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE sau build (kiểm CARGO_TARGET_DIR=$TD)"
+[ -x "$FSUTIL" ] || die "không thấy vifast-fsutil: $FSUTIL (TD=$TD)"
+[ -x "$UIGW_BIN" ] || die "không thấy vifast-uigw: $UIGW_BIN (TD=$TD)"
+
+# Seed đĩa mẫu nếu chưa có (cùng helper/seed với gói phát hành).
+if [ ! -f "$DISK" ] && [ "$NO_SEED" = 0 ]; then
+  mkdir -p "$(dirname "$DISK")"
+  bash "$HERE/make-sample-disk.sh" --out "$DISK" --fsutil "$FSUTIL" >&2 ||
+    die "seed đĩa mẫu FAIL: $DISK"
+fi
+[ -f "$DISK" ] || die "không có disk: $DISK"
 
 QEMU_PID=""
 STATIC_PID=""
@@ -171,7 +193,11 @@ case "${DISPLAY:-}" in
   *) DISPLAY_ARGS=(-display "$DISPLAY") ;;
 esac
 
-# QEMU: hostfwd loopback 127.0.0.1:$WS_PORT → guest:8080 (WS guest trong ảnh). Không serial/console.
+# QEMU: hostfwd loopback 127.0.0.1:$WS_PORT → guest:8080 (WS guest trong ảnh). Serial guest chỉ
+# ghi ra tệp log cục bộ (người dùng đọc token Local thủ công; KHÔNG nối vào Web/host tĩnh/relay);
+# vẫn -monitor none. Tệp mới mỗi lần chạy (xoá/tạo trước khi QEMU mở).
+: >"$SERIAL_LOG"
+echo "uigw-desktop: serial log $SERIAL_LOG (ghi khi QEMU chạy; mỗi lần chạy tạo tệp mới)" >&2
 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
   -kernel "$IMAGE" -cpu rv64 -m 128M -smp 1 -no-reboot \
   -drive "file=$DISK,if=none,id=d0,format=raw" \
@@ -180,7 +206,7 @@ esac
   -device virtio-net-pci,netdev=n0 \
   -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci \
   "${DISPLAY_ARGS[@]}" \
-  -serial none \
+  -serial "file:$SERIAL_LOG" \
   -monitor none \
   >"$QEMU_LOG" 2>&1 &
 QEMU_PID=$!
@@ -210,6 +236,10 @@ echo "uigw-desktop: guest ws ${WS_URL} (hostfwd 127.0.0.1:${WS_PORT} → guest:8
 echo "uigw-desktop: host tĩnh (không state/relay; endpoint qua /config.js)" >&2
 echo "uigw-desktop: disk $DISK" >&2
 echo "uigw-desktop: logs $LOGDIR" >&2
+echo "uigw-desktop: serial log $SERIAL_LOG (đọc token Local tại đây)" >&2
+echo "uigw-desktop: token: trên ghế native bấm Alt+P (Agent) | Alt+O (Remote) | Alt+T (Remote ngắn) | Alt+R (thu hồi)" >&2
+echo "uigw-desktop: rồi mở $SERIAL_LOG, chép dòng '# [LOCAL] pair mint ... token=vf1_...' vào ô Token của Web;" >&2
+echo "uigw-desktop: launcher chỉ ghi serial ra tệp log (không parse/relay token; -monitor none; --display none không có ghế Local)." >&2
 echo "http://${BIND}/"
 
 # Giữ tiến trình cho tới khi QEMU thoát hoặc người dùng Ctrl+C.

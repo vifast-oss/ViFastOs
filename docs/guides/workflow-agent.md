@@ -3,13 +3,16 @@
 **Phạm vi:** cách một **Agent** (hoặc Remote) làm việc với ViFastOs v0.1 trên đường **sản phẩm**
 guest-direct, và bộ ví dụ chạy được. Nền tảng: [`quickstart.md`](quickstart.md),
 [`security-model.md`](security-model.md), [`app-sdk.md`](app-sdk.md), [`limits.md`](limits.md).
-Trạng thái: tài liệu viết cho base `b5a34892a` (KT-865b/866b/872/873/880/880b đã merge); **chưa
-chạy lại E2E trong đợt KT-874** — mọi kết quả bên dưới là bằng chứng đã có trong repo, trích dẫn kèm nguồn.
+Trạng thái: tài liệu viết cho **v0.1.0** (mã tham chiếu: `main` sau merge KT-880b + KT-873 và sửa
+cycle5 `028cc157e`; docs dựa trên KT-874). Mọi kết quả bên dưới là bằng chứng đã có trong
+repo/commit, trích dẫn kèm nguồn; **chưa có log chạy toàn bộ** `tools/workflow-agent-demo.sh`
+(mới kiểm `bash -n`), và số cổng cuối T2/nightly/soak là placeholder chờ lead điền trong
+[`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8.
 
 ## 1. Đường sản phẩm (không demo/relay)
 
 ```
-Local native (QEMU) --Alt+P/O/T--> token (serial một lần, TTL/revoke, RNG guest)
+Local native (QEMU) --Alt+P/O/T--> token (serial một lần -> $LOGDIR/serial.desktop.log, người đọc)
 Agent/Web --WSS/WS /ws (token qua subprotocol hoặc Bearer)--> guest ws_guest
         -> Gateway (Actor từ token, scope, lease, policy, Confirm, audit VFAU/hash-chain)
         -> cây ngữ nghĩa + backend thật (shell/fs/Editor/Processes/app bridge)
@@ -17,6 +20,9 @@ Agent/Web --WSS/WS /ws (token qua subprotocol hoặc Bearer)--> guest ws_guest
 
 - **Không** dùng `vifast-uigw serve`/`hub`/`--desktop-relay`, `?role=`, `?token=`, console-parse,
   `DemoWorkspace`/fixture cho sản phẩm (KT-877/881; `tools/check-product-path.py` chặn).
+- Launcher `ui desktop` ghi serial guest ra `$LOGDIR/serial.desktop.log` (`-monitor none`) để
+  người dùng đọc token Local rồi dán vào Web; **không** parse/relay serial/token vào Web/host
+  tĩnh/relay (chỉ tệp log cục bộ + người đọc; xem [`quickstart.md`](quickstart.md) §2).
 - `vifast-uigw agent --addr …` là CLI **hosted dev** (nối hub/serve, có `--role`), **không** nối WS
   guest có token — không dùng làm bằng chứng đường sản phẩm.
 - Web token: ô `#token` (bộ nhớ tab) + `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>`;
@@ -29,8 +35,12 @@ Agent/Web --WSS/WS /ws (token qua subprotocol hoặc Bearer)--> guest ws_guest
 
 1. **Local cấp token** (native, `Alt+P` Agent / `Alt+O` Remote dài hạn / `Alt+T` Remote 10 s).
    Token `vf1_<64hex>` chỉ in một lần qua `DebugPutStr`/serial; không vào audit/WS/cây/log `<UIGW>`.
-   (Nợ: launcher `ui desktop` đang `-serial none` nên chưa thấy token trên launcher — xem
-   [`quickstart.md`](quickstart.md) §2; harness đọc serial để lấy token.)
+   Launcher `ui desktop` ghi serial ra `$LOGDIR/serial.desktop.log` (mặc định
+   `${TMPDIR:-/tmp}/vifast-uigw-desktop`; `VIFAST_OS_LOG_DIR` để đổi) — người dùng đọc dòng
+   `# [LOCAL] pair mint … token=vf1_…` rồi dán token vào Web. Launcher **không** parse/relay token;
+   tệp log cục bộ có plaintext một lần nên phải bảo vệ/xoá, không commit. `--display none` không
+   có ghế Local để bấm phím; pairing dùng `gtk`/`cocoa`/`vnc`. Harness tự động vẫn đọc serial +
+   monitor riêng của nó (`ws_mint_token`).
 2. **Agent nối** `ws://127.0.0.1:<hostfwd>/ws` (không query) với token qua subprotocol/Bearer.
    Gateway gán `Actor::Agent(id)`/`Remote(id)`; client **không** tự khai actor.
 3. **Attach** (không `last_seq` ⇒ Snapshot; có `last_seq` ⇒ delta nếu còn trong event log, không thì
@@ -64,27 +74,32 @@ bash tools/workflow-agent-demo.sh --only app-demo # chỉ một chặng
 ```
 
 Script chỉ là **bộ điều phối** các harness QEMU đã có (không viết lại, không sửa harness, không
-dùng relay/console-parse làm sản phẩm; mỗi harness tự dọn QEMU của nó). Trạng thái trong đợt
-KT-874: **chưa chạy lại** (lead đang chạy T2) — mới kiểm `bash -n`. Bằng chứng tái dùng (từ
-journal/commit, không tự đo lại):
+dùng relay/console-parse làm sản phẩm; mỗi harness tự dọn QEMU của nó). Trạng thái KT-875:
+**chưa có log chạy toàn bộ script** — mới kiểm `bash -n`; các chặng lẻ đã chạy xanh riêng (bảng
+dưới, từ journal/commit; không tự đo lại trong đợt này):
 
 | Chặng (`--only`) | Harness | Lệnh | Kết quả đã có | Nguồn |
 |---|---|---|---|---|
 | `token` | `test/boot/kt865-auth.sh` | `bash test/boot/kt865-auth.sh` | 15/15 | [`kt865-auth-core-20261220.md`](../../agent/JOURNAL/kt865-auth-core-20261220.md), `kt865b` journal §4 |
 | `ws-auth` | `test/boot/guest-ws-direct.sh` | `bash test/boot/guest-ws-direct.sh` | 12/12 | [`kt865b-ws-auth-20261220.md`](../../agent/JOURNAL/kt865b-ws-auth-20261220.md) §4 |
 | `roles` | `test/boot/desktop-actor-roles.sh` | `bash test/boot/desktop-actor-roles.sh` | 6/6 | cùng journal, `actor-roles.log` |
-| `app-demo` | `test/boot/kt872-sample-app.sh` | `bash test/boot/kt872-sample-app.sh` (thêm `--fault` cho crash isolation) | 35/35; `--fault` 31/31 | [`kt872-sample-app-20261220.md`](../../agent/JOURNAL/kt872-sample-app-20261220.md) §2 |
+| `app-demo` | `test/boot/kt872-sample-app.sh` | `bash test/boot/kt872-sample-app.sh` (thêm `--fault` cho crash isolation) | 35/35; `--fault` 31/31 (nhánh KT-872; đo lại trên merge cycle5 theo commit `028cc157e`) | [`kt872-sample-app-20261220.md`](../../agent/JOURNAL/kt872-sample-app-20261220.md) §2 |
 | `textfield-ime` | `test/boot/kt880b-textfield.sh` | `bash test/boot/kt880b-textfield.sh` | 14/14 | [`kt880b-textfield-web-20261220.md`](../../agent/JOURNAL/kt880b-textfield-web-20261220.md) §2.3 |
 | `audit` | `test/boot/kt866b-audit-head.sh` | `bash test/boot/kt866b-audit-head.sh` | 34/34 | [`kt866b-audit-head-20261220.md`](../../agent/JOURNAL/kt866b-audit-head-20261220.md) §2 |
 
 Ghi chú: các harness tự build ảnh (`terminate`/feature tương ứng) và cần QEMU + OpenSBI + Node ≥ 22;
 `kt872-sample-app.sh` build ảnh `product-desktop,app-rig-kt872` (ngoài T2). Không chạy song song
-nhiều QEMU ngoài giới hạn 3; lead đang chạy T2 nên không tự chạy.
+nhiều QEMU ngoài giới hạn 3; không tự chạy khi T2 đang giữ khoá. `desktop-sync` (không nằm trong
+script) có ghi nhận **flake** — không tính xanh, chờ T2 cuối; `kt880-ime.sh` **21/21**,
+`kt845` **5/5**, `kt846a` **6/6**, `kt840` **15/15** đo lại trên merge cycle5 (commit
+`028cc157e`, lead đo; T2 cuối xác nhận).
 
 ### 3.1. Recipe tối thiểu cho client tự viết
 
-- Token: chạy ảnh `product-desktop` có serial log + monitor (như harness), gửi `sendkey alt-p`,
-  đọc `# [LOCAL] pair mint … token=(vf1_[0-9a-f]{64})` (helper `test/boot/lib/ws_token.sh`,
+- Token: **người dùng** chạy `./bin/vifast ui desktop` (display native), bấm `Alt+P`/`Alt+O`/`Alt+T`
+  rồi đọc `$LOGDIR/serial.desktop.log` (không parse/relay). **Harness tự động** chạy ảnh
+  `product-desktop` có serial log + monitor riêng, gửi `sendkey alt-p`, đọc
+  `# [LOCAL] pair mint … token=(vf1_[0-9a-f]{64})` (helper `test/boot/lib/ws_token.sh`,
   `ws_mint_token <sock> <serial> agent|remote|short [ms]`).
 - WS: Node ≥ 22 `new WebSocket("ws://127.0.0.1:<port>/ws", ["vifast-ui", "vifast-token."+token])`;
   driver thật mẫu: [`kt872_app_ws.js`](../../test/boot/lib/kt872_app_ws.js) (codec
@@ -103,18 +118,24 @@ nhiều QEMU ngoài giới hạn 3; lead đang chạy T2 nên không tự chạy
   lease/Confirm như policy hiện hành; action ngoài allowlist ⇒ `Forbidden`.
 - Local (native): tự giữ lease, là người duy nhất duyệt Confirm, cấp/thu hồi token, preempt lease.
 - App ngoài (`Actor::App(u32)`) chỉ ghi trong subtree của mình; không Confirm/System; quota và
-  teardown xem [`app-sdk.md`](app-sdk.md) §4.
+  teardown xem [`app-sdk.md`](app-sdk.md) §4. Ảnh sản phẩm/app-rig dùng cây Elm (SDK cấp id trong
+  block 1024; node host/gateway cấp thêm sau boot bắt đầu ≥ 1029); riêng compat `app-rig-kt872`
+  giữ cây trực tiếp root=10 + heap 64 KiB đủ relaunch.
 - Resource/giới hạn: 1 listener WS, tối đa 3 WS client (thứ 4 ⇒ 503), `MAX_SESSIONS=4`, netsrv tối
-  đa 2 listener/accept queue 2, chưa có TX-data RTO/linger — xem [`limits.md`](limits.md).
+  đa 2 listener/accept queue 2, `WS_TX_CAP=1024` B mỗi slot, chưa có TX-data RTO/linger — xem
+  [`limits.md`](limits.md).
 
 ## 5. Việc chưa làm / nợ (công khai)
 
 - Chưa có harness QEMU riêng `kt873-*` cho E2E Files/Editor/Notes/Processes trên SDK mới (mới có
   host test + `editor.sh`/`desktop.sh`); chưa có driver WS thật bấm phím TextField trên QEMU
-  (boundary Web chứng minh bằng Node harness case O + host test).
-- Launcher `ui desktop` chưa hiển thị token Local (serial `none`) — nợ UX cho KT-875.
+  (boundary Web chứng minh bằng Node harness case O + host test); IME Editor đã sửa hoãn metadata
+  sau marker `ime:` (cycle5 `028cc157e`; `kt880-ime.sh` 21/21 trên merge cycle5).
+- Serial log của launcher chứa token Local plaintext một lần; không relay/parse; phải bảo vệ/xoá
+  tệp log; `--display none` không có ghế Local để mint token.
 - agent CLI hosted (`--role`) vẫn là dev-only; không có CLI Agent nối token vào guest.
 - `audit-verify`: TOFU (`--init-anchor`), chưa lock anchor đa tiến trình, chưa HMAC (dùng
   SHA-256 chain), legacy không nối chuỗi; cắt đuôi chỉ phát hiện khi có anchor/head ngoài.
-- Mọi con số trên thuộc bằng chứng các nhánh/merge trước; **chưa có T2 mới sau merge KT-873** trong
-  đợt này (lead xác nhận sau).
+- `desktop-sync` có ghi nhận flake — **không** tính xanh, chờ T2 cuối. Mọi con số trên thuộc
+  bằng chứng nhánh/merge cycle5; **T2/nightly/soak + ELF merge cuối chờ lead điền** trong
+  [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8 (không tuyên bố đã xanh).
