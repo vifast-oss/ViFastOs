@@ -503,3 +503,53 @@ fn chunk_ops_chia_batch_theo_tran_va_hang_so_khop_kt869() {
     assert!(chunk_ops(&[], APP_MAX_OPS_PER_PATCH).is_empty());
     assert!(chunk_ops(&ops, 0).is_empty());
 }
+
+/// **`KT-873`** — `with_host_root_from`: host đã tạo sẵn node khác trong dải id sau root
+/// (Terminal của desktop); SDK bắt đầu cấp id từ `first_child`, không đụng id của host,
+/// vẫn không phát op cho root và không tái dùng id đã xoá.
+#[test]
+fn kt873_host_root_from_bat_dau_sau_node_host() {
+    let block = IdBlock::new(10, 16); // [10, 26)
+    let mut r = Renderer::with_host_root_from(block, 14);
+    assert_eq!(r.root_id(), 10);
+    let view = window(vec![label("a", "A"), label("b", "B")]);
+    let ops = r.render(&view).expect("frame đầu");
+    // Chỉ 2 Upsert con (root host bị bỏ qua), id bắt đầu từ 14 (không phải 11).
+    assert_eq!(ops.len(), 2, "frame đầu chỉ 2 con: {ops:?}");
+    let (a, ea) = upsert(&ops[0]);
+    let (b, eb) = upsert(&ops[1]);
+    assert_eq!((a.id, a.parent, ea), (14, Some(10), None));
+    assert_eq!((b.id, b.parent, eb), (15, Some(10), None));
+    assert_eq!(r.child_id(10, "a"), Some(14));
+
+    // Bỏ "a": Remove id 14 + Upsert cha + giữ id "b"; key mới nhận id kế (16), không tái dùng 14.
+    let ops = r
+        .render(&window(vec![label("b", "B"), label("c", "C")]))
+        .expect("frame 2");
+    let rem: Vec<_> = ops
+        .iter()
+        .filter_map(|o| match o {
+            Op::Remove { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rem, vec![14], "chỉ xoá id cũ của key 'a'");
+    let c = ops
+        .iter()
+        .filter_map(|o| match o {
+            Op::Upsert { node, .. } if node.label.as_deref() == Some("C") => Some(node.id),
+            _ => None,
+        })
+        .next()
+        .expect("Upsert 'c'");
+    assert_eq!(
+        c, 16,
+        "key mới nhận id kế sau first_child, không tái dùng 14"
+    );
+    assert_eq!(r.child_id(10, "b"), Some(15), "id 'b' ổn định");
+
+    // `first_child <= base` kẹp về base+1 (tương thích `with_host_root` cũ).
+    let mut r2 = Renderer::with_host_root_from(IdBlock::new(10, 4), 3);
+    let ops = r2.render(&view).expect("kẹp");
+    assert_eq!(upsert(&ops[0]).0.id, 11);
+}

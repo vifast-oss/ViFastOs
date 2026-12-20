@@ -6,6 +6,7 @@ mod audit;
 mod backend;
 mod desktop;
 mod editor;
+mod elm_desktop;
 mod files_watch;
 mod long_lived;
 mod proc_panel;

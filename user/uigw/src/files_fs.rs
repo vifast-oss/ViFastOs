@@ -36,6 +36,28 @@ pub trait DesktopFs {
         *out = items;
         Ok(())
     }
+    /// **`KT-873`** — liệt kê thư mục `path` (tương đối gốc, `""`/`"/"` = gốc): tệp thường giữ
+    /// tên, thư mục con mang tên + `/` (quy ước hiển thị của panel Files). Mặc định: chỉ gốc
+    /// (mock cũ giữ `list_root_into`; thư mục con chưa hỗ trợ ⇒ `BadPath`).
+    fn list_dir_into(&mut self, path: &str, out: &mut Vec<FileItem>) -> Result<(), FsError> {
+        if path.is_empty() || path == "/" {
+            return self.list_root_into(out);
+        }
+        out.clear();
+        Err(FsError::BadPath)
+    }
+    /// **`KT-873`** — tạo tệp rỗng mới (`path` tương đối gốc); đã tồn tại ⇒ lỗi (không truncate).
+    fn create_file(&mut self, _path: &str) -> Result<(), FsError> {
+        Err(FsError::BadPath)
+    }
+    /// **`KT-873`** — `mkdir` (idempotent theo `fs.vidl`).
+    fn mkdir_path(&mut self, _path: &str) -> Result<(), FsError> {
+        Err(FsError::BadPath)
+    }
+    /// **`KT-873`** — đổi tên/đổi chỗ (hai đường dẫn tương đối gốc).
+    fn rename_path(&mut self, _from: &str, _to: &str) -> Result<(), FsError> {
+        Err(FsError::BadPath)
+    }
     fn read_preview(&mut self, name: &str, max_bytes: usize) -> Result<Vec<u8>, FsError>;
     fn delete_root(&mut self, name: &str) -> Result<(), FsError>;
     /// **`KT-842`** — đọc tệp vào buffer **người gọi cấp** (0 cấp phát); tệp lớn hơn `buf.len()`
@@ -88,8 +110,12 @@ impl<F: FsVidl> ServiceDesktopFs<F> {
         if bytes.is_empty() || bytes.len() + 1 > MAX_PATH_BYTES {
             return Err(FsError::PathTooLong);
         }
-        if name.contains('/') || name == "." || name == ".." {
-            return Err(FsError::BadPath);
+        // `KT-873` — đường dẫn tương đối gốc nhiều đoạn (`docs/a.txt`): mỗi đoạn không rỗng,
+        // không `.`/`..`; đoạn `audit.log` bị chặn (kênh hệ thống).
+        for seg in name.split('/') {
+            if seg.is_empty() || seg == "." || seg == ".." || seg == "audit.log" {
+                return Err(FsError::BadPath);
+            }
         }
         let mut path = StackPath {
             buf: [0u8; MAX_PATH_BYTES],
@@ -144,6 +170,62 @@ impl<F: FsVidl> DesktopFs for ServiceDesktopFs<F> {
         Ok(())
     }
 
+    /// **`KT-873`** — liệt kê thư mục `path` (gồm thư mục con dưới dạng `tên/`): thao tác với
+    /// `/audit.log` luôn bị ẩn; tên vượt `bytes24` (khi ghép tiền tố `path`) bị bỏ.
+    fn list_dir_into(&mut self, path: &str, out: &mut Vec<FileItem>) -> Result<(), FsError> {
+        let full = if path.is_empty() {
+            String::from("/")
+        } else {
+            let mut s = String::with_capacity(path.len() + 2);
+            s.push('/');
+            s.push_str(path);
+            s
+        };
+        self.files.list_dir_into(&full, &mut self.entries)?;
+        let mut count = 0usize;
+        for entry in &self.entries {
+            if entry.name == "." || entry.name == ".." || entry.name == "audit.log" {
+                continue;
+            }
+            let dir = entry.kind == FsKind::Dir;
+            if entry.kind != FsKind::File && !dir {
+                continue;
+            }
+            if entry.name.is_empty() {
+                continue;
+            }
+            // Đường dẫn tương đối gốc (path/name) phải vừa `bytes24` của fs.vidl.
+            let rel_len = if path.is_empty() {
+                entry.name.len()
+            } else {
+                path.len() + 1 + entry.name.len()
+            };
+            if rel_len + 1 > MAX_PATH_BYTES {
+                continue;
+            }
+            let mut label = String::with_capacity(entry.name.len() + usize::from(dir));
+            label.push_str(entry.name.as_str());
+            if dir {
+                label.push('/');
+            }
+            if count < out.len() {
+                let item = &mut out[count];
+                item.name.clear();
+                item.name.push_str(&label);
+                item.size = entry.size;
+            } else {
+                out.push(FileItem {
+                    name: label,
+                    size: entry.size,
+                });
+            }
+            count += 1;
+        }
+        out.truncate(count);
+        out.sort_unstable_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+        Ok(())
+    }
+
     fn read_preview(&mut self, name: &str, max_bytes: usize) -> Result<Vec<u8>, FsError> {
         if is_audit_log(name) {
             return Err(FsError::BadPath);
@@ -186,6 +268,33 @@ impl<F: FsVidl> DesktopFs for ServiceDesktopFs<F> {
 
     fn generation(&mut self) -> Option<u64> {
         self.files.generation()
+    }
+
+    /// **`KT-873`** — tạo tệp mới rỗng: từ chối nếu đã tồn tại (không ghi đè ngầm), `write_file`
+    /// (unlink+open+create) + `sync_all`.
+    fn create_file(&mut self, path: &str) -> Result<(), FsError> {
+        let full = Self::path_of(path)?;
+        if self.files.stat_path(full.as_str()?).is_ok() {
+            return Err(FsError::Abi(7));
+        }
+        self.files.write_file(full.as_str()?, b"", true)?;
+        self.files.sync_all()?;
+        Ok(())
+    }
+
+    fn mkdir_path(&mut self, path: &str) -> Result<(), FsError> {
+        let full = Self::path_of(path)?;
+        self.files.mkdir(full.as_str()?)?;
+        self.files.sync_all()?;
+        Ok(())
+    }
+
+    fn rename_path(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        let full_from = Self::path_of(from)?;
+        let full_to = Self::path_of(to)?;
+        self.files.rename(full_from.as_str()?, full_to.as_str()?)?;
+        self.files.sync_all()?;
+        Ok(())
     }
 }
 

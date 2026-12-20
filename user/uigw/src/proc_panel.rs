@@ -25,10 +25,9 @@
 //!   nằm ở host-test/đối chiếu, không link vào ELF; xem `build_desktop.rs` (ICF + KT-884).
 
 use alloc::string::String;
-
 use vifast_gateway_core::store::TreeStore;
-use vifast_ui_proto::{Role, Value};
 
+use crate::elm_desktop::{Msg, ProcRow};
 use crate::{DesktopBackend, GuestDesktop};
 
 /// Số ô tối đa của một `PS_REPLY` 4 word × 2 ô 16-bit = **8** (cùng trần kernel/shell).
@@ -142,55 +141,60 @@ pub fn format_proc_label<'a>(entry: &ProcEntry, buf: &'a mut [u8; PROC_LABEL_BUF
     core::str::from_utf8(buf.get(..len).unwrap_or(&[])).unwrap_or("")
 }
 
+/// **`KT-873`** (`DEBT-1`) — nhãn hiển thị đọc được: `pid=<pid> state=<tên>` (tên trong
+/// [`proc_state_name`], tối đa `BlockedOnNotification` = 20 B; 48 B đủ). 0 cấp phát.
+pub fn format_proc_label_named<'a>(
+    entry: &ProcEntry,
+    buf: &'a mut [u8; PROC_LABEL_BUF],
+) -> &'a str {
+    let mut len = 0usize;
+    len = push_bytes(buf, len, b"pid=");
+    len = push_u32(buf, len, entry.pid);
+    len = push_bytes(buf, len, b" state=");
+    len = push_bytes(buf, len, proc_state_name(entry.state).as_bytes());
+    core::str::from_utf8(buf.get(..len).unwrap_or(&[])).unwrap_or("")
+}
+
 impl DesktopBackend {
     /// **`KT-884`** — **keyed diff theo thứ tự mục** (NodeId ổn định) cho Window Processes từ
     /// `entries[..n]` (kẹp `PS_PANEL_MAX`): mục thứ i đã có ⇒ so nhãn, đổi mới `update_node` tại
     /// chỗ (1 `Upsert`); chưa có ⇒ `add_node`; `n` giảm ⇒ gỡ từ cuối (`Remove`). Cùng dữ liệu ⇒
     /// `false` (0 mutation/0 cấp phát/0 sự kiện EventLog). Trả `true` nếu cây đổi.
+    /// **`KT-873`** — mục Processes qua SDK Elm: dựng `Vec<ProcRow>` (nhãn `pid=<pid>
+    /// state=<tên>` — trả `DEBT-1`), so state hiện tại; giống ⇒ 0 op/0 `seq`; khác ⇒
+    /// `Msg::Processes` → keyed diff (mục đổi nhãn = 1 `Upsert` giữ `NodeId`; thêm/gỡ = +1
+    /// `Upsert`/`Remove` cho mục + 1 `Upsert` cha do children đổi).
     pub(crate) fn refresh_processes(
         &mut self,
         tree: &mut TreeStore,
         entries: &[ProcEntry; PS_PANEL_MAX],
         n: usize,
     ) -> bool {
-        let window = self.processes_window_id();
         let n = n.min(PS_PANEL_MAX);
-        let mut changed = false;
-        for (i, entry) in entries.iter().take(n).enumerate() {
+        let mut rows: alloc::vec::Vec<ProcRow> = alloc::vec::Vec::with_capacity(n);
+        for entry in entries.iter().take(n) {
             let mut buf = [0u8; PROC_LABEL_BUF];
-            let label = format_proc_label(entry, &mut buf);
-            let existing = tree
-                .get(window)
-                .and_then(|win| win.children.get(i).copied());
-            let Some(id) = existing else {
-                if tree
-                    .add_node(window, Role::ListItem, Some(label), Value::None, &[])
-                    .is_some()
-                {
-                    changed = true;
-                }
-                continue;
-            };
-            if tree.get(id).and_then(|node| node.label.as_deref()) == Some(label) {
-                continue;
-            }
-            if tree.update_node(id, |node| node.label = Some(String::from(label))) {
-                changed = true;
-            }
+            let label = format_proc_label_named(entry, &mut buf);
+            rows.push(ProcRow {
+                pid: entry.pid,
+                label: String::from(label),
+            });
         }
-        while tree
-            .get(window)
-            .map(|win| win.children.len() > n)
-            .unwrap_or(false)
-        {
-            let Some(&last) = tree.get(window).and_then(|win| win.children.last()) else {
-                break;
-            };
-            if !tree.remove_subtree(last) {
-                break;
+        let same = match self.elm_state() {
+            Some(state) => {
+                state.procs.len() == rows.len()
+                    && state
+                        .procs
+                        .iter()
+                        .zip(rows.iter())
+                        .all(|(a, b)| a.pid == b.pid && a.label == b.label)
             }
-            changed = true;
+            None => false,
+        };
+        if same {
+            return false;
         }
+        let changed = self.elm_dispatch(tree, Msg::Processes(rows));
         if changed {
             self.proc_count = n;
         }

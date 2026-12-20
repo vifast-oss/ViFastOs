@@ -73,6 +73,8 @@ fn real_files_backend_lists_opens_and_deletes() {
     let mut backend = DesktopBackend::with_files(Box::new(MockFiles { hello: true }));
     let mut tree = TreeStore::new("ViFastOs Desktop");
     backend.init(&mut tree);
+    // **KT-873** — Files/Processes/Text dựng qua SDK ở pha 2 (`ensure_elm`).
+    backend.ensure_elm(&mut tree);
     let windows = tree.snapshot();
     let hello = windows
         .iter()

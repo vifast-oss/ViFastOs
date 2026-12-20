@@ -153,8 +153,8 @@ use vifast_rngsrv::Rngsrv;
 use vifast_rt::BumpAlloc;
 #[cfg(desktop_gpu)]
 use vifast_uigw_guest::{
-    decode_ps_reply, Actor, AuditOutcome, GuestDesktop, WsState, WS_HANDSHAKE_MAX, WS_LISTEN_PORT,
-    WS_MAX_CLIENTS,
+    decode_ps_reply, Actor, AuditOutcome, GuestDesktop, PromptKind, PromptOutcome, WsState,
+    WS_HANDSHAKE_MAX, WS_LISTEN_PORT, WS_MAX_CLIENTS,
 };
 #[cfg(desktop_gpu)]
 use vifast_user_abi::dma::{DmaBuf, DmaRegion};
@@ -773,6 +773,8 @@ fn rt_main() -> ! {
     let mut desktop = Desktop::init();
     #[cfg(desktop_gpu)]
     if let Some(d) = desktop.as_mut() {
+        // **`KT-873`** — Elm (Files/Processes/Text/Editor) dựng ở đây, không trong `Desktop::init`.
+        d.boot_elm();
         term.puts("ViFast desktop\n");
         if d.flush_full(&mut term).is_err() {
             term_line!("desktop=0 stage=flush_first");

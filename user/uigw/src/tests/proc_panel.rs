@@ -139,9 +139,9 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(
         labels(&d),
         vec![
-            String::from("pid=49 state=4"),
-            String::from("pid=51 state=5"),
-            String::from("pid=53 state=0")
+            String::from("pid=49 state=BlockedOnRecv"),
+            String::from("pid=51 state=BlockedOnReply"),
+            String::from("pid=53 state=Inactive")
         ]
     );
     assert!(d.seq() > seq0, "mutation cây phải tăng seq Gateway");
@@ -169,9 +169,9 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(
         labels(&d),
         vec![
-            String::from("pid=49 state=4"),
-            String::from("pid=51 state=1"),
-            String::from("pid=53 state=0")
+            String::from("pid=49 state=BlockedOnRecv"),
+            String::from("pid=51 state=Ready"),
+            String::from("pid=53 state=Inactive")
         ]
     );
     assert_eq!(
@@ -194,7 +194,7 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(d.process_count(), 4);
     assert_eq!(
         labels(&d).last().map(String::as_str),
-        Some("pid=61 state=1")
+        Some("pid=61 state=Ready")
     );
     let ids1 = item_ids(&d);
     assert_eq!(
@@ -214,7 +214,7 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(d.process_count(), 3);
     assert_eq!(
         labels(&d).last().map(String::as_str),
-        Some("pid=53 state=0")
+        Some("pid=53 state=Inactive")
     );
     assert_eq!(
         item_ids(&d),
@@ -246,7 +246,7 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(d.process_count(), PS_PANEL_MAX);
     assert_eq!(
         labels(&d).last().map(String::as_str),
-        Some("pid=107 state=1")
+        Some("pid=107 state=Ready")
     );
     assert_eq!(labels(&d).len(), PS_PANEL_MAX, "không có mục thứ 9");
 }

@@ -1,0 +1,15 @@
+    |
+146 |     pub fn new(block: IdBlock) -> Self {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+159 |     pub fn with_host_root(block: IdBlock) -> Self {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: there is an associated function `with_host_root` with a similar name
+   --> lib/vifast-ui-elm/src/diff.rs:159:5
+    |
+159 |     pub fn with_host_root(block: IdBlock) -> Self {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Some errors have detailed explanations: E0599, E0614.
+For more information about an error, try `rustc --explain E0599`.
+error: could not compile `vifast-ui-elm` (test "diff_identity") due to 3 previous errors

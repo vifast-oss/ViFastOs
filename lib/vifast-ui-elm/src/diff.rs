@@ -157,6 +157,14 @@ impl Renderer {
     /// Chế độ app bridge: gateway đã tạo root `Window` tại `block.base` (version 1). SDK chỉ phát
     /// op cho các node con; root không bao giờ được tạo/xoá/`Upsert` bởi SDK.
     pub fn with_host_root(block: IdBlock) -> Self {
+        Self::with_host_root_from(block, block.base.saturating_add(1))
+    }
+
+    /// **`KT-873`** — như [`with_host_root`](Self::with_host_root) nhưng id con đầu tiên cấp phát
+    /// là `first_child` (host đã tạo sẵn node khác trong cùng dải id sau root — ví dụ Terminal
+    /// của desktop — nên SDK bắt đầu cấp id sau các node đó; block vẫn phải phủ hết chúng).
+    /// `first_child <= block.base` ⇒ kẹp về `block.base + 1` (hành vi như `with_host_root`).
+    pub fn with_host_root_from(block: IdBlock, first_child: NodeId) -> Self {
         let mut live = BTreeMap::new();
         let mut root = Node::new(block.base, None, Role::Window);
         root.version = 1;
@@ -164,7 +172,7 @@ impl Renderer {
         Renderer {
             block,
             own_root: false,
-            next_id: u64::from(block.base) + 1,
+            next_id: u64::from(first_child).max(u64::from(block.base) + 1),
             root_key: None,
             live,
             keys: BTreeMap::new(),

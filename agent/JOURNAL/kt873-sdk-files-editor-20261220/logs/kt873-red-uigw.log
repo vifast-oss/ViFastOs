@@ -1,0 +1,25 @@
+error[E0599]: no method named `file_prompt_active` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/elm_desktop.rs:402:16
+    |
+402 |     assert!(!d.file_prompt_active());
+    |                ^^^^^^^^^^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:41:1
+    |
+ 41 | pub struct GuestDesktop {
+    | ----------------------- method `file_prompt_active` not found for this struct
+
+error[E0599]: no method named `files_cwd` found for struct `GuestDesktop` in the current scope
+   --> uigw/src/tests/elm_desktop.rs:592:18
+    |
+592 |     assert_eq!(d.files_cwd(), "");
+    |                  ^^^^^^^^^ method not found in `GuestDesktop`
+    |
+   ::: uigw/src/guest.rs:41:1
+    |
+ 41 | pub struct GuestDesktop {
+    | ----------------------- method `files_cwd` not found for this struct
+
+Some errors have detailed explanations: E0407, E0432, E0599.
+For more information about an error, try `rustc --explain E0407`.
+error: could not compile `vifast-uigw-guest` (lib test) due to 28 previous errors
