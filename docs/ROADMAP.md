@@ -93,8 +93,8 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
 (bản **v0.1.3**; `D2-395`). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (**41 task v0.1**
-`KT-855..KT-892`, gồm `865b/866b/880b`: 26 DONE, 6 READY (`KT-865`/`KT-866b`/`KT-870`/`KT-883`/`KT-886`/`KT-889`),
-0 REVIEW, 9 BLOCKED; toàn sổ 134 hàng — 118 DONE, 6 READY, 0 REVIEW, 10 BLOCKED gồm `KT-732`); nhu cầu kernel:
+`KT-855..KT-892`, gồm `865b/866b/880b`: 28 DONE, 5 READY (`KT-865b`/`KT-866b`/`KT-870`/`KT-883`/`KT-889`),
+0 REVIEW, 8 BLOCKED; toàn sổ 134 hàng — 120 DONE, 5 READY, 0 REVIEW, 9 BLOCKED gồm `KT-732`); nhu cầu kernel:
 [`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`); quyết định:
 [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
 **Tiến độ 2026-12-20 (`D2-395`):** **M0 ĐẠT** — baseline `KT-855`, ADR `KT-877`, threat model `KT-864`,
@@ -111,9 +111,15 @@ còn **89 B**. **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 ph
 profile-gated **160** (`profile-general`)/**96** (`product-all`); ratchet `<used>/<cap>` host-side trong
 `build_desktop.rs`; `termsrv_desktop.elf` **96/160**, 0 byte delta; đỏ-trước 97/96 `kind=Image` → 97/160
 PASS, 161 reject sạch; `product-all` 80/80, `product-smp` 56/56, `product-general` 34/34, `desktop.sh`
-15/15; T2 118/118 `@ca53c497` + nightly core 3/3 `@ca53c497`, inputs `9f86e4fc655b12ef`). B/C/D/E
-không phải hướng chính. **READY**: `KT-865`, `KT-866b`, `KT-870`, `KT-883`, `KT-886`, `KT-889`; `KT-867`
-TLS ngoài ELF; `KT-880` chờ `KT-889`; `KT-865b` chờ `KT-865`; `KT-867` chờ `KT-865b`; `KT-872` chờ
+15/15; T2 118/118 `@ca53c497` + nightly core 3/3 `@ca53c497`, inputs `9f86e4fc655b12ef`). **`KT-865` DONE**
+(auth core, `2df67b20`: pairing Local, token registry hash/actor/scope/TTL/revoke, actor từ token, audit
+mint/revoke, Bearer guest WS; crypto API dùng chung; check 59/59; QEMU `kt865-auth.sh` 15/15; ELF
+**101/160**, +5 trang) và **`KT-886` DONE** (`DM-20`, `1d65993f`: rig app CNode riêng slot 11 +
+`fault_ep`, 0 cap FS/net/GPU/input/console/Local/procsrv, không `spawn` chung; `app-rig` 18/18,
+`--fault` 19/19, `desktop.sh` 21/21, `spawn.sh` 93/93, `product-smp` 56/56, `product-riscv64` 80/80;
+0 byte termsrv; T2 118/118 + nightly core 3/3 `@b2424d22`, inputs `9a54042303286e98`). B/C/D/E
+không phải hướng chính. **READY**: `KT-865b`, `KT-866b`, `KT-870`, `KT-883`, `KT-889`; `KT-867`
+TLS ngoài ELF; `KT-880` chờ `KT-889`; `KT-867` chờ `KT-865b`; `KT-872` chờ
 `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`; `KT-874`/`KT-875`/
 `KT-876` chờ chuỗi trước. `KT-863` DONE (leak-slope 0 B, 0 byte delta); `KT-890` DONE (tách
 `termsrv_qemu/`, ELF size/ABI/trang giữ, sha đổi do thứ tự module/line); `KT-861` DONE (Web parity 17/17;
