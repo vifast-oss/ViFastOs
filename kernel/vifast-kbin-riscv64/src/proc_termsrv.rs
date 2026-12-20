@@ -166,6 +166,10 @@ const RNG_DEV_ARENA_BYTES: u32 = 4096;
 struct TermRt {
     task: Task,
     tcb: ObjId,
+    /// **`KT-886`** — object CNode riêng của `termsrv` (để `proc_app` copy cap bridge vào ô
+    /// 49/50/51 cho gateway `KT-870`; `0` khi chưa nạp).
+    #[cfg(feature = "app-rig")]
+    cnode: ObjId,
     /// Mã `Exit`/`Fault`/`Halt` (`None` = còn sống tới halt — bình thường: server thường trú).
     exit: Option<u64>,
     /// **`KT-892`** (`DM-21b`) — `true` ⇔ [`boot`] đã nạp xong và đặt `task` (trước đây là
@@ -179,6 +183,8 @@ impl TermRt {
         Self {
             task: Task::empty(0),
             tcb: 0,
+            #[cfg(feature = "app-rig")]
+            cnode: 0,
             exit: None,
             present: false,
         }
@@ -193,6 +199,9 @@ static TERM: vifast_sync::McsLock<TermRt> = vifast_sync::McsLock::new(TermRt::em
 
 /// Kết quả dựng rig (chỉ chẩn đoán/đối chiếu ô).
 pub struct TermsrvRig {
+    /// **`KT-886`** — object CNode riêng của `termsrv` (đích copy cap bridge của `proc_app`).
+    #[cfg(feature = "app-rig")]
+    pub cnode: ObjId,
     /// Object TCB của `termsrv` (để `turn`).
     pub tcb_obj: ObjId,
     /// **`KT-742`** — đã cấp đủ `FS_EP_SLOT` + `FS_BUF_SLOT` (chỉ biến thể desktop) để client
@@ -421,6 +430,8 @@ pub fn build(
     .ok()?;
     m.start_tcb(tcb_obj).ok()?;
     Some(TermsrvRig {
+        #[cfg(feature = "app-rig")]
+        cnode,
         tcb_obj,
         #[cfg(feature = "product-desktop")]
         fs_audit,
@@ -690,8 +701,26 @@ pub fn boot(
     guard.task.adopt_loaded(loaded);
     guard.task.prime();
     guard.tcb = built.tcb_obj;
+    #[cfg(feature = "app-rig")]
+    {
+        guard.cnode = built.cnode;
+    }
     guard.exit = None;
     guard.present = true;
+}
+
+/// **`KT-886`** — object CNode riêng của `termsrv` nếu đã nạp (`None` khi rig hỏng/vắng).
+///
+/// `proc_app` dùng để copy ba cap bridge (ô 49/50/51) sang cnode `termsrv` cho gateway
+/// `KT-870`; không lộ cnode này ra U-mode/ABI.
+#[cfg(feature = "app-rig")]
+pub fn rig_cnode() -> Option<ObjId> {
+    let guard = TERM.lock();
+    if guard.present && guard.cnode != 0 {
+        Some(guard.cnode)
+    } else {
+        None
+    }
 }
 
 /// Một lượt `turn` cho `termsrv` (gọi trong vòng chính, sau `ns.serve()` để `Call(NS_EP)` của nó
@@ -704,6 +733,8 @@ pub fn serve() {
     let TermRt {
         task,
         tcb,
+        #[cfg(feature = "app-rig")]
+            cnode: _,
         exit,
         present: _,
     } = &mut *guard;

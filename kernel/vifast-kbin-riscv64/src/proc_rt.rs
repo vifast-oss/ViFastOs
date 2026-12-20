@@ -1278,6 +1278,17 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             any(feature = "fs-bridge", feature = "fsbridge-slot-red")
         ))]
         crate::proc_fsbridge::serve();
+        // **`KT-886`** (`DM-20`) — một lượt app U-mode (ô 11) trên ảnh rig: Exit/Fault in dòng
+        // `# product app exit:`; Fault chuyển `Machine::exit(139)` để procsrv nhận `FAULT_EXIT`.
+        #[cfg(feature = "app-rig")]
+        {
+            crate::proc_app::serve(platform);
+            // **`KT-886`** — nếu app vừa `Exit` đúng lúc procsrv đang `RecvTimeout(FAULT)`, core
+            // giao fault qua `last_fault` (TCB app `Inactive` ngay). `service` phải chuyển
+            // `FAULT_EXIT` sang fault_ep **trước** lượt procsrv kế (lượt đó vào `Recv(PROC)` và
+            // `reset_ipc_error` xoá `last_fault`). Gọi ở đây chỉ trên ảnh `app-rig`; ảnh khác 0 đổi.
+            core_bridge::with_machine(|m| service(m, rig, &mut svc));
+        }
         // **`KT-421c`** — một lượt `netsrv` U-mode (DHCP → ping → `socket.vidl` → `Exit` trong
         // **một** lượt `turn`); fault/halt chỉ ghi nhận (net là năng lực phụ như probe PCI).
         #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]

@@ -998,6 +998,19 @@ pub(crate) fn boot(
     // (`MAX_PROCS = 12`) chỉ trên ảnh bật feature `term-srv` (`product-general`); `product-smp`
     // KHÔNG bật ⇒ không thêm tiến trình thứ 7 ngoài dự kiến. Ảnh ca đỏ-trước `term-slot-red`
     // (bảng 6 ô, không `profile-general`) dùng **cùng** rig để chứng minh ô 6 bị từ chối.
+    // **`KT-886`** (`DM-20`, v0.1-31) — rig app **CNode riêng** ô **11** phải nạp **trước**
+    // `termsrv`: `VmObjMeta.owner` là `u8` nên VSpace chỉ được cấp ở khe object < 255; nạp sau
+    // `termsrv` (đã ~300 object) thì `Untyped.Retype(VSpace)` trả `NotEnoughMemory`. App `Ready`
+    // nhưng chưa có lượt nào tới vòng chính; `attach_bridge` (sau `termsrv`) copy cap bridge
+    // sang cnode `termsrv` trước khi vòng chính mở.
+    #[cfg(feature = "app-rig")]
+    crate::proc_app::boot(
+        platform,
+        rig.root,
+        SlotRef::new(rig.root, 0),
+        boot.fs_ram_cap,
+        scratch,
+    );
     #[cfg(all(
         feature = "product-fs",
         any(feature = "term-srv", feature = "term-slot-red")
@@ -1010,6 +1023,10 @@ pub(crate) fn boot(
         fs_present,
         scratch,
     );
+    // **`KT-886`** — copy cap bridge (ô 49/50/51) sang cnode `termsrv` sau khi nó nạp xong,
+    // trước vòng chính (app chưa chạy). Hỏng ⇒ fail-closed (gỡ cap + `exit(137)` app).
+    #[cfg(feature = "app-rig")]
+    crate::proc_app::attach_bridge(platform, crate::proc_termsrv::rig_cnode());
     // **`KT-741`** (`DM-16`) — `fsbridge` U-mode: tiến trình thường trú ô **11** trên
     // `profile-general` (feature `fs-bridge` qua `product-general`) dịch `#fsreq` của shell
     // → `fs.vidl` → reply text qua `termsrv`. Chỉ nạp khi `fssrv` đã lên; ảnh ca đỏ-trước

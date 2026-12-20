@@ -635,3 +635,9 @@ mod proc_halt;
 // các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic location.
 #[cfg(all(feature = "profile-general", feature = "product-exec"))]
 mod proc_spawn_pool;
+
+// **`KT-886`** (`DM-20`, v0.1-31) — rig app **CNode riêng** + `fault_ep` (ô 11); ảnh/ca riêng
+// ngoài `product-desktop` (feature `app-rig`/`app-rig-fault`). Khai báo ở cuối tệp để ảnh
+// không bật feature giữ nguyên từng dòng panic location/bố cục.
+#[cfg(feature = "app-rig")]
+mod proc_app;

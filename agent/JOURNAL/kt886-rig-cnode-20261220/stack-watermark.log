@@ -1,0 +1,8 @@
+TAP version 13
+ok 1 watermark: có dòng '# stack:' cho ít nhất một hart
+ok 2 hart=0 used=26648 <= 49152 B (stack 64 KiB)
+ok 3 hart=0 free=38888 >= 16384 B (biên)
+ok 4 hart=0 used+free=65536
+ok 5 watermark: đã chấm 1 hart
+1..5
+# stack-watermark: kind=desktop cmd=exit guard=0 log=/Users/mps/dvchd/wt-kt886/agent/JOURNAL/kt886-rig-cnode-20261220/stack-watermark/boot-desktop.log
