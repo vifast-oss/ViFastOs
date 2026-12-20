@@ -1,0 +1,14 @@
+# qemu_guard: pid=41488 date_utc=2026-12-20T04:10:55Z
+# boot_start seq=1 pid=44366 pgid=44366 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot1.log
+# qemu_guard: pid=46298 date_utc=2026-12-20T04:11:16Z
+# boot_start seq=1 pid=46444 pgid=46444 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot1.log
+# boot_start seq=2 pid=46926 pgid=46926 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot2.log
+# boot_start seq=3 pid=47056 pgid=47056 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/negative.log
+# qemu_guard: pid=48420 date_utc=2026-12-20T04:11:49Z
+# boot_start seq=1 pid=48468 pgid=48468 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot1.log
+# boot_start seq=2 pid=48765 pgid=48765 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot2.log
+# boot_start seq=3 pid=48932 pgid=48932 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/negative.log
+# qemu_guard: pid=41758 date_utc=2026-12-20T04:24:57Z
+# boot_start seq=1 pid=41803 pgid=41803 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot1.log
+# boot_start seq=2 pid=42286 pgid=42286 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/boot2.log
+# boot_start seq=3 pid=42428 pgid=42428 isolated=1 timeout_ds=900 log=agent/JOURNAL/kt866b-audit-head-20261220/qemu/negative.log

@@ -1,0 +1,175 @@
+   Compiling vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt866b/lib/vifast-virtio)
+   Compiling vifast-gateway-hosted v0.1.0 (/Users/mps/dvchd/wt-kt866b/lib/vifast-gateway-hosted)
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt866b/tools/vifast-uigw)
+warning: unused variable: `n`
+   --> tools/vifast-uigw/tests/kt866b_audit_verify.rs:166:10
+    |
+166 |     let (n, _) =
+    |          ^ help: if this is intentional, prefix it with an underscore: `_n`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `anchor1`
+   --> tools/vifast-uigw/tests/kt866b_audit_verify.rs:859:9
+    |
+859 |     let anchor1 = anchor_line(&TAG_A, 1, &chain.hashes[0], chain.ends[0]).into_bytes();
+    |         ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_anchor1`
+
+warning: `vifast-uigw` (test "kt866b_audit_verify") generated 2 warnings (run `cargo fix --test "kt866b_audit_verify" -p vifast-uigw` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.38s
+     Running tests/kt866b_audit_verify.rs (target-task/kt866b/host/debug/build/vifast-uigw/2f6bb86f4b776c26/out/kt866b_audit_verify-2f6bb86f4b776c26)
+
+running 11 tests
+test aud27_hai_boot_anchor_ben_va_khong_cap_nhat_khi_fail ... FAILED
+test aud13_rollback_prefix_cu_la_rollback ... FAILED
+test aud17_unanchored_tail_va_torn_tach_biet ... FAILED
+test aud12_cat_duoi_co_anchor_la_truncated ... FAILED
+test aud28_marker_cu_van_khop_va_head_moi_khong_lam_vo ... FAILED
+test aud11_sua_xoa_trao_chen_giua_deu_la_tamper ... FAILED
+test aud10_legacy_va_chuoi_tuong_thich_voi_format_v1 ... FAILED
+test aud18_marker_gia_sai_tag_bi_bo_va_cat_that_van_truncated ... FAILED
+test aud23_cli_du_trang_thai_exit_code_va_json ... FAILED
+test aud14_ghi_lai_toan_bo_chuoi_hop_le_voi_anchor_cu_la_tamper ... FAILED
+test aud19_tag_khong_ro_trong_json_va_audit_log ... FAILED
+
+failures:
+
+---- aud27_hai_boot_anchor_ben_va_khong_cap_nhat_khi_fail stdout ----
+
+thread 'aud27_hai_boot_anchor_ben_va_khong_cap_nhat_khi_fail' (415337094) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:254:5:
+assertion `left == right` failed: mã thoát sai (mong 0 OK): stdout= stderr=dùng:
+  vifast-uigw serve [--bind 127.0.0.1:8787]
+  vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]
+  vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\n']
+  [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\n'] [--log tệp] [--audit-log tệp]
+  vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]
+  [--tree | --cmd "ls" | --follow <giây> | --resume-test | --fs-sync-test]
+  vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N
+  (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)
+
+  left: 2
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- aud13_rollback_prefix_cu_la_rollback stdout ----
+
+thread 'aud13_rollback_prefix_cu_la_rollback' (415337088) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:194:50:
+JSON thiếu status: 
+
+---- aud17_unanchored_tail_va_torn_tach_biet stdout ----
+
+thread 'aud17_unanchored_tail_va_torn_tach_biet' (415337090) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:254:5:
+assertion `left == right` failed: mã thoát sai (mong 3 UNANCHORED_TAIL): stdout= stderr=dùng:
+  vifast-uigw serve [--bind 127.0.0.1:8787]
+  vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]
+  vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\n']
+  [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\n'] [--log tệp] [--audit-log tệp]
+  vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]
+  [--tree | --cmd "ls" | --follow <giây> | --resume-test | --fs-sync-test]
+  vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N
+  (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)
+
+  left: 2
+ right: 3
+
+---- aud12_cat_duoi_co_anchor_la_truncated stdout ----
+
+thread 'aud12_cat_duoi_co_anchor_la_truncated' (415337087) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:194:50:
+JSON thiếu status: 
+
+---- aud28_marker_cu_van_khop_va_head_moi_khong_lam_vo stdout ----
+
+thread 'aud28_marker_cu_van_khop_va_head_moi_khong_lam_vo' (415337095) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:254:5:
+assertion `left == right` failed: mã thoát sai (mong 0 OK): stdout= stderr=dùng:
+  vifast-uigw serve [--bind 127.0.0.1:8787]
+  vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]
+  vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\n']
+  [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\n'] [--log tệp] [--audit-log tệp]
+  vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]
+  [--tree | --cmd "ls" | --follow <giây> | --resume-test | --fs-sync-test]
+  vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N
+  (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)
+
+  left: 2
+ right: 0
+
+---- aud11_sua_xoa_trao_chen_giua_deu_la_tamper stdout ----
+
+thread 'aud11_sua_xoa_trao_chen_giua_deu_la_tamper' (415337086) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:194:50:
+JSON thiếu status: 
+
+---- aud10_legacy_va_chuoi_tuong_thich_voi_format_v1 stdout ----
+
+thread 'aud10_legacy_va_chuoi_tuong_thich_voi_format_v1' (415337085) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:254:5:
+assertion `left == right` failed: mã thoát sai (mong 0 OK): stdout= stderr=dùng:
+  vifast-uigw serve [--bind 127.0.0.1:8787]
+  vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]
+  vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\n']
+  [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\n'] [--log tệp] [--audit-log tệp]
+  vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]
+  [--tree | --cmd "ls" | --follow <giây> | --resume-test | --fs-sync-test]
+  vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N
+  (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)
+
+  left: 2
+ right: 0
+
+---- aud18_marker_gia_sai_tag_bi_bo_va_cat_that_van_truncated stdout ----
+
+thread 'aud18_marker_gia_sai_tag_bi_bo_va_cat_that_van_truncated' (415337091) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:194:50:
+JSON thiếu status: 
+
+---- aud23_cli_du_trang_thai_exit_code_va_json stdout ----
+
+thread 'aud23_cli_du_trang_thai_exit_code_va_json' (415337093) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:254:5:
+assertion `left == right` failed: mã thoát sai (mong 0 OK): stdout= stderr=dùng:
+  vifast-uigw serve [--bind 127.0.0.1:8787]
+  vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]
+  vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\n']
+  [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\n'] [--log tệp] [--audit-log tệp]
+  vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]
+  [--tree | --cmd "ls" | --follow <giây> | --resume-test | --fs-sync-test]
+  vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N
+  (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)
+
+  left: 2
+ right: 0
+
+---- aud14_ghi_lai_toan_bo_chuoi_hop_le_voi_anchor_cu_la_tamper stdout ----
+
+thread 'aud14_ghi_lai_toan_bo_chuoi_hop_le_voi_anchor_cu_la_tamper' (415337089) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:194:50:
+JSON thiếu status: 
+
+---- aud19_tag_khong_ro_trong_json_va_audit_log stdout ----
+
+thread 'aud19_tag_khong_ro_trong_json_va_audit_log' (415337092) panicked at tools/vifast-uigw/tests/kt866b_audit_verify.rs:254:5:
+assertion `left == right` failed: mã thoát sai (mong 0 OK): stdout= stderr=dùng:
+  vifast-uigw serve [--bind 127.0.0.1:8787]
+  vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]
+  vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\n']
+  [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\n'] [--log tệp] [--audit-log tệp]
+  vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]
+  [--tree | --cmd "ls" | --follow <giây> | --resume-test | --fs-sync-test]
+  vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N
+  (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)
+
+  left: 2
+ right: 0
+
+
+failures:
+    aud10_legacy_va_chuoi_tuong_thich_voi_format_v1
+    aud11_sua_xoa_trao_chen_giua_deu_la_tamper
+    aud12_cat_duoi_co_anchor_la_truncated
+    aud13_rollback_prefix_cu_la_rollback
+    aud14_ghi_lai_toan_bo_chuoi_hop_le_voi_anchor_cu_la_tamper
+    aud17_unanchored_tail_va_torn_tach_biet
+    aud18_marker_gia_sai_tag_bi_bo_va_cat_that_van_truncated
+    aud19_tag_khong_ro_trong_json_va_audit_log
+    aud23_cli_du_trang_thai_exit_code_va_json
+    aud27_hai_boot_anchor_ben_va_khong_cap_nhat_khi_fail
+    aud28_marker_cu_van_khop_va_head_moi_khong_lam_vo
+
+test result: FAILED. 0 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `-p vifast-uigw --test kt866b_audit_verify`

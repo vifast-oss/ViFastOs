@@ -92,6 +92,10 @@ pub struct FssrvAuditStore<F: FsVidl> {
     next_seq: u64,
     offset: u64,
     tail_hash: [u8; 32],
+    /// **`KT-866b`** — độ dài phần **bền** tới head: offset kết thúc bản ghi hợp lệ cuối
+    /// (`valid_end` lúc mở; cập nhật theo `offset` sau `append` + `sync` thành công). Byte torn
+    /// ở EOF không nằm trong head; lỗi append/sync không đổi giá trị này.
+    head_len: u64,
     fails: u32,
     recovery: Recovery,
 }
@@ -131,6 +135,8 @@ impl<F: FsVidl> FssrvAuditStore<F> {
             next_seq: recovery.next_seq,
             offset: size,
             tail_hash: recovery.tail_hash,
+            // **`KT-866b`** — head dùng `valid_end` (không gồm byte torn ở EOF).
+            head_len: recovery.valid_end,
             fails: 0,
             recovery,
         })
@@ -179,6 +185,8 @@ impl<F: FsVidl> FssrvAuditStore<F> {
         self.offset = self.offset.saturating_add(len as u64);
         self.next_seq = seq.saturating_add(1);
         self.tail_hash = hash;
+        // **`KT-866b`** — head chỉ tiến sau khi `write` + `sync` thành công.
+        self.head_len = self.offset;
         Ok(seq)
     }
 
@@ -200,6 +208,18 @@ impl<F: FsVidl> FssrvAuditStore<F> {
     /// Kết quả `recover` lúc mở (records/torn/corrupt) — chẩn đoán.
     pub fn recovery(&self) -> &Recovery {
         &self.recovery
+    }
+
+    /// **`KT-866b`** — tail hash 32 B của bản ghi bền cuối (`GENESIS_HASH` nếu rỗng); dùng cho
+    /// marker `audit-head` (hash) sau `append` + `sync` thành công.
+    pub fn tail_hash(&self) -> [u8; 32] {
+        self.tail_hash
+    }
+
+    /// **`KT-866b`** — độ dài phần bền tới head (offset cuối bản ghi hợp lệ cuối, không gồm
+    /// đuôi torn); lỗi append/sync giữ nguyên giá trị cũ.
+    pub fn durable_len(&self) -> u64 {
+        self.head_len
     }
 }
 

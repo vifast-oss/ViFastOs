@@ -64,8 +64,8 @@ pub const FLAG_SUMMARY_TRUNCATED: u8 = 0x01;
 pub const FLAG_HASH_CHAIN: u8 = 0x02;
 /// Hash chuỗi của bản ghi đầu tiên (không có bản ghi trước).
 pub const GENESIS_HASH: [u8; 32] = [0u8; 32];
-/// Domain separation của hash chuỗi audit.
-const CHAIN_DOMAIN: &[u8] = b"vifast-audit-chain-v1";
+/// Domain separation của hash chuỗi audit (KT-847; `KT-866b` mở công khai cho verifier host).
+pub const CHAIN_DOMAIN: &[u8] = b"vifast-audit-chain-v1";
 /// Độ dài hash chuỗi gắn cuối payload.
 const HASH_LEN: usize = 32;
 
@@ -151,6 +151,10 @@ pub struct Recovery {
     pub corrupt: u32,
     /// Hash chuỗi của bản ghi có hash hợp lệ cuối cùng; [`GENESIS_HASH`] nếu chưa có (KT-847).
     pub tail_hash: [u8; 32],
+    /// **`KT-866b`** — offset kết thúc bản ghi hợp lệ cuối cùng (`0` nếu file rỗng/toàn rác).
+    /// Dùng làm `len` của audit head khi có đuôi cụt: byte torn sau `valid_end` **không** thuộc
+    /// head; verifier báo `TORN` riêng.
+    pub valid_end: u64,
 }
 
 /// Nguồn đọc theo offset cho [`recover`] (file thật trên `fssrv`, hoặc bộ nhớ trong test).
@@ -255,7 +259,8 @@ impl<'a> Writer<'a> {
 
 /// Hash chuỗi: `SHA256(domain || prev_hash || header16 || payload_fields)` (KT-847).
 fn chain_hash(prev_hash: &[u8; 32], header: &[u8], fields: &[u8]) -> [u8; 32] {
-    let mut hasher = crate::sha256::Sha256::new();
+    // **`KT-866b`** — dùng chung engine `crypto::Sha256` với KT-865 (không nhân bản SHA-256).
+    let mut hasher = crate::crypto::Sha256::new();
     hasher.update(CHAIN_DOMAIN);
     hasher.update(prev_hash);
     hasher.update(header);
@@ -694,5 +699,6 @@ pub fn recover<R: AuditRead + ?Sized>(reader: &mut R, file_len: u64) -> Recovery
         torn_tail: last_valid_end < file_len,
         corrupt,
         tail_hash,
+        valid_end: last_valid_end,
     }
 }

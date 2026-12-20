@@ -29,7 +29,20 @@ impl Desktop {
         };
         // **`KT-882`** (`DM-19`) — RNG trong tiến trình tin cậy: ECAM đã map bởi probe ở trên;
         // vắng thiết bị ⇒ `None` + `# rng: no device …`, desktop vẫn chạy (auth fail-closed).
-        let rng = termsrv_rng::init(&mut inv);
+        let mut rng = termsrv_rng::init(&mut inv);
+        // **`KT-866b`** — boot tag 32 B CSPRNG cho marker `audit-head`. Vắng/hỏng RNG ⇒ `None`
+        // (fail-closed: không phát head; không fallback thời gian/PID/hằng).
+        let mut audit_tag: Option<[u8; 32]> = None;
+        if let Some(r) = rng.as_mut() {
+            let mut tag = [0u8; 32];
+            let filled = r
+                .fill(&mut tag, vifast_rngsrv::FILL_TIMEOUT_NS)
+                .map(|n| n == tag.len())
+                .unwrap_or(false);
+            if filled && tag.iter().any(|b| *b != 0) {
+                audit_tag = Some(tag);
+            }
+        }
         let gpu_bar = match d_map_bar_frame(&mut inv, D_GPU_BAR, D_GPU_BAR_VA) {
             Ok(bar) => bar,
             Err(code) => {
@@ -278,7 +291,7 @@ impl Desktop {
         // **`KT-742`** — cài sink audit bền **sau** khi `GuestDesktop` đã dựng (`gw` đã `pub`);
         // buffer ô 32 đã được `prepare()` map (KT-835). Fail-soft: map/store lỗi ⇒ không cài sink, vẫn chạy desktop;
         // marker chẩn đoán (`audit-fs`/`audit-recover`) **không** chứa token `audit-durable`.
-        match termsrv_audit::attach_audit(&mut desktop.gw, mapped) {
+        match termsrv_audit::attach_audit(&mut desktop.gw, mapped, audit_tag) {
             Ok(attached) => {
                 uigw_line!(
                     "audit-recover records={} torn={} corrupt={}",
@@ -286,9 +299,24 @@ impl Desktop {
                     attached.torn as u8,
                     attached.corrupt
                 );
+                // **`KT-866b`** — head sau `recover`, phát **trước** khi WS listener nhận kết
+                // nối (poll_ws chạy ở vòng serve sau `Desktop::init`). Không tag ⇒ fail-closed.
+                if !termsrv_audit::emit_head(
+                    attached.head.seq,
+                    &attached.head.hash,
+                    attached.head.len,
+                ) {
+                    uigw_line!("audit-head-absent err=no-rng");
+                }
             }
             Err(error) => {
                 uigw_line!("audit-fs ok=0 err={}", error.slug());
+                let reason = if audit_tag.is_some() {
+                    "store"
+                } else {
+                    "no-rng"
+                };
+                uigw_line!("audit-head-absent err={}", reason);
             }
         }
         Some(desktop)
@@ -357,14 +385,16 @@ impl Desktop {
     /// err=<slug>`) cho các bản ghi sink đã `write+sync` xong; FIFO; 0 cấp phát. Gate
     /// `serial_line_open` do [`Desktop::flush_gateway_out`] giữ như mọi marker `[UIGW]`.
     fn emit_durable_markers(&mut self) {
-        while let Some((seq, ok, err)) = termsrv_audit::pop_marker() {
-            if ok {
-                uigw_line!("audit-durable seq={} ok=1", seq);
+        while let Some(marker) = termsrv_audit::pop_marker() {
+            if marker.ok {
+                uigw_line!("audit-durable seq={} ok=1", marker.seq);
+                // **`KT-866b`** — head chỉ phát sau append + sync bền; marker cũ giữ nguyên.
+                termsrv_audit::emit_head(marker.seq, &marker.hash, marker.len);
             } else {
                 uigw_line!(
                     "audit-durable seq={} ok=0 err={}",
-                    seq,
-                    termsrv_audit::err_slug(err)
+                    marker.seq,
+                    termsrv_audit::err_slug(marker.err)
                 );
             }
         }

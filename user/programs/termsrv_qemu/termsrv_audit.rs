@@ -24,13 +24,14 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use alloc::boxed::Box;
 
+use vifast_gateway_core::audit_head::{write_head_marker, AuditHead};
 use vifast_idl::fs as wire;
 use vifast_uigw_guest::{
     AuditEntry, AuditSinkError, AuditStoreError, DesktopFs, FsVidl, FssrvAuditStore, GuestDesktop,
     ServiceDesktopFs,
 };
 use vifast_user_abi::{
-    call, info, info_label, info_length, peek_u64, poke_u64, set_send_caps, syscall7, SYS_CALL,
+    call, info, info_label, info_length, peek_u64, poke_u64, put, set_send_caps, syscall7, SYS_CALL,
 };
 
 /// Ô `Endpoint` FS trong cspace của `termsrv` (rig `proc_termsrv::build`: `FS_EP_SLOT = 31`).
@@ -48,11 +49,13 @@ const FRAME_MAP_METHOD: u32 = 0;
 /// Reply thô khi IPC/id ép hỏng: `ERR | ABI(2) << 8` (khuôn `fsbridge_qemu`).
 const RAW_ERR: u32 = 2 | (2 << 8);
 
-/// Kết quả `recover` lúc cài sink (để caller in `# [UIGW] audit-recover …`).
+/// Kết quả `recover` lúc cài sink (để caller in `# [UIGW] audit-recover …` + boot head).
 pub struct Attached {
     pub records: u32,
     pub torn: bool,
     pub corrupt: u32,
+    /// **`KT-866b`** — head sau `recover` (phát trước khi WS listener nhận kết nối).
+    pub head: AuditHead,
 }
 
 /// KT-835: kết quả chuẩn bị FS trước khi dựng `GuestDesktop`.
@@ -243,9 +246,16 @@ impl FsVidl for GuestFs {
 const MARKER_CAP: usize = 16;
 static MARKER_SEQ: [AtomicU64; MARKER_CAP] = [const { AtomicU64::new(0) }; MARKER_CAP];
 static MARKER_CODE: [AtomicU64; MARKER_CAP] = [const { AtomicU64::new(0) }; MARKER_CAP];
+/// **`KT-866b`** — head `(hash, len)` của bản ghi đã `append` + `sync` (0 nếu `ok=0`).
+static MARKER_HASH: [AtomicU64; MARKER_CAP * 4] = [const { AtomicU64::new(0) }; MARKER_CAP * 4];
+static MARKER_LEN: [AtomicU64; MARKER_CAP] = [const { AtomicU64::new(0) }; MARKER_CAP];
 static MARKER_WRITE: AtomicU32 = AtomicU32::new(0);
 static MARKER_READ: AtomicU32 = AtomicU32::new(0);
 static MARKER_DROPPED: AtomicU32 = AtomicU32::new(0);
+/// **`KT-866b`** — boot tag 32 B (CSPRNG RNG guest) trong TCB `termsrv`; `SET=0` ⇒ không có
+/// RNG/không sinh được tag ⇒ **không** phát marker head (fail-closed).
+static HEAD_TAG: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static HEAD_TAG_SET: AtomicU32 = AtomicU32::new(0);
 
 const ERR_OPEN: u8 = 1;
 const ERR_STAT: u8 = 2;
@@ -281,7 +291,7 @@ pub fn err_slug(index: u8) -> &'static str {
     }
 }
 
-fn push_marker(seq: u64, ok: bool, err: u8) {
+fn push_marker(seq: u64, ok: bool, err: u8, hash: &[u8; 32], len: u64) {
     let write = MARKER_WRITE.load(Ordering::Relaxed);
     let read = MARKER_READ.load(Ordering::Relaxed);
     if write.wrapping_sub(read) >= MARKER_CAP as u32 {
@@ -291,11 +301,27 @@ fn push_marker(seq: u64, ok: bool, err: u8) {
     let index = (write as usize) % MARKER_CAP;
     MARKER_SEQ[index].store(seq, Ordering::Relaxed);
     MARKER_CODE[index].store((u64::from(err) << 1) | u64::from(ok), Ordering::Relaxed);
+    let base = index * 4;
+    for word in 0..4 {
+        let mut chunk = [0u8; 8];
+        chunk.copy_from_slice(&hash[word * 8..word * 8 + 8]);
+        MARKER_HASH[base + word].store(u64::from_le_bytes(chunk), Ordering::Relaxed);
+    }
+    MARKER_LEN[index].store(len, Ordering::Relaxed);
     MARKER_WRITE.store(write.wrapping_add(1), Ordering::Relaxed);
 }
 
-/// Lấy marker đã bền khỏi ring theo FIFO: `(record_seq, ok, mã lỗi)`. `None` khi rỗng.
-pub fn pop_marker() -> Option<(u64, bool, u8)> {
+/// Một marker `audit-durable` đã bền (`ok`) kèm head `(hash, len)` khi thành công.
+pub struct DurableMarker {
+    pub seq: u64,
+    pub ok: bool,
+    pub err: u8,
+    pub hash: [u8; 32],
+    pub len: u64,
+}
+
+/// Lấy marker đã bền khỏi ring theo FIFO. `None` khi rỗng.
+pub fn pop_marker() -> Option<DurableMarker> {
     let read = MARKER_READ.load(Ordering::Relaxed);
     let write = MARKER_WRITE.load(Ordering::Relaxed);
     if read == write {
@@ -304,8 +330,69 @@ pub fn pop_marker() -> Option<(u64, bool, u8)> {
     let index = (read as usize) % MARKER_CAP;
     let seq = MARKER_SEQ[index].load(Ordering::Relaxed);
     let code = MARKER_CODE[index].load(Ordering::Relaxed);
+    let mut hash = [0u8; 32];
+    let base = index * 4;
+    for word in 0..4 {
+        let bytes = MARKER_HASH[base + word]
+            .load(Ordering::Relaxed)
+            .to_le_bytes();
+        hash[word * 8..word * 8 + 8].copy_from_slice(&bytes);
+    }
+    let len = MARKER_LEN[index].load(Ordering::Relaxed);
     MARKER_READ.store(read.wrapping_add(1), Ordering::Relaxed);
-    Some((seq, code & 1 == 1, (code >> 1) as u8))
+    Some(DurableMarker {
+        seq,
+        ok: code & 1 == 1,
+        err: (code >> 1) as u8,
+        hash,
+        len,
+    })
+}
+
+/// **`KT-866b`** — đặt boot tag 32 B (hoặc xoá nếu không có RNG) vào TCB.
+pub fn set_head_tag(tag: Option<[u8; 32]>) {
+    match tag {
+        Some(tag) => {
+            for word in 0..4 {
+                let mut chunk = [0u8; 8];
+                chunk.copy_from_slice(&tag[word * 8..word * 8 + 8]);
+                HEAD_TAG[word].store(u64::from_le_bytes(chunk), Ordering::Relaxed);
+            }
+            HEAD_TAG_SET.store(1, Ordering::Relaxed);
+        }
+        None => HEAD_TAG_SET.store(0, Ordering::Relaxed),
+    }
+}
+
+fn head_tag() -> Option<[u8; 32]> {
+    if HEAD_TAG_SET.load(Ordering::Relaxed) != 1 {
+        return None;
+    }
+    let mut tag = [0u8; 32];
+    for word in 0..4 {
+        let bytes = HEAD_TAG[word].load(Ordering::Relaxed).to_le_bytes();
+        tag[word * 8..word * 8 + 8].copy_from_slice(&bytes);
+    }
+    Some(tag)
+}
+
+/// **`KT-866b`** — phát marker `# [UIGW] audit-head v=1 tag=… seq=… hash=… len=…` nếu có tag;
+/// trả `false` khi fail-closed (không RNG/không tag) và **không** in gì.
+pub fn emit_head(seq: u64, hash: &[u8; 32], len: u64) -> bool {
+    let Some(tag) = head_tag() else {
+        return false;
+    };
+    let head = AuditHead {
+        seq,
+        hash: *hash,
+        len,
+    };
+    let mut buf = [0u8; 224];
+    let Some(n) = write_head_marker(&tag, &head, &mut buf) else {
+        return false;
+    };
+    put(&buf[..n]);
+    true
 }
 
 /// Số marker bị bỏ do ring đầy (chẩn đoán).
@@ -319,7 +406,13 @@ pub fn markers_dropped() -> u32 {
 /// **không** được cài và gateway chuyển **read-only** (D-06: mọi action ghi bị từ chối trước
 /// backend; caller in marker `audit-fs ok=0`). **`KT-866`** — sink trả `Err` khi append/sync
 /// thất bại ⇒ `Policy` tự chuyển read-only + `record_audit` trả lỗi ⇒ gateway không Ack.
-pub fn attach_audit(desktop: &mut GuestDesktop, mapped: bool) -> Result<Attached, AttachError> {
+pub fn attach_audit(
+    desktop: &mut GuestDesktop,
+    mapped: bool,
+    tag: Option<[u8; 32]>,
+) -> Result<Attached, AttachError> {
+    // **`KT-866b`** — tag chỉ ở TCB + serial marker; vắng RNG ⇒ xoá tag (không phát head).
+    set_head_tag(tag);
     if !mapped {
         desktop.set_audit_read_only("map");
         return Err(AttachError::Map);
@@ -332,18 +425,24 @@ pub fn attach_audit(desktop: &mut GuestDesktop, mapped: bool) -> Result<Attached
         }
     };
     let recovery = *store.recovery();
+    let head = AuditHead {
+        seq: recovery.last_seq,
+        hash: recovery.tail_hash,
+        len: recovery.valid_end,
+    };
     desktop
         .gw
         .set_audit_sink(Box::new(move |entry: &AuditEntry| {
             let result = store.append(entry);
             match result {
                 Ok(seq) => {
-                    push_marker(seq, true, 0);
+                    // **`KT-866b`** — head chỉ tiến sau append + sync thành công.
+                    push_marker(seq, true, 0, &store.tail_hash(), store.durable_len());
                     Ok(())
                 }
                 Err(error) => {
                     let next = store.next_seq();
-                    push_marker(next, false, error_index(error));
+                    push_marker(next, false, error_index(error), &[0u8; 32], 0);
                     // **`KT-866`** — sink lỗi ⇒ `Policy` read-only; gateway không Ack/Allowed.
                     Err(AuditSinkError(error.slug()))
                 }
@@ -353,5 +452,6 @@ pub fn attach_audit(desktop: &mut GuestDesktop, mapped: bool) -> Result<Attached
         records: recovery.valid_records,
         torn: recovery.torn_tail,
         corrupt: recovery.corrupt,
+        head,
     })
 }

@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod audit_verify_cli;
 mod bridge_cli;
 mod desktop_relay_cli;
 mod hub_cli;
@@ -65,7 +66,10 @@ fn usage() {
          vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]\n  \
          [--tree | --cmd \"ls\" | --follow <giây> | --resume-test | --fs-sync-test]\n  \
          vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N\n  \
-         (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)"
+         (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)\n  \
+         vifast-uigw audit-verify --log <audit.log> [--serial <serial.log> | --head-file <head.txt>]\n  \
+         [--anchor <anchor.txt>] [--strict] [--allow-unanchored-tail] [--init-anchor] [--no-update-anchor]\n  \
+         (KT-866b host-only: head ngoài + anchor bền + verifier; 0 OK, 2 TAMPER/TRUNCATED/ROLLBACK, 3 UNVERIFIED)"
     );
 }
 
@@ -242,6 +246,7 @@ fn main() -> ExitCode {
     };
 
     match cmd {
+        "audit-verify" => audit_verify_cli::run(&args[1..]),
         "bridge" => bridge_cli::run(&args[1..]),
         "hub" => hub_cli::run(&args[1..]),
         "render" => render_cli::run(&args[1..]),

@@ -1,0 +1,164 @@
+   Compiling vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt866b/lib/vifast-idl)
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt866b/lib/vifast-ui-proto)
+   Compiling vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt866b/lib/vifast-net)
+   Compiling vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt866b/user/termsrv)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt866b/lib/vifast-gateway-core)
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt866b/user/uigw)
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:129:22
+    |
+129 |     assert_eq!(store.durable_len(), 0);
+    |                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `tail_hash` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:130:22
+    |
+130 |     assert_eq!(store.tail_hash(), GENESIS_HASH);
+    |                      ^^^^^^^^^ private field, not a method
+    |
+help: there is a method `fails` with a similar name
+    |
+130 -     assert_eq!(store.tail_hash(), GENESIS_HASH);
+130 +     assert_eq!(store.fails(), GENESIS_HASH);
+    |
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:135:22
+    |
+135 |     assert_eq!(store.durable_len(), n1 as u64);
+    |                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `tail_hash` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:136:22
+    |
+136 |     assert_eq!(store.tail_hash(), h1);
+    |                      ^^^^^^^^^ private field, not a method
+    |
+help: there is a method `fails` with a similar name
+    |
+136 -     assert_eq!(store.tail_hash(), h1);
+136 +     assert_eq!(store.fails(), h1);
+    |
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:142:22
+    |
+142 |     assert_eq!(store.durable_len(), (n1 + n2) as u64);
+    |                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `tail_hash` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:143:22
+    |
+143 |     assert_eq!(store.tail_hash(), h2);
+    |                      ^^^^^^^^^ private field, not a method
+    |
+help: there is a method `fails` with a similar name
+    |
+143 -     assert_eq!(store.tail_hash(), h2);
+143 +     assert_eq!(store.fails(), h2);
+    |
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:152:22
+    |
+152 |     assert_eq!(store.durable_len(), (n1 + n2) as u64, "head len giữ nguyên");
+    |                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `tail_hash` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:153:22
+    |
+153 |     assert_eq!(store.tail_hash(), h2, "head hash giữ nguyên");
+    |                      ^^^^^^^^^ private field, not a method
+    |
+help: there is a method `fails` with a similar name
+    |
+153 -     assert_eq!(store.tail_hash(), h2, "head hash giữ nguyên");
+153 +     assert_eq!(store.fails(), h2, "head hash giữ nguyên");
+    |
+
+error[E0599]: no method named `tail_hash` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:160:22
+    |
+160 |     assert_eq!(store.tail_hash(), h2);
+    |                      ^^^^^^^^^ private field, not a method
+    |
+help: there is a method `fails` with a similar name
+    |
+160 -     assert_eq!(store.tail_hash(), h2);
+160 +     assert_eq!(store.fails(), h2);
+    |
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:161:22
+    |
+161 |     assert_eq!(store.durable_len(), (n1 + n2) as u64);
+    |                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:167:22
+    |
+167 |     assert_eq!(store.durable_len(), (n1 + n2 + n3) as u64);
+    |                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `tail_hash` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:168:22
+    |
+168 |     assert_eq!(store.tail_hash(), h3);
+    |                      ^^^^^^^^^ private field, not a method
+    |
+help: there is a method `fails` with a similar name
+    |
+168 -     assert_eq!(store.tail_hash(), h3);
+168 +     assert_eq!(store.fails(), h3);
+    |
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:169:38
+    |
+169 |     assert_eq!(store.offset(), store.durable_len());
+    |                                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:198:15
+    |
+198 |         store.durable_len(),
+    |               ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `tail_hash` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:202:22
+    |
+202 |     assert_eq!(store.tail_hash(), h2);
+    |                      ^^^^^^^^^ private field, not a method
+    |
+help: there is a method `fails` with a similar name
+    |
+202 -     assert_eq!(store.tail_hash(), h2);
+202 +     assert_eq!(store.fails(), h2);
+    |
+
+error[E0599]: no method named `tail_hash` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:205:22
+    |
+205 |     assert_eq!(store.tail_hash(), h3);
+    |                      ^^^^^^^^^ private field, not a method
+    |
+help: there is a method `fails` with a similar name
+    |
+205 -     assert_eq!(store.tail_hash(), h3);
+205 +     assert_eq!(store.fails(), h3);
+    |
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:206:22
+    |
+206 |     assert_eq!(store.durable_len(), file_len + n3 as u64);
+    |                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+error[E0599]: no method named `durable_len` found for struct `FssrvAuditStore<F>` in the current scope
+   --> uigw/tests/kt866b_audit_head.rs:207:38
+    |
+207 |     assert_eq!(store.offset(), store.durable_len());
+    |                                      ^^^^^^^^^^^ method not found in `FssrvAuditStore<MemFs>`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `vifast-uigw-guest` (test "kt866b_audit_head") due to 18 previous errors

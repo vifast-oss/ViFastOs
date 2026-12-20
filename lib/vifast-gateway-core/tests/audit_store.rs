@@ -382,6 +382,7 @@ fn file_rong_va_toan_rac_cho_next_seq_1() {
             torn_tail: false,
             corrupt: 0,
             tail_hash: [0u8; 32],
+            valid_end: 0,
         }
     );
 
