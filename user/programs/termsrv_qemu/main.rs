@@ -743,6 +743,7 @@ fn rt_main() -> ! {
     // chỉ in khi `input_bytes` không đổi kể từ cửa sổ trước (đúng nghĩa idle; `dm18-idle.sh`
     // không gửi input nên vẫn thấy marker; `desktop-sync.sh` check 15 gửi `echo hNN` liên tục
     // nên không còn chen giữa dòng echo của shell — race hạ tầng quan sát được 2026-12-20).
+    #[cfg(desktop_gpu)]
     let mut idle_input_bytes = input_bytes;
     // **`KT-858`** (`DM-18c`) — bộ đếm chẩn đoán idle (0 cấp phát): số lần gọi `poll_gateway`,
     // số lần `RecvTimeout` hết hạn, mốc cửa sổ báo cáo kế. Marker `# term: idle` mỗi 100 tick
