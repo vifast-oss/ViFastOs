@@ -1,0 +1,19 @@
+# workflow-agent-demo: root=/Users/mps/dvchd/ViFastOs logdir=/tmp/kt874-agent-workflow
+# chỉ điều phối harness QEMU sẵn có; chưa có log chạy toàn bộ script (KT-874/875) — xem docs/guides/workflow-agent.md §3.
+# --- [token] bash test/boot/kt865-auth.sh
+token          PASS rc=0   ok=15  not_ok=0   log=/tmp/kt874-agent-workflow/token.log
+# --- [ws-auth] bash test/boot/guest-ws-direct.sh
+ws-auth        PASS rc=0   ok=12  not_ok=0   log=/tmp/kt874-agent-workflow/ws-auth.log
+# --- [roles] bash test/boot/desktop-actor-roles.sh
+roles          FAIL rc=1   ok=0   not_ok=6   log=/tmp/kt874-agent-workflow/roles.log
+# [roles] đỏ — xem /tmp/kt874-agent-workflow/roles.log (không retry tự động; T-INFRA theo D2-07)
+# [roles] phân loại đỏ theo log; KHÔNG sửa harness/ngưỡng để xanh.
+# --- [app-demo] bash test/boot/kt872-sample-app.sh
+app-demo       PASS rc=0   ok=35  not_ok=0   log=/tmp/kt874-agent-workflow/app-demo.log
+# --- [textfield-ime] bash test/boot/kt880b-textfield.sh
+textfield-ime  PASS rc=0   ok=14  not_ok=0   log=/tmp/kt874-agent-workflow/textfield-ime.log
+# --- [audit] bash test/boot/kt866b-audit-head.sh
+audit          PASS rc=0   ok=34  not_ok=0   log=/tmp/kt874-agent-workflow/audit.log
+# workflow-agent-demo: chạy 6 chặng, đỏ 1; tổng hợp /tmp/kt874-agent-workflow/summary.txt
+DEMO_RC=1
+05:37:39 JST

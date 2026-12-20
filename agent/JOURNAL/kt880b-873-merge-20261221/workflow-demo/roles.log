@@ -1,0 +1,11 @@
+TAP version 13
+# desktop-actor-roles.sh: relay hub sẵn sàng sau 1 lần thử (retry=0)
+# desktop-actor-roles.sh: serial tcp:127.0.0.1:51233; relay-log http://127.0.0.1:51234/; guest-ws ws://127.0.0.1:51235/ws (token); log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt846a-desktop-actor-roles
+# desktop-actor-roles.sh: relay flag --serial-log; ảnh /Users/mps/dvchd/ViFastOs/target-task/kt846a/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64; uigw /Users/mps/dvchd/ViFastOs/target-task/kt846a/debug/vifast-uigw
+not ok 1 - boot-desktop-ready
+# check 1: boot_desktop=0 ready_ok=0 (serial=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt846a-desktop-actor-roles/serial.log qemu=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt846a-desktop-actor-roles/qemu.log)
+not ok 2 - http-auth-gate-403-and-101-accept (boot desktop thất bại)
+not ok 3 - two-ws-clients-remote-agent-concurrent (boot desktop thất bại)
+not ok 4 - local-native-preempts-lease (boot desktop thất bại)
+not ok 5 - serial-ws-hello-actor-and-reject-markers (boot desktop thất bại)
+not ok 6 - actor-scope-from-token-remote-forbidden-agent-nolease (boot desktop thất bại)

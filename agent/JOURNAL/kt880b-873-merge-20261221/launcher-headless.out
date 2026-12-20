@@ -1,0 +1,12 @@
+sample-disk: path=/tmp/vf-launcher-e2e/sample.img size=4194304 sha256=7099d90629867af12d3db6dd52ca41129b56f67461a1079828f578d5056504a5 entries=/hello.txt,/notes.txt
+uigw-desktop: serial log /tmp/vf-launcher-e2e/serial.desktop.log (ghi khi QEMU chạy; mỗi lần chạy tạo tệp mới)
+uigw-desktop: web http://127.0.0.1:18787/
+uigw-desktop: guest ws ws://127.0.0.1:18080/ws (hostfwd 127.0.0.1:18080 → guest:8080; token qua subprotocol)
+uigw-desktop: host tĩnh (không state/relay; endpoint qua /config.js)
+uigw-desktop: disk /tmp/vf-launcher-e2e/sample.img
+uigw-desktop: logs /tmp/vf-launcher-e2e
+uigw-desktop: serial log /tmp/vf-launcher-e2e/serial.desktop.log (đọc token Local tại đây)
+uigw-desktop: token: trên ghế native bấm Alt+P (Agent) | Alt+O (Remote) | Alt+T (Remote ngắn) | Alt+R (thu hồi)
+uigw-desktop: rồi mở /tmp/vf-launcher-e2e/serial.desktop.log, chép dòng '# [LOCAL] pair mint ... token=vf1_...' vào ô Token của Web;
+uigw-desktop: launcher chỉ ghi serial ra tệp log (không parse/relay token; -monitor none; --display none không có ghế Local).
+http://127.0.0.1:18787/

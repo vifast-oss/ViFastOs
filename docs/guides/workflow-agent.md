@@ -3,11 +3,14 @@
 **Phạm vi:** cách một **Agent** (hoặc Remote) làm việc với ViFastOs v0.1 trên đường **sản phẩm**
 guest-direct, và bộ ví dụ chạy được. Nền tảng: [`quickstart.md`](quickstart.md),
 [`security-model.md`](security-model.md), [`app-sdk.md`](app-sdk.md), [`limits.md`](limits.md).
-Trạng thái: tài liệu viết cho **v0.1.0** (mã tham chiếu: `main` sau merge KT-880b + KT-873 và sửa
-cycle5 `028cc157e`; docs dựa trên KT-874). Mọi kết quả bên dưới là bằng chứng đã có trong
-repo/commit, trích dẫn kèm nguồn; **chưa có log chạy toàn bộ** `tools/workflow-agent-demo.sh`
-(mới kiểm `bash -n`), và số cổng cuối T2/nightly/soak là placeholder chờ lead điền trong
-[`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8.
+Trạng thái: tài liệu viết cho **v0.1.0 đã phát hành** (tag annotated `v0.1.0`; mã tham chiếu
+`83a08e1f9488` + sửa cycle5; docs dựa trên KT-874/875). Mọi kết quả bên dưới là bằng chứng đã có
+trong repo/commit, trích dẫn kèm nguồn. Chạy đầy đủ `tools/workflow-agent-demo.sh` một lượt
+(05:27–05:37): **5/6 chặng xanh**; chặng `roles` boot-hang T-INFRA rồi chạy riêng chẩn đoán
+`desktop-actor-roles.sh` **6/6**; log trong
+[`../../agent/JOURNAL/kt880b-873-merge-20261221/workflow-demo/`](../../agent/JOURNAL/kt880b-873-merge-20261221/workflow-demo/).
+Số cổng cuối T2 **118/118**, nightly --core **3/3**, soak **7/7**, check PASS, ELF merge **124/160**
+trong [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8.
 
 ## 1. Đường sản phẩm (không demo/relay)
 
@@ -75,8 +78,10 @@ bash tools/workflow-agent-demo.sh --only app-demo # chỉ một chặng
 
 Script chỉ là **bộ điều phối** các harness QEMU đã có (không viết lại, không sửa harness, không
 dùng relay/console-parse làm sản phẩm; mỗi harness tự dọn QEMU của nó). Trạng thái KT-875:
-**chưa có log chạy toàn bộ script** — mới kiểm `bash -n`; các chặng lẻ đã chạy xanh riêng (bảng
-dưới, từ journal/commit; không tự đo lại trong đợt này):
+đã chạy đầy đủ **một lượt** (05:27–05:37 2026-12-21): **5/6 chặng xanh**; `roles` dính T-INFRA
+boot-hang (serial dừng `net: ifconfig`), chẩn đoán lại riêng `desktop-actor-roles.sh` **6/6**;
+log trong `agent/JOURNAL/kt880b-873-merge-20261221/workflow-demo/` (không sửa harness/ngưỡng;
+không chạy lại demo để lấy xanh). Các chặng lẻ cũng có log riêng (bảng dưới):
 
 | Chặng (`--only`) | Harness | Lệnh | Kết quả đã có | Nguồn |
 |---|---|---|---|---|
@@ -90,9 +95,9 @@ dưới, từ journal/commit; không tự đo lại trong đợt này):
 Ghi chú: các harness tự build ảnh (`terminate`/feature tương ứng) và cần QEMU + OpenSBI + Node ≥ 22;
 `kt872-sample-app.sh` build ảnh `product-desktop,app-rig-kt872` (ngoài T2). Không chạy song song
 nhiều QEMU ngoài giới hạn 3; không tự chạy khi T2 đang giữ khoá. `desktop-sync` (không nằm trong
-script) có ghi nhận **flake** — không tính xanh, chờ T2 cuối; `kt880-ime.sh` **21/21**,
-`kt845` **5/5**, `kt846a` **6/6**, `kt840` **15/15** đo lại trên merge cycle5 (commit
-`028cc157e`, lead đo; T2 cuối xác nhận).
+script) từng có flake serial mất phím khi chạy riêng, **16/16** trong T2 pass3 (log lưu);
+`kt880-ime.sh` **21/21**, `kt845` **5/5**, `kt846a` **6/6**, `kt840` **15/15** đo lại trên merge
+cycle5 (commit `028cc157e`, lead đo; T2 pass3 xác nhận).
 
 ### 3.1. Recipe tối thiểu cho client tự viết
 
@@ -136,6 +141,8 @@ script) có ghi nhận **flake** — không tính xanh, chờ T2 cuối; `kt880-
 - agent CLI hosted (`--role`) vẫn là dev-only; không có CLI Agent nối token vào guest.
 - `audit-verify`: TOFU (`--init-anchor`), chưa lock anchor đa tiến trình, chưa HMAC (dùng
   SHA-256 chain), legacy không nối chuỗi; cắt đuôi chỉ phát hiện khi có anchor/head ngoài.
-- `desktop-sync` có ghi nhận flake — **không** tính xanh, chờ T2 cuối. Mọi con số trên thuộc
-  bằng chứng nhánh/merge cycle5; **T2/nightly/soak + ELF merge cuối chờ lead điền** trong
-  [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8 (không tuyên bố đã xanh).
+- `desktop-sync` từng có flake serial mất phím khi chạy riêng, **16/16** trong T2 pass3 (log
+  lưu; không che). Workflow demo đầy đủ 5/6 chặng một lượt, `roles` T-INFRA boot-hang rồi chẩn
+  đoán riêng **6/6**. Mọi con số trên thuộc bằng chứng nhánh/merge cycle5; **T2 118/118,
+  nightly --core 3/3, soak 7/7, check PASS, ELF merge 124/160** trong
+  [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8.

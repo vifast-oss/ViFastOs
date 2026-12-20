@@ -4,8 +4,9 @@
 (`KT-872`), app in-tree `Files/Processes/Editor/Notes` trên SDK (`KT-873`). Số đo lấy từ journal/log
 trong repo. Mã tham chiếu: `main` sau merge `KT-880b` + `KT-873` và sửa cycle5 `028cc157e`/
 `83a08e1f9` (`WS_TX_CAP=1024`, compat `app-rig-kt872`, Processes nhãn mã state, IME Editor hoãn
-metadata). Số cổng cuối (T2/nightly/soak, ELF merge, ảnh `app-rig-kt872` merge) là placeholder chờ
-lead điền trong [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. Nền:
+metadata). Số cổng cuối: T2 **118/118**, nightly --core **3/3**, soak **7/7**, `check` PASS, ELF
+merge **124/160**, ảnh `app-rig-kt872` merge **119/160**; nguồn/log trong
+[`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. Nền:
 [`../hien-trang/05-ui-gateway.md`](../hien-trang/05-ui-gateway.md) §1.1,
 [`security-model.md`](security-model.md), [`limits.md`](limits.md).
 
@@ -123,10 +124,11 @@ Bằng chứng host KT-873: `uigw-guest` lib **43 passed** + integration (11, 7,
 (log `logs/host-uigw-tests.log`, `logs/host-ui-elm-tests.log`). QEMU nhánh KT-873: `editor.sh`
 **15/15**, `desktop.sh` **21/21** (ảnh `product-desktop,app-rig`, LTO). Merge cycle5 (lead đo,
 commit `028cc157e`): `kt872-sample-app.sh` **35/35** + `--fault` **31/31**, `kt880-ime.sh`
-**21/21**, `kt845` **5/5**, `kt846a` **6/6**, `kt840` **15/15**; `desktop-sync` có flake — **chưa
-tính xanh**, chờ T2 cuối. **Chưa viết harness QEMU `kt873-*`** (E2E Files qua phím/WS, Editor ≥4
-KiB + IME Editor, Processes, audit-head); T2/nightly/soak + ELF merge là placeholder chờ lead điền
-([`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8).
+**21/21**, `kt845` **5/5**, `kt846a` **6/6**, `kt840` **15/15**; T2 pass3 **118/118** (gồm
+`editor.sh` 15/15, `desktop.sh` 21/21, `desktop-sync` 16/16), nightly --core **3/3**, soak **7/7**,
+ELF merge **124/160** (`PT_LOAD=116`). **Chưa viết harness QEMU `kt873-*`** (E2E Files qua phím/WS,
+Editor ≥4 KiB + IME Editor, Processes, audit-head); số cổng cuối + log trong
+[`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8.
 
 ## 3. App ngoài process riêng — `KT-872`
 
@@ -168,8 +170,8 @@ Bằng chứng đo (nguồn journal KT-872 §2):
 | `app-rig.sh` (+ `--fault`) | **18/18**, **19/19** | `.../app-rig-exit.out`, `.../app-rig-fault.out` |
 | App ELF | `kt872_app.elf`/`kt872_fault.elf` 45.408 B | journal §2 |
 | Heap app | bump 96 KiB; đỉnh phiên 2 **17.856/98.304 B**; 64 KiB không đủ 2 phiên; 128 KiB ⇒ termsrv boot `Obj(NotEnoughMemory)` | journal §1, §3 |
-| Merge cycle5 (`028cc157e`) | `kt872-sample-app.sh` **35/35** + `--fault` **31/31**; `kt845` **5/5**, `kt846a` **6/6**, `kt840` **15/15** (`desktop-sync` flake — chờ T2 cuối) | commit `028cc157e` (lead đo); log T2 cuối xác nhận |
-| ELF ảnh `product-desktop,app-rig-kt872` | nhánh KT-872 (trước LTO): **118/160** (377.352 B, sha `7637e7d5…`); **merge cuối: `⟨T2 cuối — lead điền⟩`** | journal §2; [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8 |
+| Merge cycle5 (`028cc157e`) | `kt872-sample-app.sh` **35/35** + `--fault` **31/31**; `kt845` **5/5**, `kt846a` **6/6**, `kt840` **15/15**; T2 pass3: `desktop-sync` **16/16** | commit `028cc157e` (lead đo); log T2 cuối xác nhận |
+| ELF ảnh `product-desktop,app-rig-kt872` | nhánh KT-872 (trước LTO): **118/160** (377.352 B, sha `7637e7d5…`); **merge cuối: 119/160** (385.544 B, sha `3025c661…`, PT_LOAD=111) | journal §2; [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8 |
 
 Nợ/lưu ý: app dùng bump 96 KiB (freelist KT-862 phiên 2 chưa điều tra); ảnh `app-rig-kt872*` phải
 bỏ self-test KT-870 + dùng stub IME ZST + compat direct tree vì heap termsrv 64 KiB (ảnh gộp
@@ -181,7 +183,7 @@ không compose); chưa có red-before trên ảnh base cũ.
 ```bash
 cargo test -p vifast-ui-elm --offline
 # test app mẫu (QEMU; ảnh feature riêng, ngoài T2):
-bash test/boot/kt872-sample-app.sh            # relaunch/timeout — 35/35 (merge cycle5: đo lại 35/35; T2 cuối chờ)
+bash test/boot/kt872-sample-app.sh            # relaunch/timeout — 35/35 (merge cycle5 đo lại 35/35; ngoài T2)
 bash test/boot/kt872-sample-app.sh --fault    # crash isolation — 31/31 (merge cycle5: đo lại 31/31)
 # app in-tree Files/Editor/Processes/Text:
 bash test/boot/editor.sh                       # 15/15 (nhánh KT-873)
@@ -191,5 +193,5 @@ bash test/boot/kt880b-textfield.sh             # 14/14 (nhánh KT-880b; ngoài T
 ```
 
 Giới hạn chung (heap termsrv 64 KiB, ELF, kernel 2 MiB headroom, freelist, chưa harness KT-873,
-`desktop-sync` flake chờ T2 cuối): xem [`limits.md`](limits.md). **Không** dùng
+`desktop-sync` flake đã lưu log + T2 pass3 16/16): xem [`limits.md`](limits.md). **Không** dùng
 `DemoWorkspace`/fixture/host relay cho app sản phẩm.

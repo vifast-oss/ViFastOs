@@ -1,16 +1,20 @@
-# Giới hạn đo được + IME — ViFastOs v0.1.0 (sau merge KT-880b + KT-873, cycle5)
+# Giới hạn đo được + IME — ViFastOs v0.1.0 (phát hành; merge KT-880b + KT-873 + KT-874/875, cycle5)
 
 **Phạm vi:** mọi giới hạn có số phải trích từ output máy/log trong repo (không viết tay). Bảng dưới
 đây ghi **số — nguồn**; nhãn thiết kế `[TK]` khi là hằng trong code. Nền:
 [`../hien-trang/05-ui-gateway.md`](../hien-trang/05-ui-gateway.md), [`quickstart.md`](quickstart.md),
 [`security-model.md`](security-model.md), [`app-sdk.md`](app-sdk.md).
 
-> **Trạng thái số (KT-875):** các số **cổng cuối** của merge (T2, nightly --core, soak, ELF
-> `termsrv_desktop.elf` merge, ảnh `app-rig-kt872` merge) là placeholder `⟨…⟩` **chờ lead điền sau
-> cổng cuối** trong [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. Số nhánh/merge đã có được
-> trích nguyên văn từ journal/log (ghi nguồn); **không** dùng số nhánh (123/130) làm số merge.
-> Mã tham chiếu trên `main`: merge `KT-880b` + `KT-873` và sửa cycle5 `028cc157e`/`83a08e1f9`
-> (`WS_TX_CAP=1024`, compat `app-rig-kt872`, `Proc label` mã state, IME Editor hoãn metadata).
+> **Trạng thái số (KT-875, đã phát hành v0.1.0):** các số **cổng cuối** của merge đã đo trên cây
+> sạch và lưu log trong repo — T2 **118/118** (`83a08e1f9488`, wall 1.708.445 ms, inputs
+> `bc6049c82e72db3b`, dirty=0), nightly --core **3/3** (`81b293585`), soak **7/7** (`d1639fbda`),
+> `check` **PASS**, ELF merge **124/160**, ảnh `app-rig-kt872` merge **119/160** — xem
+> [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8 và
+> [`../../agent/JOURNAL/kt880b-873-merge-20261221/`](../../agent/JOURNAL/kt880b-873-merge-20261221/).
+> Số nhánh/merge trích nguyên văn từ journal/log (ghi nguồn); **không** dùng số nhánh (123/130)
+> làm số merge. Mã tham chiếu: merge `KT-880b` + `KT-873` + sửa cycle5 `028cc157e`/`83a08e1f9`
+> (`WS_TX_CAP=1024`, compat `app-rig-kt872`, `Proc label` mã state, IME Editor hoãn metadata) và
+> `KT-874` (docs/workflow demo) + `KT-875` (release tooling).
 
 ## 1. Trần ảnh & kernel
 
@@ -72,7 +76,7 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
   giá trị node); Password/URL/Number **chưa có ô native** (chỉ service + host test, không thêm UI
   giả); nhánh `Replace` chỉ test bằng engine giả; chưa lưu log đỏ-trước host KT-880; QEMU WS driver
   bấm phím TextField chưa có (boundary chứng minh bằng Node case O + host test); `desktop-sync`
-  có ghi nhận **flake** — không tính xanh, chờ T2 cuối (xem §5).
+  từng có flake serial mất phím khi chạy riêng, **16/16** trong T2 pass3 (log lưu; xem §5).
 
 ## 4. Giới hạn cấu trúc/SDK/app/Web khác
 
@@ -87,7 +91,7 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
 | Mạng | netsrv tối đa **2** listener, accept queue **2**, chưa có TX-data RTO/linger close (nợ KT-868) | `agent/STATE.md` nợ; `kt868` |
 | Web | `#token` chỉ bộ nhớ tab; không localStorage/cookie/URL; Tab/mũi tên trong ô Web chỉ gửi raw key + PassThrough, chưa chuyển focus cửa sổ/ô; chưa có Surrounding; `Rejected` bất kỳ bỏ draft lạc quan của ô đang focus (chưa đối chiếu `action_id`) | `kt880b` journal §4 |
 | Audit | `/audit.log` chỉ tệp gốc `/`, ẩn/chặn ở fssrv; hash-chain SHA-256; head qua serial (launcher ghi `$LOGDIR/serial.desktop.log`); `audit-verify` TOFU; chưa lock anchor đa tiến trình; không phát hiện cắt đuôi nếu thiếu anchor/head ngoài | `kt866b` journal; `docs/guides/security-model.md`; `tools/uigw-desktop.sh` |
-| Harness/QEMU | Chưa có harness QEMU `kt873-*` (E2E Files/Editor/Notes/Processes trên SDK mới); nhánh KT-873: `editor.sh` 15/15, `desktop.sh` 21/21 (`app-rig`, LTO); nhánh KT-880b: `kt880b-textfield.sh` 14/14; **merge cycle5 (lead đo, commit `028cc157e`): KT-872 normal 35/35 + `--fault` 31/31, `kt880-ime.sh` 21/21, `kt845` 5/5, `kt846a` 6/6, `kt840` 15/15**; `desktop-sync` có flake — chờ T2 cuối | `kt873`/`kt880b`/`kt872` journals; commit `028cc157e`; `kt888` |
+| Harness/QEMU | Chưa có harness QEMU `kt873-*` (E2E Files/Editor/Notes/Processes trên SDK mới); `editor.sh` **15/15**, `desktop.sh` **21/21** (T2 pass3, ảnh `product-desktop,app-rig`, LTO); `kt880b-textfield.sh` **14/14**; `kt872-sample-app.sh` **35/35** + `--fault` **31/31**; workflow demo đầy đủ 5/6 chặng một lượt (`roles` T-INFRA boot-hang, chẩn đoán riêng 6/6); T2 **118/118** (không thêm bước), nightly --core 3/3, soak 7/7, check PASS — log trong `agent/JOURNAL/kt880b-873-merge-20261221/` |
 
 ## 5. Nợ công khai (chốt v0.1.0)
 
@@ -95,22 +99,24 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
    ảnh thường/app-rig giữ IME thật + cây Elm).
 2. `freelist` KT-862 phiên 2 (app dùng bump 96 KiB); `rt_freelist` chưa điều tra xong.
 3. Chưa có harness QEMU `kt873-*` (E2E Files/Editor/IME Editor/Notes/Processes trên host +
-   `editor.sh`/`desktop.sh` mới); hồi quy merge cycle5 đã có danh sách ở §4 nhưng **T2/nightly/soak
-   cuối + ELF merge chờ lead điền placeholder** trong [`../releases/v0.1.0.md`](../releases/v0.1.0.md)
-   §8; `desktop-sync` có flake, **không** tính xanh cho tới T2 cuối.
+   `editor.sh`/`desktop.sh` mới); hồi quy merge cycle5 có trong §4; T2 **118/118** (gồm
+   `desktop-sync` 16/16), nightly --core **3/3**, soak **7/7**, check **PASS** — log trong
+   [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. `desktop-sync` từng flake serial mất
+   phím khi chạy riêng; workflow demo `roles` boot-hang T-INFRA rồi chẩn đoán riêng 6/6.
 4. App TextField chưa test QEMU (stub IME); Web chưa gửi `Surrounding`/cursor giữa chuỗi; thao tác
    chuyển focus trong Web ô TextField chưa hỗ trợ.
 5. Password/URL/Number chưa có ô native; không lưu log đỏ-trước host KT-880; chưa lưu red-before
    ảnh base cũ KT-872.
 6. Kernel 2 MiB headroom ảnh app-rig (~17,4 KB còn lại) ⇒ LTO fat bắt buộc cho tới khi có biện pháp
-   khác; ELF merge cuối và ảnh `app-rig-kt872` merge cuối là placeholder chờ T2 (không dùng 123/130
-   hay 118 làm số merge).
+   khác; ELF merge cuối **124/160** (406.024 B, sha `259db6bc…`), ảnh `app-rig-kt872` merge cuối
+   **119/160** (385.544 B, sha `3025c661…`) — không dùng 123/130/118 làm số merge.
 7. Processes giữ nhãn `state=<mã>`; DEBT-1 tên state đầy đủ mới ở host-test, chưa vào ELF (ngân sách
    trang + tương thích harness KT-872/KT-884).
 8. TLS chỉ dev preview ngoài guest; không TLS sản phẩm; anchor TOFU/không lock; SHA-256 chain không
    HMAC.
-9. Không có harness/check mới thêm vào T2 (`test/boot/expected.txt` giữ 118); `desktop-sync` flake
-   chờ T2 cuối.
+9. Không có harness/check mới thêm vào T2 (`test/boot/expected.txt` giữ 118); `desktop-sync` từng
+   flake serial mất phím khi chạy riêng, T2 pass3 **16/16** (log lưu); workflow demo `roles`
+   boot-hang T-INFRA rồi chẩn đoán riêng **6/6**.
 10. Serial log của launcher (`$LOGDIR/serial.desktop.log`) chứa token Local plaintext một lần + head
     marker; người dùng đọc thủ công, launcher không relay/parse; phải bảo vệ/xoá tệp log, không
     commit; `--display none` không có ghế Local để mint token.

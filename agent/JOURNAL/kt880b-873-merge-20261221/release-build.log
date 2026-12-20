@@ -1,0 +1,18 @@
+release-v0.1.0: build kernel image product-desktop (CARGO_TARGET_DIR=/Users/mps/dvchd/ViFastOs/kernel/target; log=/Users/mps/dvchd/ViFastOs/artifacts/release-v0.1.0/build.log)
+release-v0.1.0: build vifast-fsutil (CARGO_TARGET_DIR=/Users/mps/dvchd/ViFastOs/kernel/target; log=/Users/mps/dvchd/ViFastOs/artifacts/release-v0.1.0/build.log)
+release-v0.1.0: build vifast-uigw (CARGO_TARGET_DIR=/Users/mps/dvchd/ViFastOs/kernel/target; log=/Users/mps/dvchd/ViFastOs/artifacts/release-v0.1.0/build.log)
+release-v0.1.0: nguồn: image=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 elf=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf fsutil=/Users/mps/dvchd/ViFastOs/kernel/target/release/vifast-fsutil uigw=/Users/mps/dvchd/ViFastOs/kernel/target/debug/vifast-uigw
+sample-disk: path=/Users/mps/dvchd/ViFastOs/artifacts/release-v0.1.0/sample-disk.img size=4194304 sha256=7099d90629867af12d3db6dd52ca41129b56f67461a1079828f578d5056504a5 entries=/hello.txt,/notes.txt
+artifact sample-disk.img          size=4194304    sha256=7099d90629867af12d3db6dd52ca41129b56f67461a1079828f578d5056504a5
+artifact termsrv_desktop.elf      size=406024     sha256=259db6bcf4e4859c7ff7b7316538430820c39e1c28dd23a848ab1fe04142ca86
+artifact vifast-fsutil            size=534640     sha256=ca7e9f08220b39562e4a879dd11af61d6c5ef4a1c58e099c1ac77c8e11e49cf4
+artifact vifast-kbin-riscv64      size=1615024    sha256=cfec66e06cfbf39edb99b8567b734bdc3642a75076bd544c72ca207147bd2e6d
+artifact vifast-uigw              size=5420168    sha256=1c0cee815e3565a3e1825ebe814c7f8376ecd0b40c698116346d12cc3fbef4b4
+artifact web/app.js               size=53132      sha256=0fe9620a5cd828e4337f751fb27faf410f0a215e91e91fe0ac031006287de038
+artifact web/index.html           size=10144      sha256=da889e53026de2bb8c73a60c7b71b2a90317cee2043903e481656218ab40d18b
+artifact web/proto.js             size=14733      sha256=0d18bd2eee50242013b4d925ada0e475f6df5e1fc71c2a76801aec60d04f7194
+release-v0.1.0: image identity: # build: algo=kt134-v6 inputs=bc6049c82e72db3b dirty=0
+release-v0.1.0: ratchet: termsrv_desktop.elf used=124/160 (PT_LOAD=116 + 7 stack + 1 IPC) — M4 ≤148/160: OK
+release-v0.1.0: manifest: /Users/mps/dvchd/ViFastOs/artifacts/release-v0.1.0/SHA256SUMS -> /Users/mps/dvchd/ViFastOs/docs/releases/v0.1.0.sha256
+release-v0.1.0: verify: (cd "/Users/mps/dvchd/ViFastOs/artifacts/release-v0.1.0" && shasum -a 256 -c SHA256SUMS)  # hoặc: sha256sum -c SHA256SUMS
+release-v0.1.0: git HEAD=907a60cc7be3e2aa2bf54649a8abc843585379b4 dirty_files=0 — không commit/tag/push; lead điền commit/tag + T2/nightly/soak vào docs/releases/v0.1.0.md

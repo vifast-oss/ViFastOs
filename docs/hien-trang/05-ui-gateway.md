@@ -154,42 +154,37 @@ soak 7/7, `check` PASS. Nợ: `DM-18` busy-poll, RTO, 2 listener/accept queue 2.
 trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch path `kernel/vifast-kbin-<arch>`
 (hết rerun build script mỗi lượt). Cổng cuối `@f8198e48`: T2 118/118, nightly core 3/3, soak 7/7, `check` PASS.
 
-**Kế hoạch v0.1 — bản v0.1.3 (`D2-387`..`D2-395`, 2026-12-19; M0 ĐẠT)**: bản dùng được cho một người
-dùng trên QEMU, tính theo **mốc M0–M4** + M5 hậu phát hành (không lịch/tuần) — xem
-[`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md) và
-[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): **36 DONE**,
-**2 READY** (`KT-873`/`KT-880b`), 0 REVIEW, **3 BLOCKED** (`KT-874`/`KT-875`/`KT-876`) trong
-[`../../agent/QUEUE.md`](../../agent/QUEUE.md).
-Trọng tâm: **chốt kiến trúc nền + cấm đường demo/host relay/console-parse trong sản phẩm** (`KT-877`/
-`KT-881`, DONE), guest-direct Web + generic renderer (**Web `KT-860` DONE; native `KT-883` DONE** —
-N cửa sổ, TextField node, fixture chung), `DM-18` timeout/wfi (`KT-858` DONE), **`DM-19` RNG ảnh sản phẩm
-(`KT-882` DONE)** + **`DM-20` rig app CNode riêng (`KT-886` DONE)**, token/pairing/scope/audit đầy đủ +
-fail-closed (`KT-865` DONE) + WS strict `/ws` không query, Bearer + `Sec-WebSocket-Protocol` (`KT-865b`
-DONE) + head/anchor/verifier host (`KT-866b` DONE), TLS edge host cho dev preview (**TLS ngoài
-`termsrv_desktop.elf`**, `KT-867` DONE), app bridge **user-space** (`KT-869` DONE) + app ngoài process
-riêng subtree scoped (`KT-870` DONE; **`KT-872` DONE**: app mẫu SDK Elm + `app_bridge` 3 cap bridge/
-Frame 4 KiB, normal 35/35, `--fault` 31/31, app-rig 18/18 + fault 19/19; policy Agent +`go`/`sleep`;
-`STACK_PAGES=6`; TCB app `PS_REPLY` feature-only; app heap 96 KiB; ảnh `app-rig-kt872*` bỏ self-test
-KT-870 + stub IME ZST để vừa heap termsrv 64 KiB), **Processes thật (`KT-884` DONE)**, SDK Rust +
-Elm-style (`KT-871` DONE), **IME Telex/VNI native Terminal/Editor (`KT-880` DONE**: `Alt+I` vòng
-Off→Telex→VNI→Off; preedit/commit/sửa từ; log chỉ số; host 11/11; QEMU `kt880-ime.sh` 21/21;
-Password/URL/Number gating ở service+host; `desktop-sync` 16/16 sau sửa marker idle chỉ in khi
-`input_bytes` không đổi; engine vendored luôn link, probe `vfk-probe` 127/160), còn `KT-880b` READY
-(native TextField + Web boundary) và `KT-873` READY (Files/Processes/Editor/Notes trên SDK; IME Editor).
-**ViScript ngoài v0.1**; kernel v0.1 `DM-18` + `DM-19` + `DM-20` + **`DM-21b`** + **`DM-21`**
-(`KT-888` DONE). **Nút thắt trần trang**: `termsrv_desktop.elf` = **129/160** (KT-880 +7, KT-872 +3;
-422.408 B, sha `d99675cfcc1bce85e70e2dae5dec275336aaf8afc2c5678a038542b764ba4719`; M3 ≤140 còn 11,
-M4 ≤148; M2 ≤115 ĐẠT trước đó). **`KT-887` DONE — NO-GO `DM-21` nguyên trạng**; `D2-395` chọn A2 →
-`KT-891`/`KT-892` DONE → `KT-888` DONE. **READY**: `KT-873`, `KT-880b`; `KT-874` chờ
-`KT-865b/866b/873/880b`; `KT-875` chờ `KT-858/861/863/867/868/872/874/881/880b`; `KT-876` chờ `KT-875`.
-**T2 118/118 PASS lần 2 `@db22f0849`** (lần 1 đỏ oan L0 host `static_host` T-INFRA flake — chạy riêng
-3/3 xanh; wall 1674154 ms; inputs `adc3f46fba33a29b`, kernel-inputs `8d1e70a23d5e50a6`, dirty=0;
-count=760; check PASS 183718 ms); **nightly --core/soak đợt 4 hoãn về `KT-875`**; trước đó
-KT-867/870/889 T2 `@8a0d0d4dd` + nightly core 3/3 `@7437dfcb0` (inputs `2a8782ca788ff6ac`),
-KT-883/865b/866b `@8b765fb6`, M1 `@94808892`/`@38b54684`/`@ad1de18e`. 8 task M1 **DONE**, **M1 ĐẠT**.
-Local seat = native desktop; Web renderer generic (`KT-860` DONE); host relay/console-parse còn
-(dev-only; `KT-865b` bỏ `?role=` khỏi sản phẩm; `KT-867` TLS edge/loopback guard; hosted dev
-`role=local` loopback ngoài sản phẩm → KT-874); Files/Processes/Editor/Notes trên SDK chờ `KT-873`.
+**Kế hoạch v0.1 — bản v0.1.3 (`D2-387`..`D2-395`, 2026-12-19) — ĐÃ PHÁT HÀNH v0.1.0 (tag annotated `v0.1.0`, cycle5).**
+41 task (`KT-855..KT-892`, gồm `865b/866b/880b`) **41 DONE, 0 READY, 0 REVIEW**; toàn sổ 134 hàng
+**133 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1) sau `KT-873`/`KT-880b` (merge cycle5, sửa
+`028cc157e`/`83a08e1f9`), `KT-874` (docs guides + workflow demo), `KT-875` (đóng gói/release,
+log/hash/tag) và `KT-876` (báo cáo ViScript **host-only / guest No-Go**, 0 code sản phẩm). Xem
+[`../../agent/QUEUE.md`](../../agent/QUEUE.md) và [`../releases/v0.1.0.md`](../releases/v0.1.0.md).
+**M0–M4 ĐẠT**; M5 ViScript report-only: giữ ViScript ngoài guest (host client qua WS guest-direct,
+0 byte guest) — lý do/hạn chế trong [`../../agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`](../../agent/JOURNAL/kt876-viscript-go-nogo-20261221.md).
+- **Files/Processes/Editor/Notes (`KT-873`)**: Files `ListItem` trực tiếp con `Window "Files"` (bỏ
+  wrapper `List`); Processes nhãn `state=<mã>`; Editor `EDITOR_MAX=4096`; `Alt+E/C/V/S`; host
+  `uigw-guest` 43 passed + integration (11,7,4,2,5); T2 pass3 `editor.sh` 15/15, `desktop.sh` 21/21.
+- **TextField native + Web boundary (`KT-880b`)**: node `TextField` readOnly/inputmode none, raw key
+  `Input`, preedit/commit qua gateway (`SetValue`); host `text_field` 5/5, `ime` 11/11, `web_app` 2/2;
+  `kt880b-textfield.sh` 14/14; IME Editor tin cậy (`dseq=0/daudit=0`, 21/21).
+- **Cổng cuối (cây sạch, inputs `bc6049c82e72db3b` không đổi)**: T2 `gate --fast` **118/118**
+  `@83a08e1f9488` (wall 1.708.445 ms, dirty=0; pass2 đỏ 2 flake T-INFRA `product-smp`/`spawn caps`
+  rồi pass3 xanh, log giữ); nightly --core **3/3** `@81b293585` (L1 565 s, Miri 786 s, đột biến
+  2.965 s); nightly --soak **7/7** `@d1639fbda` (162/370/504/505/9/7/9 s); `check` **PASS**;
+  `termsrv_desktop.elf` **124/160** (406.024 B, sha `259db6bc…`, M4 ≤148); ảnh `app-rig-kt872`
+  compat **119/160** (385.544 B, sha `3025c661…`); ảnh phát hành 1.615.024 B sha `cfec66e0…`;
+  checksum 8/8 OK.
+- **Đóng gói (`KT-875`)**: `tools/release-v0.1.0.sh` dựng bundle `artifacts/release-v0.1.0/` +
+  `docs/releases/v0.1.0.sha256`; `tools/make-sample-disk.sh` seed `/hello.txt` + `/notes.txt`;
+  launcher ghi serial ra `$VIFAST_OS_LOG_DIR/serial.desktop.log` (`-serial file:`, vẫn `-monitor none`),
+  không parse/relay token; headless E2E HTTP 200 + boot log sẵn sàng.
+- **Workflow (`KT-874`)**: `tools/workflow-agent-demo.sh` chạy đủ 6 chặng một lượt: **5/6 xanh**;
+  `roles` dính T-INFRA boot-hang (serial dừng ở `net: ifconfig`), chẩn đoán riêng **6/6** (không sửa
+  harness/ngưỡng). Nợ công khai: flake `spawn caps` (KT-862/KT-892) chưa điều tra xong, `DEBT-1`
+  tên state, freelist KT-862, ảnh gộp IME + app chưa vừa heap 64 KiB, chưa có harness `kt873-*`,
+  Password/URL/Number chưa có ô native, Web chưa `Surrounding`; serial log chứa token plaintext cần
+  bảo vệ/xoá. Log gốc: [`../../agent/JOURNAL/kt880b-873-merge-20261221/`](../../agent/JOURNAL/kt880b-873-merge-20261221/).
 
 ## 4. Mô hình tin cậy host proxy / TLS edge / loopback guard (`KT-867`)
 

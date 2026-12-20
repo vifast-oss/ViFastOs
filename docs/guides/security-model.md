@@ -1,9 +1,10 @@
 # Security model — ViFastOs v0.1 (guest-direct, Local-seat, token, audit, app)
 
-**Phạm vi:** mô hình tin cậy của bản **v0.1.0** (mã tham chiếu: `main` sau merge KT-880b + KT-873
-và sửa cycle5 `028cc157e`; docs dựa trên KT-874). Nguồn sự thật là code + harness; tài liệu này mô
-tả đúng hiện trạng và **nợ đã biết**. Số cổng cuối (T2/nightly/soak, ELF merge) là placeholder
-chờ lead điền trong [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. Kiến trúc:
+**Phạm vi:** mô hình tin cậy của bản **v0.1.0 đã phát hành** (tag annotated `v0.1.0`; mã tham
+chiếu `83a08e1f9488` + sửa cycle5; docs dựa trên KT-874/875). Nguồn sự thật là code + harness;
+tài liệu này mô tả đúng hiện trạng và **nợ đã biết**. Số cổng cuối (T2 118/118, nightly core 3/3,
+soak 7/7, check PASS, ELF merge 124/160) và log trong
+[`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. Kiến trúc:
 [`../hien-trang/05-ui-gateway.md`](../hien-trang/05-ui-gateway.md) §2, §4; hướng dẫn dùng:
 [`quickstart.md`](quickstart.md), [`workflow-agent.md`](workflow-agent.md), [`limits.md`](limits.md),
 TLS dev preview: [`edge-tls-dev.md`](edge-tls-dev.md).
@@ -132,7 +133,7 @@ TLS dev preview: [`edge-tls-dev.md`](edge-tls-dev.md).
 | Audit head/anchor/verifier | host 9/9 + 12/12; QEMU **34/34** (2 boot, tamper, cắt, torn, rollback, no-RNG) | `agent/JOURNAL/kt866b-audit-head-20261220/`; `kt866b-audit-head.sh` |
 | Cổng kiến trúc chống demo | `check-product-path.py --selftest` 22/22; closure=129, hits=0 | `agent/JOURNAL/kt865b-ws-auth-20261220/`; `kt867-tls-edge-20261220/check-product-path.log` |
 | MD-21 trần trang profile-gated | cap 160/96 + ratchet; 161/160 reject `kind=Image`, 160 boot OK | [`kt888-tran-trang-20261220.md`](../../agent/JOURNAL/kt888-tran-trang-20261220.md) |
-| Merge cycle5 (`028cc157e`) — hồi quy sau KT-873 | KT-872 **35/35** + `--fault` **31/31**; `kt880-ime.sh` **21/21**; `kt845` **5/5**; `kt846a` **6/6**; `kt840` **15/15** (`desktop-sync` flake — **chưa tính xanh**, chờ T2 cuối) | commit `028cc157e` (lead đo); log T2 cuối xác nhận |
+| Merge cycle5 (`028cc157e`) — hồi quy sau KT-873 | KT-872 **35/35** + `--fault` **31/31**; `kt880-ime.sh` **21/21**; `kt845` **5/5**; `kt846a` **6/6**; `kt840` **15/15**; T2 pass3 **118/118** (`desktop-sync` 16/16) | commit `028cc157e` (lead đo); log T2 pass3 trong [`../../agent/JOURNAL/kt880b-873-merge-20261221/t2-pass3-20261221.log`](../../agent/JOURNAL/kt880b-873-merge-20261221/t2-pass3-20261221.log) |
 
 ## 7. Nợ bảo mật / giới hạn công khai
 
@@ -146,10 +147,10 @@ TLS dev preview: [`edge-tls-dev.md`](edge-tls-dev.md).
   marker; người dùng đọc thủ công, launcher không relay/parse; bảo vệ/xoá tệp log, không commit;
   `--display none` không có ghế Local. Agent CLI hosted (`--role`) còn dev-only.
 - Ảnh `app-rig`/`app-rig-kt872` phải bỏ self-test + stub IME do heap termsrv 64 KiB; `STACK_PAGES=6`
-  đổi hành vi ảnh app-rig (chưa đo lại đủ trên merge); **ELF default/merge + ảnh `app-rig-kt872`
-  merge cuối là placeholder chờ T2** (`⟨T2 cuối — lead điền⟩`; không dùng 123/130/118 làm số
-  merge); kernel chỉ còn ~17,4 KB headroom trên ảnh app-rig (no-LTO 136/160 PANIC mmu guard — buộc
-  LTO fat còn 123/160 trên nhánh KT-873).
-- `desktop-sync` có ghi nhận flake — không tính xanh, chờ T2 cuối. `docs/hien-trang/05-ui-gateway.md`
-  / `agent/STATE.md` có thể còn số cũ trước merge; ưu tiên code + log + tài liệu này; số cổng cuối
-  chỉ lấy từ log T2/nightly/soak của lead.
+  đổi hành vi ảnh app-rig (chưa đo lại đủ trên merge); **ELF merge cuối 124/160** (406.024 B, sha
+  `259db6bc…`) và ảnh `app-rig-kt872` merge cuối **119/160** (385.544 B, sha `3025c661…`) — không
+  dùng 123/130/118 làm số merge; kernel chỉ còn ~17,4 KB headroom trên ảnh app-rig (no-LTO
+  136/160 PANIC mmu guard — buộc LTO fat).
+- `desktop-sync` từng có flake serial mất phím khi chạy riêng; T2 pass3 **16/16** (log lưu),
+  không che. `docs/hien-trang/05-ui-gateway.md` / `agent/STATE.md` đã cập nhật theo release;
+  ưu tiên code + log; số cổng cuối lấy từ log T2/nightly/soak trong repo.

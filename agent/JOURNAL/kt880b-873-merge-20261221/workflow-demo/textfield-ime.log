@@ -1,0 +1,18 @@
+TAP version 13
+# kt880b-textfield.sh: image=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 logdir=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt880b-textfield
+ok 1 boot product-desktop desktop=1; ready heap=16976/65536 < 57344/65536
+ok 2 focus cửa sổ Text (TextField node) + Alt+I bật Telex
+ok 3 preedit Telex 'tiếng' hiển thị (len=7) mà KHÔNG ghi node/SetValue nào (ime-tf=0 trước khi chốt)
+ok 4 TextField Telex: chốt 'tiếng' (total=15) + 'Việt' (total=22), mỗi lần một SetValue (ok=1)
+ok 5 TextField sửa từ: 'tieengss' + Backspace + Enter ⇒ chốt 'tiếng' (total=29)
+ok 6 tắt IME: ASCII ' abc' + Backspace ghi node (total 33→32), không qua engine
+ok 7 TextField VNI: 'tie61ng' + Space chốt 'tiếng' (total=39) rồi space (40)
+ok 8 heap bounded: 5 chu kỳ compose+Backspace; ổn định sau warm-up (đầu=27736/65536 cuối=27768/65536, 4 lần cuối giống nhau)
+ok 9 Tab khi đang preedit ('tie') ⇒ huỷ preedit (len=0), không commit/không đổi giá trị node
+ok 10 node TextField đúng byte: 'ViFastOstiếng Việttiếng abtiếng ' (OK upserts=12 len=40 expected_len=40 frames=39 ignored=17)
+ok 11 marker chỉ số (không nội dung); preedit dseq=0 daudit=0; raw key 'tieengs'/'tie61ng'/'Vieejt' vắng serial (OK ime_lines=114 tf_lines=11 groups=10 preedit_dseq0=1)
+ok 12 audit.log không chứa raw key/preedit/nội dung ('tieengs'/'tie61ng'/'tiếng'/'Việt' vắng)
+ok 13 0 PANIC + 0 u-mode fault trên log (panic=0 fault=0)
+# kt880b-textfield.sh: elf=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf size=406024 sha256=259db6bcf4e4859c7ff7b7316538430820c39e1c28dd23a848ab1fe04142ca86 pt_load_pages=116 used=124/160
+ok 14 KT-880b ratchet M3: termsrv_desktop.elf = 124/160 (PT_LOAD=116 + 7 stack + 1 IPC ≤ 140)
+# kt880b-textfield.sh: checks=14 fails=0 logdir=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt880b-textfield

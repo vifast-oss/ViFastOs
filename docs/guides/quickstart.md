@@ -6,10 +6,10 @@ trong guest** (`/ws`). Token/pairing/audit/IME/giới hạn: xem [`security-mode
 [`limits.md`](limits.md), [`app-sdk.md`](app-sdk.md), [`workflow-agent.md`](workflow-agent.md).
 Kiến trúc: [`../hien-trang/05-ui-gateway.md`](../hien-trang/05-ui-gateway.md).
 
-> Trạng thái tài liệu: viết cho **v0.1.0** trên nhánh KT-875 (docs dựa trên KT-874; mã tham chiếu
-> `main` sau merge `KT-880b` + `KT-873` và sửa cycle5 `028cc157e`/`83a08e1f9`). Số cổng cuối
-> (T2/nightly/soak/ELF merge) là placeholder chờ lead điền trong
-> [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8; tài liệu này **không** tuyên bố cổng đã xanh.
+> Trạng thái tài liệu: viết cho **v0.1.0 đã phát hành** (tag annotated `v0.1.0`; docs dựa trên
+> KT-874/875; mã tham chiếu `83a08e1f9488` + sửa cycle5). Số cổng cuối: T2 **118/118**, nightly
+> --core **3/3**, soak **7/7**, `check` **PASS**, ELF merge **124/160** — nguồn và log trong
+> [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8.
 
 ## 1. Chuẩn bị
 
@@ -150,8 +150,8 @@ Nguồn: [`kt865b-ws-auth-20261220.md`](../../agent/JOURNAL/kt865b-ws-auth-20261
   `app-rig-kt872` dùng stub IME ZST. Chi tiết: [`limits.md`](limits.md).
 - Bằng chứng IME: `kt880-ime.sh` **21/21** (nhánh KT-880; đo lại trên merge cycle5 theo commit
   `028cc157e`), `kt880b-textfield.sh` **14/14** (nhánh KT-880b; ngoài T2); host `text_field`
-  **5/5**, `ime` **11/11**, `web_app` **2/2**. T2 cuối: chờ lead điền (xem
-  [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8).
+  **5/5**, `ime` **11/11**, `web_app` **2/2**. T2 cuối **118/118** (gồm `editor.sh` 15/15,
+  `desktop.sh` 21/21, `desktop-sync` 16/16); xem [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8.
 
 ## 7. Audit và xác minh
 

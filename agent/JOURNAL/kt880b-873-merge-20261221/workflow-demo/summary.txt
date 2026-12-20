@@ -1,0 +1,6 @@
+token          PASS rc=0   ok=15  not_ok=0   log=/tmp/kt874-agent-workflow/token.log
+ws-auth        PASS rc=0   ok=12  not_ok=0   log=/tmp/kt874-agent-workflow/ws-auth.log
+roles          FAIL rc=1   ok=0   not_ok=6   log=/tmp/kt874-agent-workflow/roles.log
+app-demo       PASS rc=0   ok=35  not_ok=0   log=/tmp/kt874-agent-workflow/app-demo.log
+textfield-ime  PASS rc=0   ok=14  not_ok=0   log=/tmp/kt874-agent-workflow/textfield-ime.log
+audit          PASS rc=0   ok=34  not_ok=0   log=/tmp/kt874-agent-workflow/audit.log
