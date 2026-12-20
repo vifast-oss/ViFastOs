@@ -1,0 +1,6 @@
+# KT-880b red-before (base cd9eb4980, codec/app cũ)
+RED encodeEnvelope Input: BadAction
+RED decodeEvent Input thẻ 8: BadTag:8
+app.js base readOnly=0 onkeydown=0 data-ime=0
+RED guest.rs base thiếu set_text_field_value (test text_field.rs không biên dịch)
+RED desktop_ime.rs base thiếu focused_text_field (TextField field kind Text chưa nối)

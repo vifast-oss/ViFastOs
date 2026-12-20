@@ -381,6 +381,19 @@ impl Desktop {
                     if self.handle_pair_key(&buf[..n]) {
                         continue;
                     }
+                    // **`KT-880b`** — `TextField` trong cây đang focus: phím thô đã qua IME ở trên;
+                    // byte ASCII/Backspace còn lại sửa giá trị node (không xuống shell); Tab/Esc
+                    // vẫn đi đường `handle_ui_key` để đổi cửa sổ/huỷ preedit.
+                    if self.ime_field_kind() == vifast_ui_proto::FieldKind::Text {
+                        if let Some(key) = ui_key_from_bytes(&buf[..n]) {
+                            let (counts, nwin) = self.window_counts();
+                            if self.handle_ui_key(key, &counts[..nwin]) {
+                                continue;
+                            }
+                        }
+                        self.ime_text_field_bytes(&buf[..n]);
+                        continue;
+                    }
                     if let Some(key) = ui_key_from_bytes(&buf[..n]) {
                         let (counts, nwin) = self.window_counts();
                         if self.handle_ui_key(key, &counts[..nwin]) {

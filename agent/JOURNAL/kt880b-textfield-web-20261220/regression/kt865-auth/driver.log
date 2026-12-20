@@ -1,0 +1,6 @@
+RESULT 1 ok id=1 actor=agent:2 ttl=36000 len=68
+RESULT 2 ok Hello=Agent(2) Attach=Ack RequestWrite=Lease+lease holder=agent
+RESULT 3 ok fake/token+query/token+role=local ⇒ 403, không 101
+RESULT 4 ok revoke ok=1 đóng WS (ws-close) + token cũ 403
+RESULT 5 ok Hello=Remote(3) RequestWrite=Forbidden; hết hạn đóng WS (ws-close); token cũ 403
+RESULT 6 ok token xuất hiện đúng 1 lần/dòng [LOCAL] cho 2 token; 0 hit [UIGW]/term

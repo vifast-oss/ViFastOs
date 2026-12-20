@@ -10,6 +10,11 @@
 //! * Huỷ preedit (không commit) khi mất field/đổi cửa sổ/đóng Editor/tắt toggle/Ctrl/Alt/Esc/Tab.
 //! * Log chỉ số (`len`/`heap`), **không** nội dung phím/preedit; preedit Terminal hiển thị ở
 //!   status bar, preedit Editor nằm trong buffer (được thay bằng replace rồi commit/khôi phục).
+//! * **`KT-880b`** — `TextField` trong cây (cửa sổ `Text` hoặc app subtree): field kind `Text`
+//!   khi cửa sổ đang focus có node `Role::TextField`; commit/Backspace/ASCII ghi giá trị node
+//!   qua gateway `SetValue` (`GuestDesktop::set_text_field_value`, lease/policy/audit/Upsert);
+//!   preedit hiển thị native qua `FieldView`, **không** vào cây/`seq`/audit; marker `ime-tf:`
+//!   chỉ có số (`len`/`total`/`dseq`/`daudit`/`heap`).
 // **`KT-872`** — ảnh rig `app-rig-kt872*` (app mẫu + bridge) chạy với heap `termsrv` 64 KiB
 // sát trần: `ImeState` inline (~160 B) làm lệch free-list khiến lần relaunch thứ 2 không còn
 // khối 2304 B liền (đo trên merge KT-880+KT-872: alloc fail used=43088/65536). Ảnh rig đó
@@ -22,7 +27,7 @@ use alloc::string::String;
 
 use vifast_ui_proto::{FieldKind, ImeMode};
 #[cfg(not(app_rig_kt872))]
-use vifast_ui_proto::{KeyCode, KeyPhase};
+use vifast_ui_proto::{KeyCode, KeyPhase, NodeId, Value};
 #[cfg(not(app_rig_kt872))]
 use vifast_uigw_guest::ime::{ImeService, ViFastKeyEngine};
 
@@ -46,6 +51,27 @@ impl ImeState {
             logged_preedit_len: 0,
         }
     }
+}
+
+/// **`KT-880b`** — tìm node `Role::TextField` con của cửa sổ (đệ quy tối đa vài tầng Group/List;
+/// không hard-code tên cửa sổ).
+#[cfg(not(app_rig_kt872))]
+fn find_text_field(nodes: &TreeNodes<'_>, id: NodeId, depth: u8) -> Option<NodeId> {
+    let n = nodes.get_node(id)?;
+    for &c in &n.children {
+        let Some(child) = nodes.get_node(c) else {
+            continue;
+        };
+        if child.role == vifast_ui_proto::Role::TextField {
+            return Some(c);
+        }
+        if depth > 0 {
+            if let Some(found) = find_text_field(nodes, c, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn mode_name(mode: ImeMode) -> &'static str {
@@ -89,7 +115,7 @@ impl Desktop {
     }
 
     /// Field kind hiện tại cho IME (modal Confirm ⇒ `None`; Editor mở ⇒ `Editor`; focus cửa sổ
-    /// 0 ⇒ `Terminal`; còn lại ⇒ `None`).
+    /// 0 ⇒ `Terminal`; cửa sổ focus có `TextField` (`**KT-880b**`) ⇒ `Text`; còn lại ⇒ `None`).
     pub(super) fn ime_field_kind(&self) -> FieldKind {
         if self.ui.confirm.is_some() || self.gw.pending_confirm().is_some() {
             FieldKind::None
@@ -97,8 +123,104 @@ impl Desktop {
             FieldKind::Editor
         } else if self.ui.focus == 0 {
             FieldKind::Terminal
+        } else if self.focused_text_field().is_some() {
+            FieldKind::Text
         } else {
             FieldKind::None
+        }
+    }
+
+    /// Node `Role::TextField` trong cửa sổ đang focus (theo cây, không hard-code nhãn); stub
+    /// `app-rig-kt872` trả `None` (xem ghi chú đầu tệp).
+    #[cfg(not(app_rig_kt872))]
+    pub(super) fn focused_text_field(&self) -> Option<NodeId> {
+        let nodes = TreeNodes(self.gw.tree());
+        let win = nodes.window_at(self.ui.focus)?;
+        find_text_field(&nodes, win.id, 3)
+    }
+
+    /// Giá trị hiện tại của node TextField (chỉ đọc `Value::Text`).
+    #[cfg(not(app_rig_kt872))]
+    fn text_field_value(&self, node: NodeId) -> Option<String> {
+        match &self.gw.tree().get(node)?.value {
+            Value::Text(t) => Some(t.clone()),
+            _ => None,
+        }
+    }
+
+    /// Ghi giá trị mới cho node TextField qua gateway (`SetValue` local write) + marker chỉ số.
+    #[cfg(not(app_rig_kt872))]
+    fn ime_text_field_store(&mut self, node: NodeId, new_value: String, kind: &str, len: usize) {
+        let seq0 = self.gw.seq();
+        let audit0 = self.gw.audit_len();
+        let ok = self.gw.set_text_field_value(node, &new_value);
+        let (used, cap) = vifast_user_abi::heap::heap_stats();
+        term_line!(
+            "ime-tf: {} len={} total={} ok={} dseq={} daudit={} heap={}/{}",
+            kind,
+            len,
+            new_value.len(),
+            ok as u8,
+            self.gw.seq().saturating_sub(seq0),
+            self.gw.audit_len().saturating_sub(audit0),
+            used,
+            cap
+        );
+        if ok {
+            self.mark_render_dirty();
+        }
+    }
+
+    /// **`KT-880b`** — commit text đã chốt vào `TextField` node (append ở cuối giá trị, biên
+    /// `MAX_INPUT_TEXT_BYTES`; quá dài ⇒ không ghi, có marker `full`).
+    pub(super) fn ime_text_field_commit(&mut self, text: &str) {
+        let Some(node) = self.focused_text_field() else {
+            return;
+        };
+        let Some(mut value) = self.text_field_value(node) else {
+            return;
+        };
+        if value.len() + text.len() > vifast_ui_proto::MAX_INPUT_TEXT_BYTES {
+            let (used, cap) = vifast_user_abi::heap::heap_stats();
+            term_line!(
+                "ime-tf: full total={} add={} heap={}/{}",
+                value.len(),
+                text.len(),
+                used,
+                cap
+            );
+            return;
+        }
+        value.push_str(text);
+        self.ime_text_field_store(node, value, "commit", text.len());
+    }
+
+    /// **`KT-880b`** — byte ASCII/Backspace đi qua `ImeService` (mode Off hoặc ký tự ranh giới):
+    /// in được `0x20..=0x7e` chèn vào cuối giá trị; `0x08` xoá `char` cuối; byte khác bỏ qua.
+    #[cfg(not(app_rig_kt872))]
+    pub(super) fn ime_text_field_bytes(&mut self, bytes: &[u8]) {
+        let Some(node) = self.focused_text_field() else {
+            return;
+        };
+        let Some(mut value) = self.text_field_value(node) else {
+            return;
+        };
+        let mut add = 0usize;
+        let mut del = 0usize;
+        for &b in bytes {
+            if b == 0x08 {
+                if value.pop().is_some() {
+                    del += 1;
+                }
+            } else if (0x20..=0x7e).contains(&b)
+                && value.len() + 1 <= vifast_ui_proto::MAX_INPUT_TEXT_BYTES
+            {
+                value.push(b as char);
+                add += 1;
+            }
+        }
+        if add > 0 || del > 0 {
+            self.ime_text_field_store(node, value, "edit", add + del);
         }
     }
 
@@ -185,6 +307,9 @@ impl Desktop {
             } else if field == FieldKind::Terminal {
                 let accepted = srv.push_input(text.as_bytes());
                 *input_bytes += accepted as u64;
+            } else if field == FieldKind::Text {
+                // **`KT-880b`** — TextField trong cây: ghi giá trị node qua gateway `SetValue`.
+                self.ime_text_field_commit(&text);
             }
             let (used, cap) = vifast_user_abi::heap::heap_stats();
             term_line!(
@@ -262,6 +387,12 @@ impl Desktop {
     pub(super) fn ime_field_kind(&self) -> FieldKind {
         FieldKind::None
     }
+
+    pub(super) fn focused_text_field(&self) -> Option<u32> {
+        None
+    }
+
+    pub(super) fn ime_text_field_bytes(&mut self, _bytes: &[u8]) {}
 
     pub(super) fn ime_mode_view(&self) -> ImeMode {
         ImeMode::Off

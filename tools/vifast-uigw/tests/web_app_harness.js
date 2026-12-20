@@ -35,9 +35,20 @@ function FakeElement(tag) {
   this.onclick = null;
   this.onsubmit = null;
   this.onchange = null;
+  this._id = '';
+  this._onId = null;
 }
 
 Object.defineProperties(FakeElement.prototype, {
+  id: {
+    get() {
+      return this._id;
+    },
+    set(v) {
+      this._id = String(v);
+      if (this._onId) this._onId(this._id);
+    },
+  },
   textContent: {
     get() {
       if (this.children.length === 0) return this._text;
@@ -79,7 +90,8 @@ FakeElement.prototype.removeChild = function (k) {
   return k;
 };
 FakeElement.prototype.setAttribute = function (k, v) {
-  this.attributes[k] = String(v);
+  if (k === 'id') this.id = v;
+  else this.attributes[k] = String(v);
 };
 FakeElement.prototype.getAttribute = function (k) {
   return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
@@ -106,9 +118,33 @@ function makeHarness(opts) {
     }
     return elements.get(id);
   };
+  // **KT-880b** — phần tử tạo bằng `document.createElement` (renderer cây) tra được theo `id`
+  // (`document.getElementById('ui-field-N')`/`ui-preedit-N`) + `focus()`/`blur()` kích hoạt
+  // `onfocus`/`onblur` như trình duyệt (đủ cho luồng TextField/IME).
+  const byId = new Map();
   const document = {
-    getElementById: getEl,
-    createElement: (tag) => new FakeElement(tag),
+    activeElement: null,
+    getElementById: (id) => {
+      if (byId.has(id)) return byId.get(id);
+      return getEl(id);
+    },
+    createElement: (tag) => {
+      const el = new FakeElement(tag);
+      el._onId = (id) => byId.set(id, el);
+      el.focus = () => {
+        const prev = document.activeElement;
+        if (prev === el) return;
+        document.activeElement = el;
+        if (prev && typeof prev.onblur === 'function') prev.onblur({});
+        if (typeof el.onfocus === 'function') el.onfocus({});
+      };
+      el.blur = () => {
+        if (document.activeElement !== el) return;
+        document.activeElement = null;
+        if (typeof el.onblur === 'function') el.onblur({});
+      };
+      return el;
+    },
   };
 
   const timers = new Map();
@@ -239,7 +275,7 @@ function makeHarness(opts) {
     elements,
     sockets,
     listeners,
-    el: getEl,
+    el: (id) => (byId.has(id) ? byId.get(id) : getEl(id)),
     text: (id) => getEl(id).textContent,
     runTimers,
     fireIntervals,
@@ -944,7 +980,8 @@ function caseK() {
   assert.strictEqual(rt.action_id, 9);
   assert.strictEqual(rt.expected_version, null);
   assert.deepStrictEqual(Array.from(h.P.encodeEnvelope(env)), [1, 9, 0, 5, 120, 40]);
-  assert.throws(() => h.P.decodeEnvelope(new Uint8Array([1, 9, 0, 6])), /BadTag:6/);
+  // **KT-880b** — thẻ action 6 là `Action::Input` (KT-879) ⇒ thẻ lạ giờ là 7.
+  assert.throws(() => h.P.decodeEnvelope(new Uint8Array([1, 9, 0, 7])), /BadTag:7/);
   assert.throws(() => h.P.decodeEnvelope(new Uint8Array([1, 9, 0, 5, 120])), /Truncated/);
 
   const before = ws.sent.length;
@@ -1305,6 +1342,155 @@ function caseN() {
   assert.strictEqual(frames[0].action.name, 'launch');
 }
 
+
+// **KT-880b** — Web boundary: TextField trong cây semantic do **IME guest** compose (browser
+// KHÔNG compose): keydown thô → `Action::Input(RawKey)`; `Preedit/PreeditClear/Commit/
+// PassThrough` từ gateway hiển thị/ghi node qua `SetValue`; không double-compose; chrome
+// ngoài cây (`#token`) vẫn là <input> thường (browser compose bình thường).
+function caseO() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  const textNodes = [
+    node(1, null, 'Root', null, null, [], [2], 0),
+    node(2, 1, 'Window', 'Text', null, [], [3], 0),
+    node(3, 2, 'TextField', 'note', { kind: 'Text', value: 'ViFastOs' }, ['set_value'], [], 0),
+  ];
+  deliverEvent(h, ws, { kind: 'Snapshot', seq: 20, root: 1, nodes: textNodes });
+  const input = h.el('ui-field-3');
+  assert.ok(input, 'TextField node phải render input id=ui-field-3');
+  // (1) Không cho browser compose/chèn: readOnly + inputmode=none + handler composition chặn.
+  assert.strictEqual(input.readOnly, true, 'ô trong cây phải readOnly (chặn IME trình duyệt)');
+  assert.strictEqual(input.getAttribute('inputmode'), 'none');
+  assert.strictEqual(input.getAttribute('data-ime'), 'guest');
+  assert.strictEqual(typeof input.oncompositionstart, 'function');
+  let prevented = 0;
+  const pe = () => { prevented++; };
+  input.oncompositionstart({ preventDefault: pe });
+  input.oncompositionupdate({ preventDefault: pe });
+  input.oncompositionend({ preventDefault: pe });
+  input.onbeforeinput({ preventDefault: pe });
+  assert.strictEqual(prevented, 4, 'composition*/beforeinput phải bị preventDefault');
+  // Chrome ngoài cây (#token): KHÔNG readOnly, không data-ime ⇒ trình duyệt tự compose bình thường.
+  const token = h.el('token');
+  assert.notStrictEqual(token.readOnly, true, '#token ngoài cây không bị tắt compose');
+  assert.strictEqual(token.getAttribute('data-ime'), null);
+  assert.strictEqual(token.oncompositionstart, undefined);
+
+  // (2) Focus gửi Action::Focus; Focus event cấp session.
+  let before = ws.sent.length;
+  input.focus();
+  let frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.kind, 'Focus');
+  assert.strictEqual(frames[0].action.node, 3);
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Focus', session: 9, node: 3, field_kind: 3 },
+  });
+
+  // (3) Gõ `tieengs` (Telex): mỗi keydown → RawKey Press (keycode Linux) + preventDefault;
+  //     KHÔNG có SetValue nào (browser không tự chèn ký tự).
+  const textKeys = [
+    ['KeyT', 20], ['KeyI', 23], ['KeyE', 18], ['KeyE', 18],
+    ['KeyN', 49], ['KeyG', 34], ['KeyS', 31],
+  ];
+  before = ws.sent.length;
+  for (const [code] of textKeys) {
+    let pd = 0;
+    input.onkeydown({ code, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, preventDefault: () => { pd++; } });
+    assert.strictEqual(pd, 1, `keydown ${code} phải preventDefault`);
+  }
+  frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 7, '7 phím ⇒ 7 RawKey, không SetValue');
+  for (let i = 0; i < textKeys.length; i++) {
+    assert.strictEqual(frames[i].action.kind, 'Input');
+    assert.strictEqual(frames[i].action.input.kind, 'RawKey');
+    assert.strictEqual(frames[i].action.input.node, 3);
+    assert.strictEqual(frames[i].action.input.session, 9);
+    assert.strictEqual(frames[i].action.input.key, textKeys[i][1]);
+    assert.strictEqual(frames[i].action.input.phase, 0);
+    assert.strictEqual(frames[i].action.input.modifiers, 0);
+  }
+
+  // (4) Preedit từ guest hiển thị (span riêng), KHÔNG vào node/input value.
+  let pre = h.el('ui-preedit-3');
+  for (const t of ['t', 'ti', 'tie', 'tiee', 'tieen', 'tieeng', 'tiếng']) {
+    deliverEvent(h, ws, {
+      kind: 'Input',
+      input: { kind: 'Preedit', session: 9, node: 3, text: t, cursor: Array.from(t).length, mode: 1 },
+    });
+    pre = h.el('ui-preedit-3');
+    assert.strictEqual(pre.textContent, t, 'preedit phải hiển thị');
+    assert.strictEqual(h.el('ui-field-3').value, 'ViFastOs', 'preedit không được ghi vào node');
+  }
+
+  // (5) Space: PreeditClear + Commit `tiếng` + PassThrough `" "` ⇒ đúng 2 SetValue (không double).
+  before = ws.sent.length;
+  deliverEvent(h, ws, { kind: 'Input', input: { kind: 'PreeditClear', session: 9, node: 3 } });
+  deliverEvent(h, ws, { kind: 'Input', input: { kind: 'Commit', session: 9, node: 3, text: 'tiếng' } });
+  deliverEvent(h, ws, { kind: 'Input', input: { kind: 'PassThrough', session: 9, node: 3, key: 57, modifiers: 0, phase: 0, text: ' ' } });
+  frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 2, 'Commit + PassThrough ⇒ 2 SetValue (một lần mỗi lần chốt)');
+  assert.strictEqual(frames[0].action.kind, 'SetValue');
+  assert.strictEqual(frames[0].action.node, 3);
+  assert.strictEqual(frames[0].action.value.value, 'ViFastOstiếng');
+  assert.strictEqual(frames[0].expected_version, null);
+  assert.strictEqual(frames[1].action.value.value, 'ViFastOstiếng ');
+  assert.strictEqual(h.el('ui-preedit-3').textContent, '', 'preedit clear sau khi chốt');
+  // Upsert xác nhận giá trị node (gateway ghi) ⇒ render lại + giữ focus.
+  deliverEvent(h, ws, {
+    kind: 'Upsert', seq: 21,
+    node: node(3, 2, 'TextField', 'note', { kind: 'Text', value: 'ViFastOstiếng ' }, ['set_value'], [], 1),
+  });
+  const input2 = h.el('ui-field-3');
+  assert.strictEqual(input2.value, 'ViFastOstiếng ', 'node value mới phải hiển thị');
+  assert.strictEqual(h.sandbox.document.activeElement, input2, 'focus được trả lại sau Upsert');
+
+  // (6) Backspace ngoài preedit: gateway PassThrough 0x08 ⇒ SetValue xoá char cuối.
+  before = ws.sent.length;
+  emitRawKey(input2, 'Backspace');
+  deliverEvent(h, ws, { kind: 'Input', input: { kind: 'PassThrough', session: 9, node: 3, key: 14, modifiers: 0, phase: 0, text: '\u0008' } });
+  frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  const sets = frames.filter((f) => f.action.kind === 'SetValue');
+  assert.strictEqual(frames.length, 2, 'RawKey Backspace + SetValue xoá');
+  assert.strictEqual(sets.length, 1);
+  assert.strictEqual(sets[0].action.value.value, 'ViFastOstiếng');
+
+  // (7) Alt+I: ToggleIme vòng Off→Telex→VNI→Off (không gửi RawKey chữ I).
+  const toggleModes = [];
+  for (let i = 0; i < 3; i++) {
+    before = ws.sent.length;
+    let pd = 0;
+    input2.onkeydown({ code: 'KeyI', altKey: true, shiftKey: false, ctrlKey: false, metaKey: false, repeat: false, preventDefault: () => { pd++; } });
+    assert.strictEqual(pd, 1);
+    frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+    assert.strictEqual(frames.length, 1);
+    assert.strictEqual(frames[0].action.kind, 'Input');
+    assert.strictEqual(frames[0].action.input.kind, 'ToggleIme');
+    toggleModes.push(frames[0].action.input.mode);
+  }
+  assert.deepStrictEqual(toggleModes, [1, 2, 0], 'Alt+I: Telex → VNI → Off');
+
+  // (8) Blur gửi InputAction::Blur; không còn preedit/session.
+  before = ws.sent.length;
+  input2.blur();
+  frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.kind, 'Input');
+  assert.strictEqual(frames[0].action.input.kind, 'Blur');
+
+  // (9) Không double-compose: keydown/composition của browser không sinh SetValue nào.
+  assert.ok(!frames.some((f) => f.action.kind === 'SetValue'));
+}
+
+function emitRawKey(input, code) {
+  let pd = 0;
+  input.onkeydown({ code, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, preventDefault: () => { pd++; } });
+  assert.strictEqual(pd, 1, `keydown ${code} phải preventDefault`);
+  return pd;
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
@@ -1320,6 +1506,7 @@ const cases = [
   ['L', caseL],
   ['M', caseM],
   ['N', caseN],
+  ['O', caseO],
 ];
 
 (async () => {
@@ -1337,5 +1524,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J K L M N');
+  console.log('webapp-ok A B C D E F G H I J K L M N O');
 })();

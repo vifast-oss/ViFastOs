@@ -125,8 +125,8 @@ use vifast_gpusrv::dev as gdev;
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::render::{
     fill_window_counts, hit_test, render_desktop_static, render_desktop_static_with_ime,
-    ui_key_from_bytes, ConfirmState, DesktopState, EditorPane, ImeView, NodeView, UiAction, UiHit,
-    UiKey, MAX_WINDOWS,
+    ui_key_from_bytes, ConfirmState, DesktopState, EditorPane, FieldView, ImeView, NodeView,
+    UiAction, UiHit, UiKey, MAX_WINDOWS,
 };
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::term::{Term, EMPTY as TERM_EMPTY};

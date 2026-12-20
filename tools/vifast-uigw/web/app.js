@@ -31,6 +31,25 @@
   let termMax = false;
   // **KT-860** — bản nháp TextField trong cây (giữ giá trị khi một event khác gây render lại).
   const pendingText = new Map();
+  // **KT-880b** — ô TextField trong cây do **IME guest** compose, trình duyệt KHÔNG compose:
+  // keydown thô → `Action::Input(RawKey)` → event Preedit/PreeditClear/Commit/Replace/PassThrough
+  // → ghi giá trị node qua `SetValue`. Chrome ngoài cây (`#token`, `#term-in`, form…) không đổi.
+  let fieldFocus = { node: null, session: 0, mode: 0, preedit: '', restoring: false, rendering: false };
+  const fieldDraft = new Map(); // nodeId → giá trị đã ghi lạc quan (chờ Upsert)
+  let fieldPendingKeys = []; // raw key chờ `InputEvent::Focus` cấp session
+  const KEY_CODES = {
+    Escape: 1, Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6, Digit6: 7, Digit7: 8,
+    Digit8: 9, Digit9: 10, Digit0: 11, Minus: 12, Equal: 13, Backspace: 14, Tab: 15,
+    KeyQ: 16, KeyW: 17, KeyE: 18, KeyR: 19, KeyT: 20, KeyY: 21, KeyU: 22, KeyI: 23, KeyO: 24,
+    KeyP: 25, BracketLeft: 26, BracketRight: 27, Enter: 28, ControlLeft: 29,
+    KeyA: 30, KeyS: 31, KeyD: 32, KeyF: 33, KeyG: 34, KeyH: 35, KeyJ: 36, KeyK: 37, KeyL: 38,
+    Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43,
+    KeyZ: 44, KeyX: 45, KeyC: 46, KeyV: 47, KeyB: 48, KeyN: 49, KeyM: 50,
+    Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, AltLeft: 56, Space: 57, CapsLock: 58,
+    ControlRight: 97, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104, ArrowLeft: 105,
+    ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110, Delete: 111,
+    MetaLeft: 125, MetaRight: 126,
+  };
 
   // **KT-859** — endpoint do launcher/host tĩnh cung cấp (`/config.js` → `window.VIFAST_ENDPOINT`).
   // Có cấu hình ⇒ đường sản phẩm guest-direct: Web nối thẳng WS của guest (hostfwd loopback), không
@@ -484,6 +503,145 @@
     return el;
   }
 
+  // **KT-880b** — modifier bits (khớp `Modifiers` protocol: Shift 1, Ctrl 2, Alt 4, Meta 8).
+  function fieldModifiers(e) {
+    let m = 0;
+    if (e.shiftKey) m |= 1;
+    if (e.ctrlKey) m |= 2;
+    if (e.altKey) m |= 4;
+    if (e.metaKey) m |= 8;
+    return m;
+  }
+
+  function fieldValueOf(nodeId) {
+    if (fieldDraft.has(nodeId)) return fieldDraft.get(nodeId);
+    const n = nodes.get(nodeId);
+    return n ? valueText(n.value) : '';
+  }
+
+  function syncFieldDisplay() {
+    if (fieldFocus.node === null) return;
+    const pre = document.getElementById(`ui-preedit-${fieldFocus.node}`);
+    if (pre) pre.textContent = fieldFocus.preedit;
+    const input = document.getElementById(`ui-field-${fieldFocus.node}`);
+    if (input) input.value = fieldValueOf(fieldFocus.node);
+  }
+
+  function restoreFieldFocus() {
+    const id = fieldFocus.node;
+    if (id === null) return;
+    const input = document.getElementById(`ui-field-${id}`);
+    if (!input) return;
+    if (typeof input.focus === 'function') {
+      fieldFocus.restoring = true;
+      try { input.focus(); } finally { fieldFocus.restoring = false; }
+    }
+    syncFieldDisplay();
+  }
+
+  function sendFieldRawKey(node, key, modifiers, phase) {
+    if (!fieldFocus.session) {
+      if (fieldPendingKeys.length < 32) fieldPendingKeys.push({ node, key, modifiers, phase });
+      return;
+    }
+    send({
+      kind: 'Input',
+      input: { kind: 'RawKey', node, session: fieldFocus.session, key, modifiers, phase },
+    });
+  }
+
+  // Ghi text đã chốt (Commit/PassThrough) vào node: `expected_version: null` để chuỗi commit
+  // liên tiếp không bị VersionMismatch khi Upsert chưa về; giá trị node vẫn do gateway quyết.
+  function applyFieldText(node, text) {
+    if (!text) return;
+    const cur = fieldValueOf(node);
+    let next = cur;
+    if (text === '\u0008') {
+      next = Array.from(cur).slice(0, -1).join('');
+    } else {
+      let clean = '';
+      for (const ch of Array.from(text)) {
+        const c = ch.codePointAt(0);
+        if (c >= 0x20 && c !== 0x7f) clean += ch;
+      }
+      if (!clean) return;
+      next = cur + clean;
+    }
+    if (next === cur) return;
+    fieldDraft.set(node, next);
+    syncFieldDisplay();
+    invokeAction(
+      { kind: 'SetValue', node, value: { kind: 'Text', value: next } },
+      null,
+      `set_value #${node}`,
+    );
+  }
+
+  function handleInputEvent(inp) {
+    if (!inp) return;
+    if (inp.kind === 'Focus') {
+      if (fieldFocus.node === inp.node) {
+        fieldFocus.session = inp.session;
+        const pending = fieldPendingKeys;
+        fieldPendingKeys = [];
+        for (const k of pending) {
+          send({
+            kind: 'Input',
+            input: {
+              kind: 'RawKey', node: k.node, session: inp.session, key: k.key,
+              modifiers: k.modifiers, phase: k.phase,
+            },
+          });
+        }
+      }
+    } else if (inp.kind === 'Blur') {
+      if (fieldFocus.node === inp.node) {
+        fieldFocus.session = 0;
+        fieldFocus.preedit = '';
+        syncFieldDisplay();
+      }
+    } else if (inp.kind === 'Preedit') {
+      if (fieldFocus.node === inp.node) {
+        fieldFocus.preedit = inp.text || '';
+        syncFieldDisplay();
+      }
+    } else if (inp.kind === 'PreeditClear') {
+      if (fieldFocus.node === inp.node) {
+        fieldFocus.preedit = '';
+        syncFieldDisplay();
+      }
+    } else if (inp.kind === 'Commit') {
+      if (fieldFocus.node === inp.node) fieldFocus.preedit = '';
+      applyFieldText(inp.node, inp.text);
+    } else if (inp.kind === 'Replace') {
+      if (fieldFocus.node === inp.node) fieldFocus.preedit = '';
+      const cur = fieldValueOf(inp.node);
+      const chars = Array.from(cur);
+      if (inp.start <= inp.end && inp.end <= chars.length) {
+        const next = chars.slice(0, inp.start).join('') + (inp.text || '') + chars.slice(inp.end).join('');
+        if (next !== cur) {
+          fieldDraft.set(inp.node, next);
+          syncFieldDisplay();
+          invokeAction(
+            { kind: 'SetValue', node: inp.node, value: { kind: 'Text', value: next } },
+            null,
+            `set_value #${inp.node}`,
+          );
+        }
+      }
+    } else if (inp.kind === 'PassThrough') {
+      if (inp.phase === 2) return;
+      if (!inp.text) return;
+      if (inp.key === 14) {
+        applyFieldText(inp.node, '\u0008');
+      } else if (inp.key === 28 || inp.key === 15 || inp.key === 1) {
+        // Enter/Tab/Esc: không chèn ký tự điều khiển vào giá trị field.
+      } else {
+        applyFieldText(inp.node, inp.text);
+      }
+    }
+  }
+
   function renderTextField(node, ctx) {
     const el = make('div', 'node text-field');
     decorate(el, node, 'TextField');
@@ -494,14 +652,75 @@
     const input = make('input');
     input.type = 'text';
     input.id = fieldId;
-    input.value = pendingText.has(node.id) ? pendingText.get(node.id) : valueText(node.value);
+    input.value = fieldDraft.has(node.id) ? fieldDraft.get(node.id) : valueText(node.value);
     input.setAttribute('aria-label', node.label ? String(node.label) : `Trường #${node.id}`);
-    input.oninput = () => { pendingText.set(node.id, input.value); };
-    input.onchange = () => {
-      pendingText.delete(node.id);
-      setNodeValue(node, { kind: 'Text', value: input.value });
+    // **`KT-880b`** — ô trong cây semantic: KHÔNG cho trình duyệt compose/chèn ký tự.
+    // `readOnly` chặn IME của trình duyệt; `inputmode=none` tránh bàn phím ảo; keydown gửi
+    // raw key tới guest + `preventDefault`; composition* chặn phòng thủ (không double-compose).
+    input.readOnly = true;
+    input.setAttribute('readonly', '');
+    input.setAttribute('inputmode', 'none');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('spellcheck', 'false');
+    input.setAttribute('data-ime', 'guest');
+    input.oncompositionstart = (e) => { if (e && e.preventDefault) e.preventDefault(); };
+    input.oncompositionupdate = (e) => { if (e && e.preventDefault) e.preventDefault(); };
+    input.oncompositionend = (e) => { if (e && e.preventDefault) e.preventDefault(); };
+    input.onbeforeinput = (e) => { if (e && e.preventDefault) e.preventDefault(); };
+    input.oninput = () => { input.value = fieldValueOf(node.id); };
+    // Tương thích harness KT-883 (lập trình): người dùng gõ vào ô readOnly không sinh change.
+    input.onchange = () => { setNodeValue(node, { kind: 'Text', value: input.value }); };
+    input.onfocus = () => {
+      if (fieldFocus.restoring && fieldFocus.node === node.id) return;
+      fieldFocus = {
+        node: node.id, session: 0, mode: fieldFocus.mode, preedit: '',
+        restoring: false, rendering: fieldFocus.rendering,
+      };
+      fieldPendingKeys = [];
+      send({ kind: 'Focus', node: node.id }, null);
+    };
+    input.onblur = () => {
+      // Re-render (Upsert) thay phần tử đang focus: không gửi Blur giả (giữ session/preedit).
+      if (fieldFocus.rendering) return;
+      if (fieldFocus.node === node.id) {
+        send({ kind: 'Input', input: { kind: 'Blur' } });
+        fieldFocus = {
+          node: null, session: 0, mode: fieldFocus.mode, preedit: '',
+          restoring: false, rendering: false,
+        };
+        fieldPendingKeys = [];
+        syncFieldDisplay();
+      }
+    };
+    input.onkeydown = (e) => {
+      const ev = e || {};
+      if (ev.altKey && ev.code === 'KeyI') {
+        if (ev.preventDefault) ev.preventDefault();
+        if (ev.repeat) return;
+        // **KT-880b** — Alt+I: Off → Telex → VNI → Off (cùng vòng với native); guest compose.
+        fieldFocus.mode = (fieldFocus.mode + 1) % 3;
+        send({ kind: 'Input', input: { kind: 'ToggleIme', mode: fieldFocus.mode } });
+        return;
+      }
+      const key = KEY_CODES[ev.code];
+      if (key === undefined) return;
+      // Mọi phím trong ô cây do guest xử lý — không để browser tự chèn/soạn.
+      if (ev.preventDefault) ev.preventDefault();
+      sendFieldRawKey(node.id, key, fieldModifiers(ev), ev.repeat ? 1 : 0);
+    };
+    input.onkeyup = (e) => {
+      const ev = e || {};
+      const key = KEY_CODES[ev.code];
+      if (key === undefined) return;
+      if (ev.preventDefault) ev.preventDefault();
+      sendFieldRawKey(node.id, key, fieldModifiers(ev), 2);
     };
     el.append(key, input);
+    // Preedit guest hiển thị cạnh ô (rỗng khi không compose; không vào cây/seq).
+    const pre = make('span', 'node-preedit');
+    pre.id = `ui-preedit-${node.id}`;
+    pre.textContent = fieldFocus.node === node.id ? fieldFocus.preedit : '';
+    el.append(pre);
     const actions = renderActionButtons(node);
     if (actions) el.append(actions);
     renderChildren(el, node, ctx);
@@ -632,8 +851,13 @@
       }
     }
 
-    // Vẽ **mọi** nút theo Role (mọi cửa sổ, kể cả dữ liệu guest và ứng dụng mới).
+    // Vẽ **mọi** nút theo Role (mọi cửa sổ, kể cả dữ liệu guest và ứng dụng mới). **KT-880b** —
+    // đánh dấu đang dựng lại cây để Blur do thay phần tử không gửi nhầm InputAction::Blur.
+    fieldFocus.rendering = true;
     renderSemanticTree(termNode);
+    // **KT-880b** — Upsert/Remove dựng lại cây ⇒ trả focus + preedit cho ô TextField đang focus.
+    restoreFieldFocus();
+    fieldFocus.rendering = false;
 
     const treeEl = $('tree');
     if (treeEl) {
@@ -823,6 +1047,8 @@
         }
         seq = ev.seq;
         nodes.set(ev.node.id, ev.node);
+        // **KT-880b** — Upsert xác nhận giá trị node: bỏ bản nháp lạc quan của TextField.
+        if (fieldDraft.has(ev.node.id)) fieldDraft.delete(ev.node.id);
       } else if (ev.kind === 'Remove') {
         if (seq && ev.seq !== seq + 1) {
           log(`Hở seq (${seq}→${ev.seq}), xin đồng bộ lại`);
@@ -840,6 +1066,11 @@
         const why = reasonText(ev.reason);
         log(`Từ chối action#${ev.action_id}: ${why}`);
         onRejectedAction(ev.action_id);
+        // **KT-880b** — SetValue của TextField bị từ chối ⇒ bỏ bản nháp, hiển thị lại giá trị node.
+        if (fieldFocus.node !== null) {
+          fieldDraft.delete(fieldFocus.node);
+          syncFieldDisplay();
+        }
         setRunError(`Bị từ chối: ${why} — giữ nguyên lệnh để thử lại`);
         // **KT-822** — lỗi File Manager guest (vd. `write` vượt `MAX_LINE` 64 byte) hiện rõ.
         setGuestError(`Bị từ chối: ${why}`);
@@ -851,6 +1082,11 @@
         // Ack không đổi cây; render toàn bộ mỗi Ack (heartbeat 5 s) phá focus nút đang bấm.
         onAckAction(ev.action_id);
         setGuestError('');
+        return;
+      } else if (ev.kind === 'Input') {
+        // **KT-880b** — preedit/commit/replace của IME guest: cập nhật DOM tại chỗ, không dựng
+        // lại cây (không cướp focus). Commit/PassThrough ghi node qua SetValue (Upsert mới render).
+        handleInputEvent(ev.input);
         return;
       }
       render();

@@ -10,7 +10,10 @@
 //! endpoint WS do host tĩnh cấp (`window.VIFAST_ENDPOINT`) thay `location.host`, 2 tab cùng
 //! cây/seq, reconnect `Attach{last_seq}`, không Local, và dev fallback vẫn dùng `location.host`.
 //! (N) KT-883 — cây fixture dùng chung Web/Native `test/fixtures/kt883-tree.tsv` (4 Window, mọi Role,
-//! action generic). Kèm khoá tĩnh a11y và khoá tĩnh renderer generic (không dò nhãn cửa sổ) trên `index.html`/`app.js`.
+//! action generic). (O) KT-880b — TextField trong cây do IME guest compose: keydown thô →
+//! `Action::Input(RawKey)` (+ Alt+I `ToggleIme`), Preedit/PreeditClear/Commit/PassThrough hiển thị/ghi
+//! node qua `SetValue`, không double-compose; chrome ngoài cây (`#token`) vẫn do trình duyệt compose.
+//! Kèm khoá tĩnh a11y và khoá tĩnh renderer generic (không dò nhãn cửa sổ) trên `index.html`/`app.js`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,8 +37,8 @@ fn web_app_harness_node() {
         "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("webapp-ok A B C D E F G H I J K L M N"),
-        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L/M/N, thấy: {stdout}"
+        stdout.contains("webapp-ok A B C D E F G H I J K L M N O"),
+        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L/M/N/O, thấy: {stdout}"
     );
 }
 
@@ -231,5 +234,34 @@ fn web_index_co_a11y_toi_thieu() {
     assert!(
         !app_js.contains("role=local") && !html.contains("value=\"local"),
         "Web không được có role=local (Local chỉ native trong guest)"
+    );
+    // **`KT-880b`** — Web boundary: ô TextField trong cây tắt compose trình duyệt (readOnly +
+    // inputmode=none + handler composition chặn + keydown thô → Action::Input); chrome ngoài cây
+    // (`#token`) không bị đụng (`readOnly` chỉ gán trong renderTextField).
+    for needle in [
+        "input.readOnly = true",
+        "input.setAttribute('inputmode', 'none')",
+        "input.setAttribute('data-ime', 'guest')",
+        "input.oncompositionstart",
+        "input.onbeforeinput",
+        "input.onkeydown",
+        "kind: 'Input'",
+        "kind: 'RawKey'",
+        "kind: 'ToggleIme'",
+        "kind: 'Blur'",
+        "handleInputEvent",
+    ] {
+        assert!(
+            app_js.contains(needle),
+            "app.js thiếu Web boundary KT-880b: {needle}"
+        );
+    }
+    assert!(
+        !app_js.contains("tokenInput.readOnly") && !html.contains("readonly"),
+        "chrome ngoài cây (#token) không được tắt compose"
+    );
+    assert!(
+        app_js.contains("kind: 'Focus'"),
+        "Web phải gửi Focus/Input tới guest gateway"
     );
 }

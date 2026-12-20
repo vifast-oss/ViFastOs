@@ -1,0 +1,7 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-ui-proto)
+   Compiling vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-virtio)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-gateway-core)
+   Compiling vifast-gateway-hosted v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-gateway-hosted)
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt880b/tools/vifast-uigw)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.87s
+RC=0

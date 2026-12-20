@@ -1,0 +1,20 @@
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt880b/lib/vifast-gateway-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.74s
+     Running tests/input_ime.rs (target-task/kt880b-host/debug/build/vifast-gateway-core/13d31c78c2e8da50/out/input_ime-13d31c78c2e8da50)
+
+running 11 tests
+test hang_doi_co_bien_va_loi_co_ten_co_dem ... ok
+test preedit_commit_mot_lan_khong_vao_cay_seq_audit ... ok
+test password_url_number_khong_compose ... ok
+test raw_key_can_lease_va_state_rieng_tung_client ... ok
+test blur_va_toggle_off_huy_preedit ... ok
+test surrounding_va_replace_hop_dong ... ok
+test focus_mat_va_node_xoa_huy_preedit_khong_commit ... ok
+test khong_co_engine_van_go_duoc_va_ime_tat_khong_goi_engine ... ok
+test focus_tao_session_va_field_kind_tu_gateway ... ok
+test preedit_tu_dong_chot_o_bien_va_khong_mat_phim ... ok
+test burst_200_pass_through_khong_mat_va_keycode_la ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+RC=0
