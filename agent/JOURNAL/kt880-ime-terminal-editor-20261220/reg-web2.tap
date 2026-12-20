@@ -1,0 +1,24 @@
+# guest-direct-web.sh: ảnh=/Users/mps/dvchd/wt-kt880/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 identity=unknown (không có /Users/mps/dvchd/wt-kt880/kernel/target/kt859-build-identity.txt)
+# guest-direct-web.sh: image_sha256_16=869dccad044f7583 uigw=/Users/mps/dvchd/wt-kt880/target/debug/vifast-uigw
+# guest-direct-web.sh: hostfwd 127.0.0.1:63903 → guest:8080; host tĩnh http://127.0.0.1:63904/ (không relay)
+TAP version 13
+# guest-direct-web.sh: QEMU pid=28736 pgid=28736
+# guest-direct-web.sh: boot desktop + ws:8080 + shell> OK
+# guest-direct-web.sh: token Agent(2) mint qua Local (độ dài 68 B; không in token)
+ok 1 - static-config-guest-direct
+# check 1: host tĩnh: / + /config.js (ws=ws://127.0.0.1:63903/ws) + /app.js OK; /ws,/audit,/health ⇒ 404; không relay
+ok 2 - two-tabs-same-tree-same-seq
+# check 2: 2 tab WS guest-direct (client=3/4) cùng cây/seq=32; Lease Agent(2) tới cả 2; Upsert broadcast, Ack chỉ tới chủ
+ok 3 - static-host-off-ws-direct-still-alive
+# check 3: host tĩnh đã tắt; WS A/B vẫn sống, Invoke open ⇒ Upsert tới 2 tab (seq=35) — host không nằm trên luồng dữ liệu
+ok 4 - reconnect-delta-no-lease-drift
+# check 4: B cũ client=4 đóng; A Upsert trong lúc vắng (seq 35→38); B2 client=5 Attach{last_seq=35} ⇒ delta không Snapshot, cùng cây (seq=41); lease A giữ nguyên
+ok 5 - confirm-local-only
+# check 5: Agent delete ⇒ NeedsConfirmation ticket=1; Agent Confirm ⇒ Forbidden; không Remove, hello.txt còn, không ConfirmRequest tới Web
+ok 6 - legacy-query-and-no-token-403
+# check 6: 6 ca query/legacy/thiếu-token/scheme-sai ⇒ 403 không Accept (Local/token chỉ native+subprotocol)
+ok 7 - launcher-product-scan
+ok 8 - image-no-static-web-embedded
+# guest-direct-web.sh: log=/tmp/reg-web2/ws-direct-web.log static=/tmp/reg-web2/static.log driver=/tmp/reg-web2/driver.out
+1..8
+# guest-direct-web.sh: 8/8 phép kiểm xanh

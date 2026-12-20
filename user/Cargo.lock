@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "arrayvec"
+version = "0.7.8"
+
+[[package]]
+name = "vfk-core"
+version = "0.1.3"
+dependencies = [
+ "arrayvec",
+ "vi-syllable",
+]
+
+[[package]]
+name = "vi-syllable"
+version = "0.1.3"
+
+[[package]]
 name = "vifast-abi"
 version = "0.1.0"
 
@@ -188,6 +204,7 @@ version = "0.1.0"
 name = "vifast-uigw-guest"
 version = "0.1.0"
 dependencies = [
+ "vfk-core",
  "vifast-gateway-core",
  "vifast-net",
  "vifast-termsrv",

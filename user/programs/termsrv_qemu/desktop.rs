@@ -283,6 +283,8 @@ impl Desktop {
             resize_markers: Vec::new(),
             proc_next_tick: 0,
             proc_pending: false,
+            // **`KT-880`** — IME native khởi động Off (không đổi hành vi ảnh khi không toggle).
+            ime: desktop_ime::ImeState::new(),
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -629,8 +631,21 @@ impl Desktop {
         } else {
             None
         };
+        // **`KT-880`** — status bar hiển thị mode/preedit IME Terminal (Editor hiển thị preedit
+        // ngay trong buffer; preedit không bao giờ vào cây/`seq`/audit).
+        let ime_field = self.ime_field_kind();
+        let ime_preedit = if self.gw.editor_open() {
+            ""
+        } else {
+            self.ime.service.preedit()
+        };
+        let ime_view = ImeView {
+            mode: self.ime.service.mode(),
+            field_kind: ime_field,
+            preedit: ime_preedit,
+        };
         let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
-        render_desktop_static(
+        render_desktop_static_with_ime(
             screen,
             FB_WIDTH as usize,
             FB_HEIGHT as usize,
@@ -639,6 +654,8 @@ impl Desktop {
             "ViFastOS Desktop",
             &self.ui,
             editor.as_ref(),
+            None,
+            Some(&ime_view),
         )
         .map_err(|_| ())?;
         self.gpu_dma.sync_for_device(FB_OFFSET, FB_BYTES);

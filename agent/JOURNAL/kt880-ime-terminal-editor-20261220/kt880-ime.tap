@@ -1,0 +1,25 @@
+TAP version 13
+# kt880-ime.sh: image=/Users/mps/dvchd/wt-kt880/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 logdir=/tmp/kt880-ime-run4
+ok 1 boot product-desktop,app-rig desktop=1; ready heap=12688/65536 < 57344/65536
+ok 2 Alt+I bật Telex (marker ime: mode=telex)
+ok 3 Terminal Telex: preedit hiển thị ('tiếng'=7 B, 'Việt'=6 B, chỉ len)
+ok 4 Terminal Telex: chốt đúng 'tiếng' + 'Việt' (commit len=7/6)
+ok 5 Terminal Telex: shell thật nhận 'echo tiếng Việt' và in kết quả
+ok 6 raw key 'tieengs' KHÔNG xuất hiện trong serial (preedit không lọt ra log/shell)
+ok 7 Terminal VNI: 'tie61ng'/'Vie65t' chốt tiếng/Việt (commit len=7/6 lần 2)
+ok 8 Alt+I chuyển Telex → VNI (marker ime: mode=vni)
+ok 9 raw key VNI ('tie61ng'/'Vie65t') không có trong serial
+ok 10 Alt+I từ VNI về Off (marker ime: mode=off)
+ok 11 tắt toggle: gõ ASCII 'echo ascii' chạy shell, không thêm preedit/commit
+ok 12 Terminal sửa từ: 'tieengss' + Backspace ⇒ 'tiếng' (shell echo đúng, không thừa s)
+ok 13 heap bounded: 5 chu kỳ compose+Backspace, heap preedit đầu=cuối (25320/65536 = 25320/65536)
+ok 14 Editor Telex: 'tieengss'+Backspace+Space+'Vieejt'+Enter ⇒ lưu len=30 rồi đóng (15 gốc + 7 + 1 + 6 + newline)
+ok 15 Editor VNI: 'tie61ng'+Space+'Vie65t'+Enter ⇒ lưu len=45 rồi đóng (cộng thêm 7+1+6+newline)
+ok 16 gating: field None (focus Files) + mode VNI ⇒ không preedit/commit (Password/URL/Number ở host test)
+ok 17 Editor lưu đĩa đúng từng byte: 'ViFast desktop\ntiếng Việt\ntiếng Việt\n'
+ok 18 marker IME chỉ có len/seq/audit/heap (không nội dung); mọi lời gọi IME có dseq=0 daudit=0 (preedit không vào cây/seq/audit) (OK lines=158 groups=15 dseq0=1 daudit0=1)
+ok 19 audit.log không chứa raw key/preedit/nội dung ('tieengs'/'tie61ng'/'tiếng'/'Việt' vắng)
+ok 20 0 PANIC + 0 u-mode fault trên log (panic=0 fault=0)
+# kt880-ime.sh: elf=/Users/mps/dvchd/wt-kt880/kernel/target/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/5f074c754e64da81/out/termsrv_desktop.elf size=410120 sha256=2594d13c910bfed04508f1b66b0d3999782883dc2eccfb9e752a1f746faea395 pt_load_pages=118 used=126/160
+ok 21 KT-880 ratchet M3: termsrv_desktop.elf = 126/160 (PT_LOAD=118 + 7 stack + 1 IPC ≤ 140)
+# kt880-ime.sh: checks=21 fails=0 logdir=/tmp/kt880-ime-run4

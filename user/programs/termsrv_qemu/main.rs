@@ -124,8 +124,9 @@ use alloc::vec::Vec;
 use vifast_gpusrv::dev as gdev;
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::render::{
-    fill_window_counts, hit_test, render_desktop_static, ui_key_from_bytes, ConfirmState,
-    DesktopState, EditorPane, NodeView, UiAction, UiHit, UiKey, MAX_WINDOWS,
+    fill_window_counts, hit_test, render_desktop_static, render_desktop_static_with_ime,
+    ui_key_from_bytes, ConfirmState, DesktopState, EditorPane, ImeView, NodeView, UiAction, UiHit,
+    UiKey, MAX_WINDOWS,
 };
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::term::{Term, EMPTY as TERM_EMPTY};
@@ -570,6 +571,8 @@ struct Desktop {
     proc_next_tick: u64,
     /// Đã gửi `PS_REQ_TERM` và đang chờ `PS_REPLY` trên [`PROC_REPLY_SLOT`].
     proc_pending: bool,
+    /// **`KT-880`** — IME native Terminal/Editor (Telex/VNI, preedit/commit, gating field).
+    ime: desktop_ime::ImeState,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -627,6 +630,8 @@ fn open_tablet(
 mod app_selftest;
 #[cfg(desktop_gpu)]
 mod desktop;
+#[cfg(desktop_gpu)]
+mod desktop_ime;
 #[cfg(desktop_gpu)]
 mod desktop_pair;
 #[cfg(desktop_gpu)]
@@ -729,6 +734,11 @@ fn rt_main() -> ! {
     let mut end_logged = false;
     let mut put_logged = false;
     let mut turns = 0u64;
+    // **`KT-880`** — chống nhiễu serial khi có hoạt động bàn phím/terminal: marker `idle tick`
+    // chỉ in khi `input_bytes` không đổi kể từ cửa sổ trước (đúng nghĩa idle; `dm18-idle.sh`
+    // không gửi input nên vẫn thấy marker; `desktop-sync.sh` check 15 gửi `echo hNN` liên tục
+    // nên không còn chen giữa dòng echo của shell — race hạ tầng quan sát được 2026-12-20).
+    let mut idle_input_bytes = input_bytes;
     // **`KT-858`** (`DM-18c`) — bộ đếm chẩn đoán idle (0 cấp phát): số lần gọi `poll_gateway`,
     // số lần `RecvTimeout` hết hạn, mốc cửa sổ báo cáo kế. Marker `# term: idle` mỗi 100 tick
     // (10 s) để harness `dm18-idle.sh` đo trực tiếp thay vì suy từ ring trace.
@@ -823,7 +833,7 @@ fn rt_main() -> ! {
             // **`KT-858`** — cửa sổ chẩn đoán idle 10 s: in delta polls/get/recv_timeouts/turns.
             // Không đổi đường phục vụ; chỉ thêm một dòng marker mỗi 10 s (harness `dm18-idle.sh`).
             if last_tick > 0 && last_tick >= idle_next_tick {
-                if idle_next_tick != 0 {
+                if idle_next_tick != 0 && input_bytes == idle_input_bytes {
                     let (pt, pp, pg, pto, ptr) = idle_prev;
                     term_line!(
                         "idle tick={} ticks={} polls={} get_reqs={} recv_timeouts={} turns={}",
@@ -837,6 +847,7 @@ fn rt_main() -> ! {
                 }
                 idle_next_tick = last_tick + IDLE_REPORT_TICKS;
                 idle_prev = (last_tick, polls, gets, recv_timeouts, turns);
+                idle_input_bytes = input_bytes;
             }
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {

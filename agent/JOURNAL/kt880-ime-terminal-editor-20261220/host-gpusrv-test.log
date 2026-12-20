@@ -1,0 +1,105 @@
+   Compiling vifast-gpusrv v0.1.0 (/Users/mps/dvchd/wt-kt880/user/gpusrv)
+    Finished `test` profile [optimized] target(s) in 2.25s
+     Running unittests src/lib.rs (user/target/debug/build/vifast-gpusrv/fc1d02863ae3b097/out/vifast_gpusrv-fc1d02863ae3b097)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/gpu.rs (user/target/debug/build/vifast-gpusrv/621dfbbc671af4a4/out/gpu-621dfbbc671af4a4)
+
+running 17 tests
+test create_2d_nhan_resp_ok_nodata_va_ma_hoa_dung ... ok
+test destroy_gui_lui_scanout_detach_va_unref ... ok
+test display_info_lech_mode_chi_canh_bao_va_van_chay ... ok
+test dma_khong_du_2mib_hoac_het_manh_tra_no_memory ... ok
+test err_unspec_cuong_buc_loi_dong ... ok
+test flush_rect_bien ... ok
+test hang_so_hop_dong_phan_cung ... ok
+test init_va_display_info_640x480 ... ok
+test bind_bar_dich_bao_cao_ve_goc_khung ... ok
+test poll_co_tran_thiet_bi_khong_tra_loi_thi_timeout ... ok
+test open_ecam_claim_va_retype_dung_thu_tu_va_tham_so ... ok
+test report_tu_choi_thiet_bi_thieu_capability_virtio ... ok
+test reserve_va_attach_optional ... ok
+test sau_lenh_2d_ma_hoa_dung_va_attach_19_manh_64k ... ok
+test device_id_sai_hoac_class_sai_tra_not_found ... ok
+test tim_thiet_bi_theo_ids_va_class_khong_hardcode_bdf ... ok
+test find_rng_la_tin_hieu_kich_ban_cua_ca_ui ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/render.rs (user/target/debug/build/vifast-gpusrv/95603061a9ec44a2/out/render-95603061a9ec44a2)
+
+running 30 tests
+test kt830_focus_change_dirty_rects_are_panel_sized ... ok
+test kt830_key_bytes_and_state_machine ... ok
+test kt840_hit_test_panels_items_and_confirm ... ok
+test bad_stride_is_rejected ... ok
+test empty_and_windowless_trees_draw_nothing ... ok
+test kt830_panels_disjoint_inside_and_all_drawn ... ok
+test kt842_editor_hit_test_panel_only_and_confirm_still_modal ... ok
+test kt830_confirm_open_accept_and_dialog_pixels ... ok
+test kt842_key_bytes_for_editor_shortcuts ... ok
+test demo_tree_draws_window_terminal_and_list ... ok
+test kt840_static_pointer_draws_crosshair_only_when_set ... ok
+test kt883_four_windows_counts_and_state_cycle_generic ... ok
+test kt883_renderer_has_no_hardcoded_panel_names ... ok
+test kt883_editor_target_window_by_actions_not_name ... ok
+test kt883_fourth_window_is_drawn_generic ... ok
+test kt883_text_field_advance_24_and_hit_after_field ... ok
+test kt883_shared_web_native_fixture_renders_generic_tree ... ok
+test kt883_window_rect_generic_layouts_disjoint_inside ... ok
+test kt883_single_window_has_no_placeholder_panels ... ok
+test kt883_static_view_matches_reference_four_windows_and_field ... ok
+test kt840_static_matches_reference_big_tree_and_map_view ... ok
+test label_lands_in_expected_cell ... ok
+test list_con_khong_tran_ra_ngoai_cua_so ... ok
+test nhan_window_dai_van_hien_trong_cua_so ... ok
+test out_of_bounds_text_is_clipped_not_panic ... ok
+test kt883_text_field_button_group_render_by_role ... ok
+test kt842_editor_static_matches_reference_and_draws_content ... ok
+test tieng_viet_va_cjk_ve_du_dau_trong_guest ... ok
+test kt840_static_matches_reference_for_demo_states ... ok
+test kt883_text_field_view_focus_preedit_selection_password ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/term.rs (user/target/debug/build/vifast-gpusrv/c6d5811d02da0b14/out/term-c6d5811d02da0b14)
+
+running 26 tests
+test byte_dieu_khien_bi_bo_qua_co_dem ... ok
+test cr_ghi_de_tu_dau_dong ... ok
+test dirty_ghi_dong_dau_chi_danh_dau_hang_0 ... ok
+test dirty_cuon_man_hinh_danh_dau_toan_bo ... ok
+test dirty_moi_tao_la_toan_vung_chu_rong_tay_la_none ... ok
+test dirty_xuong_dong_danh_dau_ca_hai_hang_ke ... ok
+test dong_toi_da_bang_so_cot ... ok
+test font_phu_ascii_in_duoc ... ok
+test hinh_hoc_luoi_phu_dung_vung_chu_framebuffer ... ok
+test ink_tang_theo_ky_tu ... ok
+test ma_o_tieng_viet_va_utf8_cho_cung_mot_o ... ok
+test man_hinh_chua_day_thi_khong_cuon ... ok
+test mau_nen_va_mau_chu_dung_hang_so_mot_nguon ... ok
+test newline_cr_va_backspace ... ok
+test puts_tieng_viet_ascii_khong_bi_bo_qua ... ok
+test render_rect_tu_choi_khung_hep ... ok
+test scrollback_doc_lai_duoc_dong_cu ... ok
+test render_tu_choi_khung_hep_va_stride_sai ... ok
+test con_tro_khong_lam_lech_so_pixel ... ok
+test render_rect_sau_ghi_them_khop_render_toan_khung ... ok
+test tran_man_hinh_thi_cuon_dung_so_dong ... ok
+test vong_scrollback_ghi_de_dong_cu_nhat ... ok
+test write_tra_so_byte_va_puts_tien_con_tro ... ok
+test render_lap_lai_cho_cung_ket_qua ... ok
+test render_to_mau_va_so_pixel_khop_mo_hinh ... ok
+test terminal_rong_chi_co_con_tro ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vifast_gpusrv
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

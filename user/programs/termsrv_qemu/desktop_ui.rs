@@ -168,6 +168,8 @@ impl Desktop {
     }
 
     fn editor_open_selected(&mut self) {
+        // **`KT-880`** — mở Editor (đổi field) ⇒ huỷ preedit cũ trước khi đổi đích.
+        self.ime_cancel();
         let files_sel = self
             .files_panel()
             .and_then(|p| self.ui.selected.get(p).copied())
@@ -247,6 +249,8 @@ impl Desktop {
         }
         match bytes {
             [0x1b] => {
+                // **`KT-880`** — đóng Editor khi còn preedit ⇒ gỡ preedit khỏi buffer trước.
+                self.ime_cancel();
                 self.gw.editor_close();
                 // **`KT-849`** — vẽ thưa, không chặn đường phím.
                 self.mark_render_dirty();
@@ -290,6 +294,8 @@ impl Desktop {
     /// **`KT-840`** — ghi log + thi hành một `UiAction` local (phím UI và click chuột dùng
     /// chung một đường: chọn/confirm File đi qua gateway, audit/Upsert thống nhất).
     fn apply_ui_action(&mut self, action: UiAction) {
+        // **`KT-880`** — đổi focus/cửa sổ/modal ⇒ huỷ preedit IME (không commit).
+        self.ime_cancel();
         // **`KT-849`** — vẽ khung trước marker `desktop: <event> …` mà harness chờ.
         self.render_now();
         let (event, panel, index) = action.log_fields();
@@ -339,6 +345,11 @@ impl Desktop {
                     self.files_poll_defer = true;
                     // **`KT-849`** — hoạt động bàn phím đẩy lùi vẽ khung thưa.
                     self.render_activity = true;
+                    // **`KT-880`** — IME native nhận phím thô TRƯỚC khi `TermIn` chuyển ASCII:
+                    // phím compose/preedit/Backspace preedit/Alt+I bị nuốt; còn lại đi tiếp.
+                    if self.ime_handle_event(event, srv, input_bytes) {
+                        continue;
+                    }
                     let _ = self.term_in.feed(event);
                     let mut buf = [0u8; 16];
                     let status = self.term_in.get(buf.len(), &mut buf);

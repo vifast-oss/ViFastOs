@@ -30,6 +30,10 @@ pub const KT742_WATCH: &[&str] = &[
     "../../user/programs/termsrv_qemu/termsrv_rng.rs",
     "../../user/programs/termsrv_qemu/desktop_ws.rs",
     "../../user/programs/termsrv_qemu/desktop_ui.rs",
+    // **`KT-880`** — IME native Terminal/Editor (service + nối desktop); thiếu watch ⇒ sửa
+    // `desktop_ime.rs`/`uigw/src/ime.rs` không dựng lại `termsrv_desktop.elf`.
+    "../../user/programs/termsrv_qemu/desktop_ime.rs",
+    "../../user/uigw/src/ime.rs",
     // **`KT-870`** — app bridge trong guest (`app_selftest.rs`) + codec/authority app (`appbr.rs`,
     // `app.rs`); thiếu watch ⇒ sửa các tệp này không dựng lại `termsrv_desktop.elf`.
     "../../user/programs/termsrv_qemu/app_selftest.rs",
@@ -162,10 +166,40 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
     let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
 
+    // **`KT-880`** — engine ViFastKey vendored (`vfk-core` + `vi-syllable` + `arrayvec`) link
+    // **luôn** vào `termsrv_desktop.elf`: IME native Terminal/Editor dùng chung đường này với
+    // rig đo `vfk-probe` (feature `vfk-probe` chỉ thêm `vfk_probe.rs`, không nhân đôi engine).
+    // Rlib engine đứng đầu bảng để `vifast_uigw_guest` (module `ime`) có `--extern vfk_core`.
+    let probe = cargo::feature("VFK_PROBE");
+    let vk_remap = format!(
+        "--remap-path-prefix={}=vk",
+        dir.join("../../lib/vifastkey").display()
+    );
+    let av_remap = format!(
+        "--remap-path-prefix={}=av",
+        dir.join("../../vendor/arrayvec").display()
+    );
+    let mut engine_flags: Vec<&str> = empty_small.clone();
+    engine_flags.push(&vk_remap);
+    engine_flags.push(&av_remap);
     let libs = user::rlibs(
         dir,
         crate::TARGET,
         &[
+            // 0..2: engine ViFastKey vendored (thứ tự phụ thuộc arrayvec → vi-syllable → vfk-core).
+            Rlib::new("arrayvec", "../../vendor/arrayvec/src/lib.rs", &[]).with(&engine_flags),
+            Rlib::new(
+                "vi_syllable",
+                "../../lib/vifastkey/vi-syllable/src/lib.rs",
+                &[],
+            )
+            .with(&engine_flags),
+            Rlib::new(
+                "vfk_core",
+                "../../lib/vifastkey/vfk-core/src/lib.rs",
+                &[("arrayvec", 0), ("vi_syllable", 1)],
+            )
+            .with(&engine_flags),
             Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
                 .with(&rt_alloc_heap64_small),
             Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
@@ -175,16 +209,16 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
             Rlib::new(
                 "vifast_virtio_u",
                 "../../user/virtio-u/src/lib.rs",
-                &[("vifast_user_abi", 0), ("vifast_virtio", 3)],
+                &[("vifast_user_abi", 3), ("vifast_virtio", 6)],
             )
             .with(&virtio_u_small),
             Rlib::new(
                 "vifast_pcidrv",
                 "../../user/pcidrv/lib.rs",
                 &[
-                    ("vifast_user_abi", 0),
-                    ("vifast_abi", 1),
-                    ("vifast_virtio", 3),
+                    ("vifast_user_abi", 3),
+                    ("vifast_abi", 4),
+                    ("vifast_virtio", 6),
                 ],
             )
             .with(&mmio_small),
@@ -196,12 +230,12 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 "vifast_rngsrv",
                 "../../user/rngsrv/src/lib.rs",
                 &[
-                    ("vifast_user_abi", 0),
-                    ("vifast_abi", 1),
-                    ("vifast_idl", 2),
-                    ("vifast_virtio", 3),
-                    ("vifast_virtio_u", 4),
-                    ("vifast_pcidrv", 5),
+                    ("vifast_user_abi", 3),
+                    ("vifast_abi", 4),
+                    ("vifast_idl", 5),
+                    ("vifast_virtio", 6),
+                    ("vifast_virtio_u", 7),
+                    ("vifast_pcidrv", 8),
                 ],
             )
             .with(&rt_alloc_small),
@@ -209,12 +243,12 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 "vifast_inputsrv",
                 "../../user/inputsrv/src/lib.rs",
                 &[
-                    ("vifast_user_abi", 0),
-                    ("vifast_abi", 1),
-                    ("vifast_idl", 2),
-                    ("vifast_virtio", 3),
-                    ("vifast_virtio_u", 4),
-                    ("vifast_pcidrv", 5),
+                    ("vifast_user_abi", 3),
+                    ("vifast_abi", 4),
+                    ("vifast_idl", 5),
+                    ("vifast_virtio", 6),
+                    ("vifast_virtio_u", 7),
+                    ("vifast_pcidrv", 8),
                 ],
             )
             .with(&rt_alloc_small),
@@ -228,32 +262,32 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 "vifast_gpusrv",
                 "../../user/gpusrv/src/lib.rs",
                 &[
-                    ("vifast_user_abi", 0),
-                    ("vifast_abi", 1),
-                    ("vifast_virtio", 3),
-                    ("vifast_virtio_u", 4),
-                    ("vifast_pcidrv", 5),
-                    ("vifast_ui_proto", 8),
+                    ("vifast_user_abi", 3),
+                    ("vifast_abi", 4),
+                    ("vifast_virtio", 6),
+                    ("vifast_virtio_u", 7),
+                    ("vifast_pcidrv", 8),
+                    ("vifast_ui_proto", 11),
                 ],
             )
             .with(&rt_alloc_small),
             Rlib::new(
                 "vifast_rt",
                 "../../user/rt/lib.rs",
-                &[("vifast_user_abi", 0)],
+                &[("vifast_user_abi", 3)],
             )
             .with(&rt_alloc_small),
             Rlib::new(
                 "vifast_termsrv",
                 "../../user/termsrv/src/lib.rs",
-                &[("vifast_idl", 2)],
+                &[("vifast_idl", 5)],
             )
             .with(&empty_small),
             Rlib::new("vifast_ring", "../../lib/vifast-ring/src/lib.rs", &[]).with(&empty_small),
             Rlib::new(
                 "vifast_gateway_core",
                 "../../lib/vifast-gateway-core/src/lib.rs",
-                &[("vifast_ui_proto", 8)],
+                &[("vifast_ui_proto", 11)],
             )
             .with(&empty_small),
             // **`KT-846b`** — codec WS RFC 6455 `no_std` cho WS server trong guest
@@ -263,75 +297,37 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 "vifast_uigw_guest",
                 "../../user/uigw/src/lib.rs",
                 &[
-                    ("vifast_ui_proto", 8),
-                    ("vifast_termsrv", 11),
-                    ("vifast_gateway_core", 13),
-                    ("vifast_net", 14),
+                    ("vifast_ui_proto", 11),
+                    ("vifast_termsrv", 14),
+                    ("vifast_gateway_core", 16),
+                    ("vifast_net", 17),
+                    // **`KT-880`** — IME service native dùng engine vendored.
+                    ("vfk_core", 2),
                 ],
             )
             .with(&rt_alloc_heap64_small),
         ],
     );
-    // **`KT-889`** — rig đo engine ViFastKey trong `termsrv_desktop.elf`: chỉ khi feature
-    // `vfk-probe`. Rlib engine + `arrayvec` (nguồn vendor trong repo) + `--cfg vfk_probe`;
-    // ảnh `product-desktop` không bật ⇒ danh sách rlib/set/cờ y hệt trước, ELF 0 byte đổi.
-    let probe = cargo::feature("VFK_PROBE");
-    let vk_remap = format!(
-        "--remap-path-prefix={}=vk",
-        dir.join("../../lib/vifastkey").display()
-    );
-    let av_remap = format!(
-        "--remap-path-prefix={}=av",
-        dir.join("../../vendor/arrayvec").display()
-    );
-    let mut engine_flags: Vec<&str> = empty_small.clone();
-    engine_flags.push(&vk_remap);
-    engine_flags.push(&av_remap);
-    let probe_libs = if probe {
-        user::rlibs(
-            dir,
-            crate::TARGET,
-            &[
-                Rlib::new("arrayvec", "../../vendor/arrayvec/src/lib.rs", &[]).with(&engine_flags),
-                Rlib::new(
-                    "vi_syllable",
-                    "../../lib/vifastkey/vi-syllable/src/lib.rs",
-                    &[],
-                )
-                .with(&engine_flags),
-                Rlib::new(
-                    "vfk_core",
-                    "../../lib/vifastkey/vfk-core/src/lib.rs",
-                    &[("arrayvec", 0), ("vi_syllable", 1)],
-                )
-                .with(&engine_flags),
-            ],
-        )
-    } else {
-        Vec::new()
-    };
-    let mut set: Vec<(&str, &Path)> = vec![
-        ("vifast_user_abi", libs[0].as_path()),
-        ("vifast_idl", libs[2].as_path()),
-        ("vifast_virtio", libs[3].as_path()),
-        ("vifast_virtio_u", libs[4].as_path()),
-        ("vifast_pcidrv", libs[5].as_path()),
-        ("vifast_rngsrv", libs[6].as_path()),
-        ("vifast_inputsrv", libs[7].as_path()),
-        ("vifast_ui_proto", libs[8].as_path()),
-        ("vifast_gpusrv", libs[9].as_path()),
-        ("vifast_rt", libs[10].as_path()),
-        ("vifast_termsrv", libs[11].as_path()),
-        ("vifast_ring", libs[12].as_path()),
-        ("vifast_gateway_core", libs[13].as_path()),
-        ("vifast_net", libs[14].as_path()),
-        ("vifast_uigw_guest", libs[15].as_path()),
+    let set: Vec<(&str, &Path)> = vec![
+        ("arrayvec", libs[0].as_path()),
+        ("vi_syllable", libs[1].as_path()),
+        ("vfk_core", libs[2].as_path()),
+        ("vifast_user_abi", libs[3].as_path()),
+        ("vifast_idl", libs[5].as_path()),
+        ("vifast_virtio", libs[6].as_path()),
+        ("vifast_virtio_u", libs[7].as_path()),
+        ("vifast_pcidrv", libs[8].as_path()),
+        ("vifast_rngsrv", libs[9].as_path()),
+        ("vifast_inputsrv", libs[10].as_path()),
+        ("vifast_ui_proto", libs[11].as_path()),
+        ("vifast_gpusrv", libs[12].as_path()),
+        ("vifast_rt", libs[13].as_path()),
+        ("vifast_termsrv", libs[14].as_path()),
+        ("vifast_ring", libs[15].as_path()),
+        ("vifast_gateway_core", libs[16].as_path()),
+        ("vifast_net", libs[17].as_path()),
+        ("vifast_uigw_guest", libs[18].as_path()),
     ];
-    if probe {
-        set.push(("arrayvec", probe_libs[0].as_path()));
-        set.push(("vi_syllable", probe_libs[1].as_path()));
-        set.push(("vfk_core", probe_libs[2].as_path()));
-    }
     let sets: [&[(&str, &Path)]; 1] = [&set];
     let mut args: Vec<&str> = rt_alloc_small.to_vec();
     args.push("--cfg");
@@ -380,6 +376,10 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         format!(
             "--remap-path-prefix={}=tq/desktop_ws.rs",
             term_modules.join("desktop_ws.rs").display()
+        ),
+        format!(
+            "--remap-path-prefix={}=tq/desktop_ime.rs",
+            term_modules.join("desktop_ime.rs").display()
         ),
         format!(
             "--remap-path-prefix={}={}",
