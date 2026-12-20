@@ -1,0 +1,20 @@
+TAP version 13
+# desktop-lease-timeout.sh: source_head=6b471238 image_sha256_16=bd514c6216b381f9 target=/Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared
+# desktop-lease-timeout.sh: relay hub sẵn sàng sau 1 lần thử (retry=0)
+# desktop-lease-timeout.sh: serial tcp:127.0.0.1:61390; relay http://127.0.0.1:61391/ (log serial); guest-ws ws://127.0.0.1:61392/ws (token); log /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/desktop-lease-timeout
+# desktop-lease-timeout.sh: relay flag --serial-log; ảnh /Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64; uigw /Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared/debug/vifast-uigw
+ok 1 - boot-desktop-ready
+# check 1: # product term: desktop gpu=open input=open; # term: desktop=1; # [UIGW] ready heap=12424/65536
+# desktop-lease-timeout.sh: token Agent mint qua Local (độ dài 68 B; không in token)
+# driver: xong 4/4 check (2..5); event log=40
+# check 2: B gửi 13 Heartbeat, nhận 13 Ack tới 14 s; A vẫn giữ lease (đúng TTL)
+ok 2 - b-heartbeat-acked-khong-cat-som
+# check 3: Lease None sau 15331 ms (TTL 15 s, cửa sổ 14.5–18 s); B RequestWrite → Ack + Lease seq=12 holder=Agent
+ok 3 - a-silent-ttl-15-18s-b-nhan-lease
+# check 4: SIGKILL helper giữ lease → Lease None sau 666 ms; B RequestWrite lại thành công
+ok 4 - kill-ws-owner-nha-lease-ngay
+# check 5: stats cuối audit=7 seq=15 heap=26032/65536 (<60000, cap=65536); marker lease agent=2 none=3; không PANIC
+# check 5: qemu_alive=1
+ok 5 - heap-64k-no-panic-marker
+1..5
+# desktop-lease-timeout.sh: 5/5 ca xanh — log: /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/desktop-lease-timeout

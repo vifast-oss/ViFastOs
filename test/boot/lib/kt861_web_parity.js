@@ -5,7 +5,8 @@
 //
 // Kiểm (in `RESULT <id> ok|fail <chi tiết>`; bash in TAP):
 //   1  host-static-guest-direct-no-relay: host tĩnh trả `/`, `/config.js` (mode guest-direct,
-//      wsUrl loopback agent id=2), `/app.js`, `/proto.js`; `/ws`, `/audit`, `/health` ⇒ 404.
+//      wsUrl loopback `/ws` không query; token Agent(2) từ Local qua subprotocol), `/app.js`,
+//      `/proto.js`; `/ws`, `/audit`, `/health` ⇒ 404.
 //   2  two-clients-same-tree-real: 2 Web client (Agent(2), ClientId khác) Attach ⇒ cùng
 //      Snapshot/seq/cây; Window Terminal/Files/Processes; Files có tệp thật đã seed; Processes
 //      có đúng 3 ListItem `pid=… state=<0..=10>` (nguồn `PS_REPLY` thật).
@@ -76,6 +77,7 @@ const SERIAL = args.serial;
 const MONITOR = args.monitor;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const diag = (msg) => console.log('# ' + String(msg).replace(/\r?\n/g, ' '));
+let TOKEN = '';
 
 function matchVal(actual, spec) {
   if (spec === null || typeof spec !== 'object') return actual === spec;
@@ -239,9 +241,13 @@ function applyEvent(st, ev) {
 
 function connectWs(url, timeoutMs) {
   return new Promise((resolve, reject) => {
+    if (!/^ws:\/\/127\.0\.0\.1:\d+\/ws$/.test(url) || !TOKEN) {
+      reject(new Error('connectWs cần ws://127.0.0.1:PORT/ws + token (không query)'));
+      return;
+    }
     let sock;
     try {
-      sock = new WebSocket(url);
+      sock = new WebSocket(url, ['vifast-ui', 'vifast-token.' + TOKEN]);
     } catch (e) {
       reject(e);
       return;
@@ -564,12 +570,14 @@ async function check1() {
   if (config.status !== 200) throw new Error(`GET /config.js status=${config.status}`);
   if (!config.text.includes("mode: 'guest-direct'")) throw new Error('config.js thiếu mode guest-direct');
   const cfg = parseConfig(config.text);
-  if (!/^ws:\/\/127\.0\.0\.1:\d+\/ws\?role=agent&id=2$/.test(cfg.wsUrl)) {
-    throw new Error(`wsUrl phải là loopback guest WS agent:2, nhận ${cfg.wsUrl}`);
+  if (!/^ws:\/\/127\.0\.0\.1:\d+\/ws$/.test(cfg.wsUrl)) {
+    throw new Error(`wsUrl phải là loopback guest WS /ws không query, nhận ${cfg.wsUrl}`);
   }
-  if (cfg.wsUrl.includes('role=local')) throw new Error('wsUrl không được có role=local');
+  if (cfg.wsUrl.includes('?') || cfg.wsUrl.includes('role=') || cfg.wsUrl.includes('token')) {
+    throw new Error('wsUrl không được có query/role/token (token qua subprotocol)');
+  }
   state.cfg = cfg;
-  for (const p of ['/ws?role=agent&id=2', '/audit', '/health']) {
+  for (const p of ['/ws', '/ws?role=agent&id=2', '/audit', '/health']) {
     const r = await httpText(STATIC + p);
     if (r.status !== 404) throw new Error(`host tĩnh GET ${p} phải 404, nhận ${r.status}`);
   }
@@ -1142,6 +1150,15 @@ async function check12() {
 async function main() {
   mon = new Monitor(MONITOR);
   await mon.connect(6000);
+  // **KT-865b** — token Agent(2) thật từ Local pairing (Alt+P); WS gửi qua subprotocol.
+  const from = serialText().length;
+  await mon.sendkey('alt-p', 80);
+  const m = await waitSerial(
+    /# \[LOCAL\] pair mint id=[0-9]+ actor=agent:[0-9]+ profile=[a-z-]+ ttl=[0-9]+ token=(vf1_[0-9a-f]{64})/,
+    { from, timeoutMs: 8000, what: 'dòng # [LOCAL] pair mint (Alt+P Agent)' }
+  );
+  TOKEN = m.match[1];
+  diag(`token Agent(2) mint qua Local (${TOKEN.length} B; không in token)`);
   await runCheck(1, check1);
   await runCheck(2, check2);
   await runCheck(3, check3);

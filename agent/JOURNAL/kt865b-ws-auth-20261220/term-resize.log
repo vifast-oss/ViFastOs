@@ -1,0 +1,30 @@
+TAP version 13
+# term-resize.sh: relay hub sẵn sàng sau 1 lần thử (retry=0)
+# term-resize.sh: serial tcp:127.0.0.1:61322; relay http://127.0.0.1:61324/ (log serial); guest-ws ws://127.0.0.1:61326/ws (token); log /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/term-resize
+# term-resize.sh: relay flag --serial-log; ảnh /Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 (HEAD=6b471238 dirty=39)
+ok 1 - boot-desktop-ready
+# check 1: # product term: desktop gpu=open input=open; # term: desktop=1; # [UIGW] ready heap=11856/65536
+ok 2 - termsrv-core-resize-get_size
+# check 2: # term: core resize=1 get_size=1 bounds=1 default=80x24 ok=1
+# term-resize.sh: token Agent mint qua Local (độ dài 68 B; không in token)
+# Resize#5 0x24 → Rejected(App: InvalidArgument)
+# Resize#6 24x0 → Rejected(App: InvalidArgument)
+# Resize#7 257x24 → Rejected(App: InvalidArgument)
+# Resize#8 80x129 → Rejected(App: InvalidArgument)
+# Resize#9 0x0 → Rejected(App: InvalidArgument)
+# check 3: Terminal#3 size#6=80x24 (mặc định 80x24), seq=2
+ok 3 - snapshot-initial-size-80x24
+# check 4: Resize#2 120x40 không lease → Rejected(NoWriteLease); size vẫn 80x24; 0 marker
+ok 4 - remote-no-lease-resize-rejected
+# check 5: Resize#4 120x40 → Ack + Upsert size=120x40; marker "# [UIGW] term resize cols=120 rows=40 status=0 size=120x40"
+ok 5 - agent-maximize-120x40
+# check 6: biên 0/257/129 → Rejected(App: InvalidArgument), state giữ 120x40; 256x128 + 80x24 → Ack/Upsert/marker
+ok 6 - bounds-invalid-rejected-max-accepted
+# check 7: 120 resize (5 đợt × 24) → Ack đủ; heap 23936 → 23936/65536 (0 tăng); QEMU sống; 0 PANIC
+ok 7 - resize-burst-120-heap-stable
+# check 8: size cuối 80x24; 123 marker term resize (cuối "# [UIGW] term resize cols=80 rows=24 status=0 size=80x24"); stats "# [UIGW] stats audit=9 seq=133 heap=23936/65536"; QEMU pid 81999 sống; 0 PANIC
+ok 8 - final-state-marker-count
+# check 9: panic_count=0 qemu_alive=1 marker_term_resize=123
+ok 9 - no-panic-qemu-alive
+1..9
+# term-resize.sh: 9/9 ca xanh — log: /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/term-resize (ảnh HEAD=6b471238 dirty=39)

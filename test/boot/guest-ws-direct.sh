@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# **`KT-846b`** (U5-3b) — WS server `/ws` **trực tiếp trong guest** qua `socket.vidl`
-# `listen`/`accept` (không qua relay `hub --desktop-relay`): host nối thẳng
-# `ws://127.0.0.1:<HOSTPORT>/ws?role=remote&id=1` / `?role=agent&id=2` vào cổng guest 8080
-# (SLIRP `hostfwd`). Ảnh `product-desktop`; 1 listener + ≤3 WS client = `MAX_SESSIONS=4`.
+# **`KT-846b` (U5-3b) + `KT-865b`** — WS server `/ws` **trực tiếp trong guest** qua `socket.vidl`
+# `listen`/`accept` (không qua relay): host nối thẳng `ws://127.0.0.1:<HOSTPORT>/ws` vào cổng
+# guest 8080 (SLIRP `hostfwd`). **KT-865b**: không query/role; actor/scope từ token Local
+# (`Alt+P` Agent(2), `Alt+O` Remote(3)) gửi qua `Authorization: Bearer` hoặc subprotocol Web
+# `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>`; query/legacy/thiếu token ⇒ 403.
+# Ảnh `product-desktop`; 1 listener + ≤3 WS client = `MAX_SESSIONS=4`.
 #
 # # Phép kiểm (TAP)
 #   1. boot-desktop-ready: `# term: desktop=1` + `# [UIGW] ready heap=…/…` + `shell>`.
 #   2. kernel-ws-net-cap: `# product term: ws net ep=46 reply=47 caps=1` (cap net cho termsrv).
 #   3. ws-listener-up: `# [UIGW] ws listen port=8080 ok=1`.
-#   4. http-role-gate-403-and-101-accept: `role=local`/role lạ/thiếu id/param lạ/path lạ ⇒ 403
-#      không Accept; `/ws?role=remote&id=1`/`role=agent&id=2` ⇒ 101 + `Sec-WebSocket-Accept`
+#   4. http-auth-gate-403-and-101-accept: query (legacy `?role=`/`?id=`/`?token=`), thiếu
+#      token, token giả/scheme sai, header trùng/xung đột, subprotocol lạ/path lạ ⇒ 403 không
+#      Accept; Bearer hợp lệ & subprotocol Web (`echo vifast-ui`) ⇒ 101 + `Sec-WebSocket-Accept`
 #      RFC 6455; `GET /` ⇒ 403 (không có web tĩnh).
-#   5. two-ws-clients-actor-split: 2 WS client đồng thời ⇒ Hello `Remote(1)` vs `Agent(2)`,
-#      ClientId khác; Hello/Ack riêng không lẫn; Attach ⇒ Snapshot.
-#   6. remote-write-forbidden-no-write-lease: Remote(1) RequestWrite ⇒ Forbidden; write ⇒
+#   5. two-ws-clients-actor-split: 2 WS client đồng thời ⇒ Hello `Remote(3)` (token) vs
+#      `Agent(2)` (token), ClientId khác; Hello/Ack riêng không lẫn; Attach ⇒ Snapshot.
+#   6. remote-write-forbidden-no-write-lease: Remote(3) RequestWrite ⇒ Forbidden; write ⇒
 #      NoWriteLease; B không nhận Rejected riêng của A.
 #   7. agent-lease-and-write-upsert: Agent(2) RequestWrite ⇒ Ack+Lease Agent(2) tới cả A/B;
 #      Invoke open ⇒ Upsert tới cả hai, Ack chỉ tới B.

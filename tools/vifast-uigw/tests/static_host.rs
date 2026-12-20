@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **KT-859** — host tĩnh guest-direct (`vifast-uigw static`): chỉ phục vụ `/`, `/app.js`,
-//! `/proto.js`, `/config.js`; **không** `/ws` (kể cả khi có Upgrade), không `/audit`/`/health`,
-//! không state/relay; chỉ bind loopback và từ chối `--ws-url` có `role=local`/non-loopback.
+//! **KT-859/KT-865b** — host tĩnh guest-direct (`vifast-uigw static`): chỉ phục vụ `/`,
+//! `/app.js`, `/proto.js`, `/config.js`; **không** `/ws` (kể cả khi có Upgrade), không
+//! `/audit`/`/health`, không state/relay; chỉ bind loopback và từ chối `--ws-url` có query/
+//! role/token (mọi query), non-loopback hay userinfo.
 //!
 //! Đỏ-trước: trên mã trước KT-859 host là `hub --desktop-relay` — có `/ws` 101 và cache
 //! Hello/Snapshot/lease; test `GET /ws` (Upgrade) đòi 404 sẽ đỏ.
@@ -92,7 +93,7 @@ fn http_get(addr: &str, path: &str, upgrade: bool) -> HttpResponse {
 fn static_chi_phuc_vu_file_tinh_va_config_guest_direct() {
     let port = free_port();
     let addr = format!("127.0.0.1:{port}");
-    let ws_url = "ws://127.0.0.1:18080/ws?role=agent&id=2";
+    let ws_url = "ws://127.0.0.1:18080/ws";
     let _guard = start_static(&addr, ws_url);
 
     let index = http_get(&addr, "/", false);
@@ -102,8 +103,12 @@ fn static_chi_phuc_vu_file_tinh_va_config_guest_direct() {
         index.status
     );
     assert!(
-        index.body.contains("id=\"role-row\""),
-        "index thiếu #role-row"
+        index.body.contains("id=\"token-row\"") && index.body.contains("id=\"token\""),
+        "index thiếu #token/#token-row"
+    );
+    assert!(
+        !index.body.contains("id=\"role\""),
+        "index không còn selector role"
     );
     assert!(
         index.body.contains("<script src=\"/config.js\"></script>"),
@@ -134,7 +139,7 @@ fn static_chi_phuc_vu_file_tinh_va_config_guest_direct() {
     assert!(config.body.contains("mode: 'guest-direct'"));
 
     // Không có `/ws` (kể cả Upgrade): không 101/Accept, host tĩnh không giữ state/relay.
-    let ws = http_get(&addr, "/ws?role=agent&id=2", true);
+    let ws = http_get(&addr, "/ws", true);
     assert!(
         !ws.status.contains("101") && !ws.head.contains("Sec-WebSocket-Accept"),
         "host tĩnh KHÔNG được nâng cấp /ws: status={} head={}",
@@ -142,12 +147,18 @@ fn static_chi_phuc_vu_file_tinh_va_config_guest_direct() {
         ws.head
     );
     assert!(ws.status.contains("404"), "GET /ws phải 404: {}", ws.status);
-    let ws_local = http_get(&addr, "/ws?role=local&id=1", true);
-    assert!(
-        ws_local.status.contains("404"),
-        "GET /ws?role=local phải 404: {}",
-        ws_local.status
-    );
+    for q in [
+        "/ws?role=local&id=1",
+        "/ws?role=agent&id=2",
+        "/ws?token=vf1_x",
+    ] {
+        let wsq = http_get(&addr, q, true);
+        assert!(
+            wsq.status.contains("404"),
+            "GET {q} phải 404 (host tĩnh không có /ws): {}",
+            wsq.status
+        );
+    }
 
     // Không lộ route của hosted/relay dev.
     for p in ["/audit", "/health", "/config", "/index.js"] {
@@ -157,23 +168,22 @@ fn static_chi_phuc_vu_file_tinh_va_config_guest_direct() {
 }
 
 #[test]
-fn static_tu_choi_ws_url_role_local_va_non_loopback() {
-    let out = Command::new(bin())
-        .args([
-            "static",
-            "--bind",
-            "127.0.0.1:0",
-            "--ws-url",
-            "ws://127.0.0.1:18080/ws?role=local&id=1",
-        ])
-        .output()
-        .expect("chạy static với role=local");
-    assert!(!out.status.success(), "role=local phải bị từ chối");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("role=local") || stderr.contains("ws-url"),
-        "stderr phải nêu lý do: {stderr}"
-    );
+fn static_tu_choi_ws_url_query_role_token_va_non_loopback() {
+    for bad in [
+        "ws://127.0.0.1:18080/ws?role=local&id=1",
+        "ws://127.0.0.1:18080/ws?role=agent&id=2",
+        "ws://127.0.0.1:18080/ws?token=vf1_x",
+        "ws://127.0.0.1:18080/ws?",
+        "ws://user:pass@127.0.0.1:18080/ws",
+    ] {
+        let out = Command::new(bin())
+            .args(["static", "--bind", "127.0.0.1:0", "--ws-url", bad])
+            .output()
+            .expect("chạy static với ws-url xấu");
+        assert!(!out.status.success(), "ws-url phải bị từ chối: {bad}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("ws-url"), "stderr phải nêu lý do: {stderr}");
+    }
 
     let out = Command::new(bin())
         .args([
@@ -181,7 +191,7 @@ fn static_tu_choi_ws_url_role_local_va_non_loopback() {
             "--bind",
             "127.0.0.1:0",
             "--ws-url",
-            "ws://0.0.0.0:18080/ws?role=agent&id=2",
+            "ws://0.0.0.0:18080/ws",
         ])
         .output()
         .expect("chạy static với host non-loopback");
@@ -195,7 +205,7 @@ fn static_tu_choi_ws_url_role_local_va_non_loopback() {
             "--bind",
             &format!("0.0.0.0:{port}"),
             "--ws-url",
-            "ws://127.0.0.1:18080/ws?role=agent&id=2",
+            "ws://127.0.0.1:18080/ws",
         ])
         .output()
         .expect("chạy static bind 0.0.0.0");
@@ -218,7 +228,7 @@ fn static_loopback_guard_khong_mo_cong_khac() {
             "--bind",
             &addr,
             "--ws-url",
-            "ws://127.0.0.1:18080/ws?role=remote&id=1",
+            "ws://127.0.0.1:18080/ws",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

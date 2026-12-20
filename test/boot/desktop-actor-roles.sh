@@ -1,37 +1,35 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# **`KT-846a`** — `desktop-actor-roles.sh`: TAP cho tách vai `Remote(id)`/`Agent(id)` ở relay +
-# `Local` console native (ảnh `product-desktop` + `vifast-uigw hub --desktop-relay` +
-# `lib/desktop_actor_roles.js`), 6 checks.
+# **`KT-846a` + `KT-865b`** — `desktop-actor-roles.sh`: TAP cho tách vai `Remote(id)`/`Agent(id)`
+# trong guest WS-direct qua **token Local** + `Local` console native (ảnh `product-desktop` +
+# host WS guest loopback hostfwd; relay hub chỉ giữ serial log, không nhận WS client), 6 checks.
 #
 # # Phạm vi trung thực
 #
-# * **Relay transport (check 2)**: `/ws?role=local`, role lạ, thiếu role/id, id hỏng ⇒
-#   `HTTP/1.1 403 Forbidden` **trước upgrade**, không có `Sec-WebSocket-Accept`; chỉ
-#   `/ws?role=remote|agent&id=N` ⇒ `101 Switching Protocols` + `Sec-WebSocket-Accept` đúng
-#   RFC 6455 §1.3 (key `dGhlIHNhbXBsZSBub25jZQ==` → `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`).
-# * **2 WS client đồng thời (check 3)**: `?role=remote&id=1` và `?role=agent&id=2` cùng Hello/
-#   Snapshot replay + Attach(Ack).
-# * **Local console cướp lease (check 4)**: client mạng giữ lease (guest thấy `Agent(1)`);
-#   phím vật lý `Tab` qua monitor QEMU đi vào `termsrv` ⇒ `FocusChanged{Files}` ⇒
-#   `select_file_node` ⇒ `ensure_local_lease()` ⇒ `Event::Lease` holder `Local` + marker serial
-#   `# [UIGW] lease holder=local`; client mạng `RequestWrite` kế tiếp ⇒ `Rejected(NoWriteLease)`.
-# * **Log transport (check 5)**: relay ghi actor yêu cầu đã parse (`actor=Remote(1)`,
-#   `actor=Agent(2)`) ra stdout (`HUB_OUT`).
-# * **GIỚI HẠN ĐÃ BIẾT — check 6 TAP SKIP**: guest `vifast-uigw-guest` hiện chỉ mở **hai** client
-#   Gateway: `local_client` (native) và **một** `remote_client` `Agent(1)`. Relay đổ mọi frame
-#   binary WS chung một dòng serial và broadcast mọi `Event` cho mọi WS client; client không tự
-#   chọn actor được. Vì vậy 2 WS client `remote&id=1`/`agent&id=2` hiện **chưa** thấy actor
-#   khác nhau (cả hai Hello `Agent(1)`, cũng là điều check 3 ghi trong chi tiết). Tách actor
-#   thật trong guest (WS/multiplex trực tiếp) thuộc `KT-846b` — harness không bịa xanh.
+# * **Auth transport (check 2)**: guest `/ws` không query. Query legacy (`?role=`, `?token=`),
+#   thiếu token, token giả, scheme sai, header trùng/xung đột, subprotocol lạ/path lạ ⇒ 403
+#   **trước upgrade** (không `Sec-WebSocket-Accept`); `Authorization: Bearer <Agent token>` và
+#   `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<Remote token>` ⇒ 101 + Accept RFC 6455,
+#   subprotocol echo `vifast-ui` (key `dGhlIHNhbXBsZSBub25jZQ==` → `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`).
+# * **2 WS client đồng thời (check 3)**: WS A dùng Remote token (subprotocol) ⇒ Hello
+#   Remote(3), WS B dùng Agent token (Bearer) ⇒ Hello Agent(2); ClientId khác; Attach ⇒
+#   Ack + Snapshot từ guest.
+# * **Local console cướp lease (check 4)**: Agent(2) giữ lease; phím vật lý `Tab`/`Down` qua
+#   monitor QEMU vào `termsrv` ⇒ `Local` preempt ⇒ `Event::Lease` holder `Local` + marker serial
+#   `# [UIGW] lease holder=local`; Agent `RequestWrite` kế tiếp ⇒ `Rejected(NoWriteLease)`.
+# * **Serial actor log (check 5)**: marker `# [UIGW] ws hello … actor=agent id=2 …` và
+#   `actor=remote id=3 …` (actor từ token, không query) + `ws reject … reason=bad-query/bad-auth`.
+# * **Scope từ token (check 6)**: Remote(3) `RequestWrite` ⇒ `Forbidden`; Agent(2)
+#   `RequestWrite` khi Local giữ lease ⇒ `NoWriteLease` — actor/scope tách đúng theo token,
+#   không còn SKIP.
 #
 # # Checks
 #  1. boot-desktop-ready
-#  2. relay-role-gate-403-and-101-accept
+#  2. http-auth-gate-403-and-101-accept
 #  3. two-ws-clients-remote-agent-concurrent
 #  4. local-native-preempts-lease
-#  5. relay-logs-requested-actors
-#  6. actor-split-remote-agent-in-guest   (# SKIP: chờ KT-846b)
+#  5. serial-ws-hello-actor-and-reject-markers
+#  6. actor-scope-from-token-remote-forbidden-agent-nolease
 #
 # # Dùng
 #   bash test/boot/desktop-actor-roles.sh
@@ -51,6 +49,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../bin/lib/os-root.sh
 . "$HERE/../../bin/lib/os-root.sh"
 os_root_init "$HERE"
+# shellcheck source=lib/ws_token.sh
+. "$HERE/lib/ws_token.sh"
 V2_ROOT="$OS_SRC"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 TARGET="riscv64gc-unknown-none-elf"
@@ -75,6 +75,7 @@ DRIVER_ERR="$LOGDIR/driver.err"
 DRIVER_TIMEOUT="${KT846A_DRIVER_TIMEOUT:-120}"
 SERIAL_PORT=""
 HTTP_PORT=""
+HOSTPORT=""
 CHECKS=0
 FAILS=0
 QEMU=""
@@ -82,6 +83,8 @@ SBI=""
 PYTHON=""
 NODE=""
 HUB_PID=""
+TOKEN_AGENT=""
+TOKEN_REMOTE=""
 NODE_PID=""
 QEMU_PID=""
 QEMU_PGID=""
@@ -111,11 +114,11 @@ tap_skip() { # <mô tả> <lý do>
 check_desc() {
     case "$1" in
         1) echo "boot-desktop-ready" ;;
-        2) echo "relay-role-gate-403-and-101-accept" ;;
+        2) echo "http-auth-gate-403-and-101-accept" ;;
         3) echo "two-ws-clients-remote-agent-concurrent" ;;
         4) echo "local-native-preempts-lease" ;;
-        5) echo "relay-logs-requested-actors" ;;
-        6) echo "actor-split-remote-agent-in-guest" ;;
+        5) echo "serial-ws-hello-actor-and-reject-markers" ;;
+        6) echo "actor-scope-from-token-remote-forbidden-agent-nolease" ;;
         *) echo "check-$1" ;;
     esac
 }
@@ -309,6 +312,7 @@ boot() {
     seed_disk "$DISK" || die "seed đĩa bằng vifast-fsutil FAIL"
     SERIAL_PORT="$(pick_port)" || die "không cấp được cổng serial"
     HTTP_PORT="$(pick_port)" || die "không cấp được cổng HTTP"
+    HOSTPORT="$(pick_port)" || die "không cấp được cổng hostfwd guest WS"
     # shellcheck source=/dev/null
     . "$HERE/qemu_guard.sh"
     qg_init || die "qemu_guard: không khởi tạo được"
@@ -319,7 +323,8 @@ boot() {
         -kernel "$IMAGE" -cpu rv64 -m 128M -smp 1 -no-reboot \
         -drive "file=$DISK,if=none,id=d0,format=raw" \
         -device virtio-blk-pci,drive=d0 \
-        -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${HOSTPORT}-:8080" \
+        -device virtio-net-pci,netdev=n0 \
         -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none \
         -serial "tcp:127.0.0.1:${SERIAL_PORT},server=on,wait=on" \
         -monitor "unix:$SOCK,server=on,wait=off" ||
@@ -330,16 +335,18 @@ boot() {
     log_flag="$(hub_log_flag)"
     start_hub "$log_flag" || die "relay hub không nối được serial tcp:127.0.0.1:$SERIAL_PORT (xem $HUB_ERR)"
     wait_hub || die "relay hub không lên (xem $HUB_ERR / $HUB_OUT)"
-    echo "# desktop-actor-roles.sh: serial tcp:127.0.0.1:$SERIAL_PORT; web http://127.0.0.1:$HTTP_PORT/; log $LOGDIR"
+    echo "# desktop-actor-roles.sh: serial tcp:127.0.0.1:$SERIAL_PORT; relay-log http://127.0.0.1:$HTTP_PORT/; guest-ws ws://127.0.0.1:$HOSTPORT/ws (token); log $LOGDIR"
     echo "# desktop-actor-roles.sh: relay flag $log_flag; ảnh $IMAGE; uigw $UIGW_BIN"
 }
 
 run_driver() {
     "$NODE" "$HERE/lib/desktop_actor_roles.js" \
-        --url "ws://127.0.0.1:${HTTP_PORT}/ws" \
-        --bind "127.0.0.1:${HTTP_PORT}" \
+        --url "ws://127.0.0.1:${HOSTPORT}/ws" \
+        --bind "127.0.0.1:${HOSTPORT}" \
         --serial "$SERIAL_LOG" \
         --monitor "$SOCK" \
+        --token-agent "$TOKEN_AGENT" \
+        --token-remote "$TOKEN_REMOTE" \
         --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" \
         --qemu-pid "$QEMU_PID" >"$DRIVER_OUT" 2>"$DRIVER_ERR" &
     NODE_PID=$!
@@ -435,24 +442,30 @@ main() {
         exit 1
     fi
 
-    # ---- checks 2..6: relay gate, 2 WS client, Local preempt, log actor, SKIP actor guest ---
+    # ---- checks 2..6: auth gate, 2 WS client (token), Local preempt, serial actor, scope ----
+    TOKEN_AGENT="$(ws_mint_token "$SOCK" "$SERIAL_LOG" agent 8000)" ||
+        die "không mint được token Agent qua Local pairing (Alt+P; xem $SERIAL_LOG)"
+    TOKEN_REMOTE="$(ws_mint_token "$SOCK" "$SERIAL_LOG" remote 8000)" ||
+        die "không mint được token Remote qua Local pairing (Alt+O; xem $SERIAL_LOG)"
+    echo "# desktop-actor-roles.sh: token Agent(2)+Remote(3) mint qua Local (độ dài ${#TOKEN_AGENT}/${#TOKEN_REMOTE} B; không in token)"
     run_driver
     emit_driver_check 2 "$(check_desc 2)"
     emit_driver_check 3 "$(check_desc 3)"
     emit_driver_check 4 "$(check_desc 4)"
 
     local log_ok=0
-    if [ -f "$HUB_OUT" ] &&
-        LC_ALL=C grep -aq 'actor=Remote(1)' "$HUB_OUT" 2>/dev/null &&
-        LC_ALL=C grep -aq 'actor=Agent(2)' "$HUB_OUT" 2>/dev/null; then
+    if LC_ALL=C grep -aqE '# \[UIGW\] ws hello slot=[0-9]+ actor=agent id=2 client=[0-9]+' "$SERIAL_LOG" 2>/dev/null &&
+        LC_ALL=C grep -aqE '# \[UIGW\] ws hello slot=[0-9]+ actor=remote id=3 client=[0-9]+' "$SERIAL_LOG" 2>/dev/null &&
+        LC_ALL=C grep -aqE '# \[UIGW\] ws reject slot=[0-9]+ reason=bad-query' "$SERIAL_LOG" 2>/dev/null &&
+        LC_ALL=C grep -aqE '# \[UIGW\] ws reject slot=[0-9]+ reason=bad-auth' "$SERIAL_LOG" 2>/dev/null; then
         log_ok=1
     fi
     if [ "$log_ok" = 1 ]; then
         tap 0 "$(check_desc 5)"
-        echo "# check 5: hub.out có 'actor=Remote(1)' và 'actor=Agent(2)' (transport parse đúng query)"
+        echo "# check 5: serial có ws hello actor=agent id=2 / actor=remote id=3 và ws reject reason=bad-query/bad-auth (actor từ token)"
     else
         tap 1 "$(check_desc 5)"
-        echo "# check 5: hub.out thiếu dòng actor=Remote(1)/actor=Agent(2) (xem $HUB_OUT)"
+        echo "# check 5: serial thiếu ws hello actor=agent id=2 / actor=remote id=3 hoặc reject bad-query/bad-auth (xem $SERIAL_LOG)"
     fi
     emit_driver_check 6 "$(check_desc 6)"
 

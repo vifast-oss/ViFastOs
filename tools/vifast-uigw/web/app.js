@@ -21,8 +21,8 @@
   let pendingRuns = [];
   let cmdHistory = [];
   let histPos = 0;
-  // **KT-821**: đã tự xin `RequestWrite` cho kết nối này chưa (một lần mỗi kết nối, không lặp).
-  let autoLeaseTried = false;
+  // **KT-865b** — token đang dùng cho phiên tab (chỉ trong bộ nhớ; xoá khi rời trang).
+  let activeToken = '';
   // **KT-822**: mục tệp đang chọn để đổi tên, và khoá nội dung Preview đã nạp vào editor.
   let renameTarget = null;
   let lastPreviewKey = '';
@@ -34,8 +34,11 @@
 
   // **KT-859** — endpoint do launcher/host tĩnh cung cấp (`/config.js` → `window.VIFAST_ENDPOINT`).
   // Có cấu hình ⇒ đường sản phẩm guest-direct: Web nối thẳng WS của guest (hostfwd loopback), không
-  // suy `location.host`, không nhận Local qua query/URL, không tự chọn vai/không tự xin lease. Không có
-  // cấu hình ⇒ giữ đường dev/legacy `ws://${location.host}/ws?role=…` (hub/relay/`serve`).
+  // suy `location.host`, không nhận Local qua query/URL, không tự chọn vai/không tự xin lease.
+  // **KT-865b** — mọi transport dùng `/ws` **không query**; token do người dùng nhập (chỉ giữ
+  // trong bộ nhớ tab, không lưu vào storage/URL/history/log) và gửi qua
+  // `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>`; actor/scope do guest suy từ token.
+  // Không có cấu hình ⇒ vẫn `ws://${location.host}/ws` (dev, cùng token subprotocol; không query role).
   function endpoint() {
     const ep = window.VIFAST_ENDPOINT;
     if (ep && typeof ep.wsUrl === 'string' && ep.wsUrl) return ep;
@@ -740,26 +743,33 @@
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       if (unloading) return;
-      connect($('role').value, seq || null);
+      connect(activeToken, seq || null);
     }, delay);
   }
 
-  function connect(roleParam, resumeSeq = null) {
+  function connect(rawToken, resumeSeq = null) {
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
+    const tok = String(rawToken || '').trim();
+    if (!tok) {
+      setStatus('Chưa kết nối — nhập token', '');
+      setConnectedUi(false);
+      return;
+    }
+    activeToken = tok;
     const old = ws;
     ws = null;
     pendingRuns = [];
-    autoLeaseTried = false;
     if (old) {
       try { old.close(); } catch (_) { /* socket cũ đã đóng */ }
     }
     const ep = endpoint();
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = ep ? ep.wsUrl : `${proto}//${location.host}/ws?role=${roleParam}`;
-    const sock = new WebSocket(url);
+    const url = ep ? ep.wsUrl : `${proto}//${location.host}/ws`;
+    // Token chỉ đi trong subprotocol handshake (không URL/query); server echo `vifast-ui`.
+    const sock = new WebSocket(url, ['vifast-ui', 'vifast-token.' + tok]);
     ws = sock;
     sock.binaryType = 'arraybuffer';
     setConnectedUi(false);
@@ -798,17 +808,7 @@
       if (ev.kind === 'Hello') {
         myClient = ev.client;
         log(`Hello client=#${ev.client} actor=${actorStr(ev.actor)}`);
-        // **KT-821** — vai `Local` tự xin quyền ghi khi lease trống (một lần mỗi kết nối). `Remote`
-        // không xin; lease client khác đang giữ (`lease !== null`) thì không tự cướp.
-        if (!ep && ev.actor && ev.actor.kind === 'Local' && lease === null && !autoLeaseTried) {
-          autoLeaseTried = true;
-          const aid = invokeAction(
-            { kind: 'Session', op: { kind: 'RequestWrite' } },
-            null,
-            'tự xin quyền ghi',
-          );
-          if (aid !== null) log('Tự xin quyền ghi (Local, lease trống)');
-        }
+        // **KT-865b** — actor từ token (không bao giờ Local qua WS); Web không tự xin lease.
       } else if (ev.kind === 'Snapshot') {
         seq = ev.seq;
         nodes = new Map(ev.nodes.map((n) => [n.id, n]));
@@ -857,16 +857,29 @@
     };
   }
 
-  $('role').onchange = () => {
-    seq = 0;
-    nodes = new Map();
-    lease = null;
-    confirmQueue = [];
-    confirmCurrent = null;
-    pendingText.clear();
-    showNextConfirm();
-    connect($('role').value, null);
-  };
+  // **KT-865b** — nạp token vào ô nhập rồi Kết nối; token chỉ ở bộ nhớ tab (không lưu URL/storage).
+  const btnConnect = $('btn-connect');
+  if (btnConnect) {
+    btnConnect.onclick = () => {
+      seq = 0;
+      nodes = new Map();
+      lease = null;
+      confirmQueue = [];
+      confirmCurrent = null;
+      pendingText.clear();
+      showNextConfirm();
+      connect($('token').value, null);
+    };
+  }
+  const tokenInput = $('token');
+  if (tokenInput && typeof tokenInput.addEventListener === 'function') {
+    tokenInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && btnConnect) {
+        e.preventDefault();
+        btnConnect.onclick();
+      }
+    });
+  }
   $('btn-lease').onclick = () => invokeAction({ kind: 'Session', op: { kind: 'RequestWrite' } }, null, 'xin quyền ghi');
   // **KT-841b** — Maximize/thu nhỏ panel Terminal: gửi `Action::Resize { cols, rows }` (chỉ
   // client đang giữ writer lease được gateway nhận; không lease ⇒ Rejected NoWriteLease).
@@ -1136,6 +1149,9 @@
 
   function handleUnload() {
     unloading = true;
+    activeToken = '';
+    const ti = $('token');
+    if (ti) ti.value = '';
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -1150,13 +1166,11 @@
     window.addEventListener('beforeunload', handleUnload);
   }
 
-  // **KT-859** — guest-direct: vai/actor đã nằm trong URL do launcher cấu hình (không do Web chọn);
-  // ẩn bộ chọn vai của đường dev. Không log URL (sau KT-865 token sẽ đi trong cấu hình/handshake).
+  // **KT-859/KT-865b** — guest-direct: endpoint WS do launcher cấu hình (không query, không role);
+  // token nhập ở ô `#token` rồi bấm Kết nối. Không auto-connect khi chưa có token; không log URL/token.
   const configured = endpoint();
   if (configured) {
-    const roleRow = $('role-row');
-    if (roleRow) roleRow.style.display = 'none';
     log('Guest-direct: host tĩnh; WS guest do launcher cấu hình (mode=guest-direct)');
   }
-  connect($('role').value, null);
+  setStatus('Chưa kết nối — nhập token', '');
 })();

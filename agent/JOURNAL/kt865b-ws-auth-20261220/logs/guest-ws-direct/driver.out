@@ -1,0 +1,10 @@
+# token Agent(2)+Remote(3) mint qua Local (68/68 B; không in token)
+RESULT 4 ok 21 đường cấm (query/role/token-query/thiếu token/trùng/xung đột) ⇒ 403 (không Accept); Bearer + subprotocol Web ⇒ 101 + Accept RFC (echo vifast-ui); GET / ⇒ 403 (không web tĩnh); không relay
+RESULT 5 ok A Hello client=5 actor=Remote(3) (token Web); B Hello client=6 actor=Agent(2) (token Bearer); Attach ⇒ Snapshot/Ack đúng từng kết nối
+RESULT 6 ok Remote(3): RequestWrite ⇒ Forbidden; Invoke open ⇒ NoWriteLease; B không nhận Rejected riêng của A
+RESULT 7 ok Agent(2)=client 6 giữ lease; Lease tới cả A/B; Invoke open ⇒ Upsert tới cả hai, Ack chỉ tới B
+# WS đóng ws://127.0.0.1:61320/ws code=1000 reason=
+RESULT 8 ok đóng owner client=6 ⇒ A nhận Lease None + serial lease holder=none; reconnect ClientId=7 giữ lease lại được
+RESULT 9 ok phím native (QMP sendkey) ⇒ Lease Local tới A/B2 (seq 15); serial lease holder=local; Agent RequestWrite#2106 ⇒ NoWriteLease
+# WS đóng ws://127.0.0.1:61320/ws code=1000 reason=
+RESULT 10 ok 3 WS client sống (A,B2,C) ⇒ kết nối thứ 4 nhận HTTP/1.1 503 Service Unavailable + Connection: close rồi bị đóng (không 101/Accept/Hello: HTTP/1.1 503 Service Unavailable); đóng C ⇒ D Remote(3) client=9 Hello+Attach OK

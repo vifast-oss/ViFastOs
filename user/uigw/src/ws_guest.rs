@@ -12,10 +12,13 @@
 //!
 //! * **1 listener + ≤3 WS client** = `MAX_SESSIONS=4` của `netsrv`; 4 client WS tối đa
 //!   ([`WS_MAX_CLIENTS`] = 3) — kết nối thứ 4 **không được `accept`** (không có slot).
-//! * Chỉ `/ws` + query `role=remote|agent&id=N` (N > 0, đúng 2 khoá, không lạ); `role=local`,
-//!   role lạ, thiếu/hỏng id, param lạ, path lạ ⇒ **403 trước upgrade** (không Accept/Hello).
-//! * Mỗi kết nối WS = một `ClientId` riêng qua `Gateway::connect(actor)`; `Hello`/`Lease`/
-//!   `Upsert`… đi đúng kết nối (`Delivery.client` → slot). `Remote(1)` read-only do Policy;
+//! * **`KT-865b`** — chỉ `/ws` **không query** (mọi `?…`, kể cả `?role=`/`?id=`/`?token=`,
+//!   bị **403 trước upgrade**). Token chỉ qua `Authorization: Bearer vf1_…` (Agent/CLI) hoặc
+//!   `Sec-WebSocket-Protocol: vifast-ui, vifast-token.vf1_…` (Web — 101 echo `vifast-ui`);
+//!   thiếu/hỏng/trùng/xung đột header, token giả/hết hạn/thu hồi, path lạ ⇒ 403 (không
+//!   Accept/Hello/client). Actor/scope **chỉ** từ token; `Local` không bao giờ qua WS.
+//! * Mỗi kết nối WS = một `ClientId` riêng qua `Gateway::connect_token`; `Hello`/`Lease`/
+//!   `Upsert`… đi đúng kết nối (`Delivery.client` → slot). `Remote` read-only do Policy;
 //!   `Local` native preempt lease bất cứ lúc nào.
 //! * Client ngắt ⇒ `ws_close` gọi `Gateway::disconnect` ngay ⇒ nhả lease nếu là owner (guest là
 //!   authority, không cần watchdog relay).
@@ -28,8 +31,8 @@ use alloc::vec::Vec;
 
 use vifast_net::ws::{
     close_payload_code, encode_frame, encoded_frame_len, parse_http_request,
-    write_switching_protocols, Frame, MaskPolicy, MessageState, Opcode, StreamDecoder,
-    CLOSE_MESSAGE_TOO_BIG, CLOSE_NORMAL, CLOSE_PROTOCOL_ERROR,
+    write_switching_protocols_with_protocol, Frame, MaskPolicy, MessageState, Opcode,
+    StreamDecoder, CLOSE_MESSAGE_TOO_BIG, CLOSE_NORMAL, CLOSE_PROTOCOL_ERROR,
 };
 use vifast_ui_proto::{decode_envelope, Actor, ClientId, Envelope};
 
@@ -47,6 +50,10 @@ pub const WS_TX_CAP: usize = 768;
 pub const WS_HANDSHAKE_MAX: usize = 1024;
 /// Cổng WS mặc định trong guest (`hostfwd` của QEMU trỏ vào đây).
 pub const WS_LISTEN_PORT: u16 = 8080;
+/// **`KT-865b`** — subprotocol Web xin/được server echo trong 101 (`Sec-WebSocket-Protocol`).
+pub const WS_SUBPROTOCOL_UI: &str = "vifast-ui";
+/// **`KT-865b`** — tiền tố mục subprotocol mang token (`vifast-token.vf1_…`).
+pub const WS_SUBPROTOCOL_TOKEN_PREFIX: &str = "vifast-token.";
 
 /// Trạng thái một slot kết nối WS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,13 +74,15 @@ pub enum WsReject {
     BadRequest,
     BadPath,
     BadQuery,
-    BadRole,
-    BadId,
     TooLarge,
-    /// **`KT-865`** — header `Authorization` hỏng/sai scheme/trùng.
+    /// **`KT-865`/`KT-865b`** — thiếu token, `Authorization` hỏng/sai scheme/trùng, hoặc
+    /// xung đột giữa `Authorization` và `Sec-WebSocket-Protocol`.
     BadAuth,
-    /// **`KT-865`** — token sai/không có/hết hạn/đã thu hồi.
+    /// **`KT-865`** — token sai/hết hạn/đã thu hồi (403, không tiết lộ lý do cho client).
     BadToken,
+    /// **`KT-865b`** — `Sec-WebSocket-Protocol` sai/thiếu `vifast-ui`, thiếu token, mục lạ/
+    /// trùng header.
+    BadProtocol,
 }
 
 impl WsReject {
@@ -82,41 +91,92 @@ impl WsReject {
             WsReject::BadRequest => "bad-request",
             WsReject::BadPath => "bad-path",
             WsReject::BadQuery => "bad-query",
-            WsReject::BadRole => "bad-role",
-            WsReject::BadId => "bad-id",
             WsReject::TooLarge => "too-large",
             WsReject::BadAuth => "bad-auth",
             WsReject::BadToken => "bad-token",
+            WsReject::BadProtocol => "bad-protocol",
         }
     }
 }
 
 const HTTP_403: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-/// **`KT-865`** — lấy token từ đúng **một** header `Authorization: Bearer <token>` (không
-/// query, không cookie). Trả `Err(())` nếu scheme khác/rỗng/trùng header ⇒ fail-closed, không
-/// fallback về đường `?role=`. Header khác bị bỏ qua (upgrade do `parse_http_request` kiểm).
-fn bearer_token(head: &[u8]) -> Result<Option<&str>, ()> {
-    let text = core::str::from_utf8(head).map_err(|_| ())?;
-    let mut found: Option<&str> = None;
-    for line in text.split("\r\n") {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        if !name.trim().eq_ignore_ascii_case("authorization") {
-            continue;
-        }
-        if found.is_some() {
-            return Err(());
-        }
-        let value = value.trim();
-        let bytes = value.as_bytes();
-        if bytes.len() < 7 || !bytes[..7].eq_ignore_ascii_case(b"bearer ") {
-            return Err(());
-        }
-        found = Some(value[7..].trim());
+/// **`KT-865b`** — transport token hợp lệ (đúng một đường; cả hai ⇒ xung đột ⇒ từ chối).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TokenTransport<'a> {
+    /// `Authorization: Bearer <token>` — Agent/CLI; 101 không có subprotocol.
+    Bearer(&'a str),
+    /// `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>` — Web; 101 echo `vifast-ui`.
+    Subprotocol(&'a str),
+}
+
+/// Chỉ nhận đúng scheme `Bearer ` + token không khoảng trắng (không query/cookie).
+fn parse_bearer(value: &str) -> Option<&str> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 7 || !bytes[..7].eq_ignore_ascii_case(b"bearer ") {
+        return None;
     }
-    Ok(found)
+    let token = value[7..].trim();
+    if token.is_empty() || token.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    Some(token)
+}
+
+/// Danh sách subprotocol phải **đúng** `{vifast-ui, vifast-token.<token>}` (2 mục, không
+/// trùng, không mục lạ, không rỗng); trả token. Không trả về hay echo token.
+fn parse_ws_protocol(value: &str) -> Option<&str> {
+    let mut ui = false;
+    let mut token: Option<&str> = None;
+    let mut count = 0usize;
+    for part in value.split(',') {
+        let item = part.trim_matches(|c| c == ' ' || c == '\t');
+        if item.is_empty() {
+            return None;
+        }
+        count += 1;
+        if item == WS_SUBPROTOCOL_UI {
+            if ui {
+                return None;
+            }
+            ui = true;
+        } else {
+            let tok = item.strip_prefix(WS_SUBPROTOCOL_TOKEN_PREFIX)?;
+            if token.is_some() || tok.is_empty() || tok.bytes().any(|b| b.is_ascii_whitespace()) {
+                return None;
+            }
+            token = Some(tok);
+        }
+    }
+    if count == 2 && ui {
+        token
+    } else {
+        None
+    }
+}
+
+fn choose_transport<'a>(
+    req: &vifast_net::ws::HttpRequest<'a>,
+) -> Result<TokenTransport<'a>, WsReject> {
+    if req.duplicate_ws_key || req.duplicate_ws_version {
+        return Err(WsReject::BadRequest);
+    }
+    if req.duplicate_authorization {
+        return Err(WsReject::BadAuth);
+    }
+    if req.duplicate_ws_protocol {
+        return Err(WsReject::BadProtocol);
+    }
+    match (req.authorization, req.ws_protocol) {
+        (None, None) => Err(WsReject::BadAuth),
+        (Some(_), Some(_)) => Err(WsReject::BadAuth),
+        (Some(value), None) => parse_bearer(value)
+            .map(TokenTransport::Bearer)
+            .ok_or(WsReject::BadAuth),
+        (None, Some(value)) => parse_ws_protocol(value)
+            .map(TokenTransport::Subprotocol)
+            .ok_or(WsReject::BadProtocol),
+    }
 }
 
 struct WsConn {
@@ -507,54 +567,6 @@ fn header_end(buf: &[u8]) -> Option<usize> {
     None
 }
 
-fn parse_u32(text: &str) -> Option<u32> {
-    if text.is_empty() {
-        return None;
-    }
-    let mut value: u32 = 0;
-    for b in text.bytes() {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        value = value.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
-    }
-    Some(value)
-}
-
-/// `query` chỉ được chứa `role=remote|agent` và `id=N` (N > 0, thập phân u32). Trùng tên ⇒
-/// phần tử cuối thắng (khớp relay); khoá lạ/thiếu `=` ⇒ [`WsReject::BadQuery`].
-pub fn parse_ws_actor(query: &str) -> Result<Actor, WsReject> {
-    let mut role: Option<&str> = None;
-    let mut id: Option<&str> = None;
-    if !query.is_empty() {
-        for pair in query.split('&') {
-            let Some((key, value)) = pair.split_once('=') else {
-                return Err(WsReject::BadQuery);
-            };
-            match key {
-                "role" => role = Some(value),
-                "id" => id = Some(value),
-                _ => return Err(WsReject::BadQuery),
-            }
-        }
-    }
-    let role = role.ok_or(WsReject::BadRole)?;
-    let remote = role == "remote";
-    let agent = role == "agent";
-    if !remote && !agent {
-        return Err(WsReject::BadRole);
-    }
-    let id = parse_u32(id.ok_or(WsReject::BadId)?).ok_or(WsReject::BadId)?;
-    if id == 0 {
-        return Err(WsReject::BadId);
-    }
-    Ok(if remote {
-        Actor::Remote(id)
-    } else {
-        Actor::Agent(id)
-    })
-}
-
 /// Ghép byte Event đã mã hoá thành frame Binary (server **không** mask) vào tx của slot; tràn
 /// đệm ⇒ đánh dấu đóng client (fail-closed, không gửi frame dở).
 pub(crate) fn push_event(hub: &mut WsHub, slot: usize, payload: &[u8]) {
@@ -634,8 +646,11 @@ impl GuestDesktop {
     }
 
     /// Bắt tay HTTP Upgrade đã đọc xong trong `request` (`…\r\n\r\n` + byte khung kèm theo):
-    /// kiểm `/ws`, query role/id, Upgrade → 101 + Accept + `Gateway::connect(actor)` + Hello;
-    /// mọi đường sai ⇒ 403 (không upgrade) + `Closing`. Trả lý do từ chối để caller in marker.
+    /// **`KT-865b`** — chỉ `/ws` không query; token qua đúng một đường (`Authorization: Bearer`
+    /// hoặc `Sec-WebSocket-Protocol: vifast-ui, vifast-token.…`); actor/scope **chỉ** từ token
+    /// (`Gateway::connect_token`), 101 kèm Accept (+ echo `vifast-ui` nếu Web xin). Mọi đường
+    /// sai (kể cả query `?role=`/`?id=`/`?token=`, header trùng/xung đột/lạ, token giả/hết
+    /// hạn/thu hồi) ⇒ 403 trước upgrade + `Closing`, không tạo client/Hello.
     pub fn ws_handshake(&mut self, slot: u8, request: &[u8]) -> Result<(), WsReject> {
         let s = slot as usize;
         if s >= WS_MAX_CLIENTS {
@@ -668,65 +683,14 @@ impl GuestDesktop {
             self.ws_reject(s, WsReject::BadPath);
             return Err(WsReject::BadPath);
         }
-        // **`KT-865`** — token bearer (Local cấp) thay cho query role/id. Có header
-        // `Authorization` ⇒ chỉ đường token, query phải rỗng, không fallback `?role=`.
-        let bearer = match bearer_token(head) {
-            Ok(value) => value,
-            Err(_) => {
-                self.ws_reject(s, WsReject::BadAuth);
-                return Err(WsReject::BadAuth);
-            }
-        };
-        if let Some(token) = bearer {
-            if !req.query.is_empty() {
-                self.ws_reject(s, WsReject::BadQuery);
-                return Err(WsReject::BadQuery);
-            }
-            let key = match req.validate_upgrade() {
-                Ok(key) => key,
-                Err(_) => {
-                    self.ws_reject(s, WsReject::BadRequest);
-                    return Err(WsReject::BadRequest);
-                }
-            };
-            let (client, hello, resolved) = match self.gw.connect_token(token) {
-                Ok(triple) => triple,
-                Err(_) => {
-                    self.ws_reject(s, WsReject::BadToken);
-                    return Err(WsReject::BadToken);
-                }
-            };
-            let mut head_out = [0u8; 160];
-            let head_len = match write_switching_protocols(key, &mut head_out) {
-                Ok(n) => n,
-                Err(_) => {
-                    self.ws_reject(s, WsReject::BadRequest);
-                    return Err(WsReject::BadRequest);
-                }
-            };
-            {
-                let hub = self.ws_hub_mut();
-                let conn = &mut hub.conns[s];
-                conn.client = Some(client);
-                conn.actor = Some(resolved.actor);
-                conn.state = WsState::Open;
-                conn.rx_len = 0;
-                conn.tx_len = 0;
-                conn.msg_len = 0;
-                conn.close_after_out = false;
-                conn.message = MessageState::new(WS_MAX_MESSAGE);
-            }
-            if !self.ws_hub_mut().push_raw(s, &head_out[..head_len]) {
-                return Err(WsReject::TooLarge);
-            }
-            self.capture_delivery(hello, None);
-            if request.len() > end {
-                self.ws_feed(slot, &request[end..]);
-            }
-            return Ok(());
+        // **`KT-865b`** — query phải rỗng tuyệt đối (kể cả `?` rỗng); legacy `?role=`/`?id=`
+        // và mọi `?token=` đều bị từ chối trước khi xét token.
+        if req.has_query || !req.query.is_empty() {
+            self.ws_reject(s, WsReject::BadQuery);
+            return Err(WsReject::BadQuery);
         }
-        let actor = match parse_ws_actor(req.query) {
-            Ok(actor) => actor,
+        let transport = match choose_transport(&req) {
+            Ok(t) => t,
             Err(reason) => {
                 self.ws_reject(s, reason);
                 return Err(reason);
@@ -739,20 +703,31 @@ impl GuestDesktop {
                 return Err(WsReject::BadRequest);
             }
         };
-        let mut head_out = [0u8; 160];
-        let head_len = match write_switching_protocols(key, &mut head_out) {
-            Ok(n) => n,
+        let (token, echo_protocol) = match transport {
+            TokenTransport::Bearer(token) => (token, None),
+            TokenTransport::Subprotocol(token) => (token, Some(WS_SUBPROTOCOL_UI)),
+        };
+        let (client, hello, resolved) = match self.gw.connect_token(token) {
+            Ok(triple) => triple,
             Err(_) => {
-                self.ws_reject(s, WsReject::BadRequest);
-                return Err(WsReject::BadRequest);
+                self.ws_reject(s, WsReject::BadToken);
+                return Err(WsReject::BadToken);
             }
         };
-        let (client, hello) = self.gw.connect(actor);
+        let mut head_out = [0u8; 192];
+        let head_len =
+            match write_switching_protocols_with_protocol(key, echo_protocol, &mut head_out) {
+                Ok(n) => n,
+                Err(_) => {
+                    self.ws_reject(s, WsReject::BadRequest);
+                    return Err(WsReject::BadRequest);
+                }
+            };
         {
             let hub = self.ws_hub_mut();
             let conn = &mut hub.conns[s];
             conn.client = Some(client);
-            conn.actor = Some(actor);
+            conn.actor = Some(resolved.actor);
             conn.state = WsState::Open;
             conn.rx_len = 0;
             conn.tx_len = 0;

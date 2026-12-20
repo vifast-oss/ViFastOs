@@ -343,19 +343,29 @@ fn hosted_tach_remote_agent_va_local_preempt() {
     );
 }
 
-/// **`KT-846a`** — Web UI dùng chung cho hosted và relay; relay cấm mọi vai `local` từ mạng
-/// (Local chỉ console phần cứng guest) nên dropdown không còn chào `local`; mặc định là Remote #1.
+/// **`KT-846a` + `KT-865b`** — Web UI dùng chung cho hosted và relay: không chào vai
+/// `local` từ mạng (Local chỉ console phần cứng guest) và nay **bỏ hẳn** dropdown vai/query
+/// `?role=…`: người dùng nhập token Local vào `#token` (bộ nhớ tab) rồi bấm `#btn-connect`;
+/// token đi trong `Sec-WebSocket-Protocol`, actor/scope do guest suy từ token.
 #[test]
 fn web_index_khong_con_vai_local_tren_mang() {
     let html = include_str!("../web/index.html");
-    assert!(
-        !html.contains("value=\"local\""),
-        "index.html vẫn chào vai Local trên mạng (relay sẽ 403)"
-    );
-    for role in ["remote&id=1", "remote&id=2", "agent&id=7"] {
+    for gone in [
+        "value=\"local\"",
+        "id=\"role\"",
+        "id=\"role-row\"",
+        "value=\"remote&id=1\"",
+        "value=\"remote&id=2\"",
+        "value=\"agent&id=7\"",
+        "?role=",
+    ] {
         assert!(
-            html.contains(&format!("value=\"{role}\"")),
-            "index.html thiếu vai {role}"
+            !html.contains(gone),
+            "index.html còn vai/query cũ trên mạng: {gone}"
         );
     }
+    assert!(
+        html.contains("id=\"token\"") && html.contains("id=\"btn-connect\""),
+        "index.html thiếu ô token + nút kết nối (KT-865b)"
+    );
 }

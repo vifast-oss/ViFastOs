@@ -1,0 +1,107 @@
+   Compiling vifast-kbin-riscv64 v0.1.0 (/Users/mps/dvchd/wt-kt865b/kernel/vifast-kbin-riscv64)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=9a54042303286e98 dirty=1 rev=6b471238e386
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36576 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9008 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_share.elf 8760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 53672 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 hello.elf 8536 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1a.elf 16736 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pci_probe.elf 20832 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 spin.elf 8488 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 app_probe.elf 13496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 app_fault.elf 13520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv_qemu.elf 98656 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fs_qemu.elf 96680 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16304 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 termsrv_qemu.elf 23232 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 termsrv_desktop.elf 307720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-888 ratchet termsrv_desktop.elf: 101/160 (PT_LOAD=93 stack=7 ipc=1)
+warning: vifast-kbin-riscv64@0.1.0: KT-404 vishell.elf 24928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1b-demo.elf 33120 B
+warning: unused imports: `ObjId` and `SlotRef`
+  --> vifast-kbin-riscv64/src/proc_gpu.rs:22:28
+   |
+22 | use vifast_core::{Machine, ObjId, SlotRef};
+   |                            ^^^^^  ^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `crate::proc_abi::ep`
+  --> vifast-kbin-riscv64/src/proc_gpu.rs:26:5
+   |
+26 | use crate::proc_abi::ep;
+   |     ^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `SLOT_CSPACE` and `TCB_SLOT_SELF`
+  --> vifast-kbin-riscv64/src/proc_gpu.rs:28:23
+   |
+28 | use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
+   |                       ^^^^^^^^^^^  ^^^^^^^^^^^^^
+
+warning: value assigned to `ws_net` is never read
+   --> vifast-kbin-riscv64/src/proc_termsrv.rs:348:22
+    |
+348 |     let mut ws_net = false;
+    |                      ^^^^^ this value is reassigned later and never used
+...
+357 |         ws_net = ep_ok && rep_ok;
+    |         ------------------------ `ws_net` is overwritten here before the previous value is read
+    |
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `GPU_SC_SLOT` is never used
+  --> vifast-kbin-riscv64/src/proc_gpu.rs:40:11
+   |
+40 | pub const GPU_SC_SLOT: usize = 30;
+   |           ^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `GPU_CNODE_SLOTS` is never used
+  --> vifast-kbin-riscv64/src/proc_gpu.rs:42:11
+   |
+42 | pub const GPU_CNODE_SLOTS: usize = 64;
+   |           ^^^^^^^^^^^^^^^
+
+warning: constant `SELF_VSPACE` is never used
+  --> vifast-kbin-riscv64/src/proc_gpu.rs:44:11
+   |
+44 | pub const SELF_VSPACE: usize = 35;
+   |           ^^^^^^^^^^^
+
+warning: method `reason` is never used
+  --> vifast-kbin-riscv64/src/proc_gpu.rs:99:18
+   |
+98 | impl GpuOpenError {
+   | ----------------- method in this implementation
+99 |     pub const fn reason(self) -> &'static str {
+   |                  ^^^^^^
+
+warning: `vifast-kbin-riscv64` (bin "vifast-kbin-riscv64") generated 8 warnings (run `cargo fix --bin "vifast-kbin-riscv64" -p vifast-kbin-riscv64` to apply 3 suggestions)
+    Finished `release` profile [optimized] target(s) in 33.53s

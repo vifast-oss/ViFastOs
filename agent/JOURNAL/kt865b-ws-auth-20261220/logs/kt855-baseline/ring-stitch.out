@@ -1,0 +1,5 @@
+# kt855-ring: stitch samples=13 stitch_ms=2000 interval_ms=10 kept=84 missed=0
+# kt855-ring: stitch oldest_ns=40195783000 newest_ns=41921067000 span_ns=1725284000 kinds=ipc:80,sched:4
+# kt855-ring: stitch rate head_delta=84 guest_span_ns=1730002000 record_rate_per_s=48.555 cycle_est_per_s(head/6)=8.092 poll_gateway_est_per_s(2x_cycle)=16.185
+# kt855-ring: stitch kept kind=ipc n=80 first_ns=40195783000 last_ns=41921067000 rate_per_s=45.790
+# kt855-ring: stitch kept kind=sched n=4 first_ns=40321419000 last_ns=41909082000 rate_per_s=1.890

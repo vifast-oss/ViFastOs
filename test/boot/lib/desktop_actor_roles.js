@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// **`KT-846a`** — driver cho `test/boot/desktop-actor-roles.sh`: relay `hub --desktop-relay`
-// (403 trước upgrade cho `role=local`/role lạ/thiếu id; 101 + accept RFC cho
-// `remote|agent&id=N`), 2 WS client đồng thời (`?role=remote&id=1`, `?role=agent&id=2`),
-// Local console native (phím Tab qua monitor HMP) cướp lease + marker serial.
+// **`KT-846a` + `KT-865b`** — driver cho `test/boot/desktop-actor-roles.sh`: WS guest-direct
+// (token Local qua `Authorization: Bearer`/`Sec-WebSocket-Protocol`; `/ws` không query/role).
+//   * check 2: gate auth — query/legacy/thiếu token/token giả/header trùng/xung đột ⇒ 403
+//     không Accept; Bearer hợp lệ & subprotocol Web (echo `vifast-ui`) ⇒ 101 + Accept RFC.
+//   * check 3: 2 WS client đồng thời (Remote(3) subprotocol, Agent(2) Bearer) Hello actor
+//     đúng từ token + ClientId khác; Attach ⇒ Ack + Snapshot.
+//   * check 4: Agent(2) giữ lease; phím native Tab/Down ⇒ Local preempt (Lease holder=Local).
+//   * check 6: scope từ token — Remote(3) RequestWrite ⇒ Forbidden; Agent(2) RequestWrite
+//     khi Local giữ lease ⇒ NoWriteLease (scope khác nhau, không còn SKIP).
 //
-// In ra stdout:
-//   `# …`                    chẩn đoán
-//   `RESULT <n> ok|fail|skip <chi tiết>` cho check n = 2..5 (bash in TAP; check 1 do bash).
-// Exit 0 khi mọi check 2..4 xanh; 1 khi có check đỏ. Check 5 là TAP SKIP có chủ đích:
-// guest hiện chỉ có **một** `remote_client` `Agent(1)` nên 2 WS client chưa thấy actor
-// Remote(1)/Agent(2) khác nhau — tách actor thật trong guest thuộc `KT-846b` (không bịa xanh).
+// In ra stdout: `# …` chẩn đoán; `RESULT <n> ok|fail <chi tiết>` cho check 2,3,4,6
+// (check 1,5 do bash in TAP). Exit 0 khi mọi check xanh; 1 khi có check đỏ.
 'use strict';
 
 const fs = require('fs');
@@ -20,7 +21,7 @@ const path = require('path');
 function usage() {
   process.stderr.write(
     'dùng: desktop_actor_roles.js --url ws://HOST:PORT/ws --bind HOST:PORT --serial <serial-log> ' +
-      '--monitor <hmp-sock> --proto <web/proto.js> --qemu-pid <pid>\n'
+      '--monitor <hmp-sock> --token-agent <vf1_…> --token-remote <vf1_…> --proto <web/proto.js> --qemu-pid <pid>\n'
   );
 }
 
@@ -47,6 +48,8 @@ if (
   !args.bind ||
   !args.serial ||
   !args.monitor ||
+  !args['token-agent'] ||
+  !args['token-remote'] ||
   !args.proto ||
   !args['qemu-pid']
 ) {
@@ -187,7 +190,8 @@ class Monitor {
 }
 
 // ------------------------------------------------------------------ HTTP thô (403/101)
-function rawHandshake(reqPath, timeoutMs) {
+function rawHandshake(reqPath, timeoutMs, headers) {
+  headers = headers || [];
   return new Promise((resolve) => {
     const sock = net.createConnection({ host: bindHost, port: bindPort });
     let buf = '';
@@ -205,11 +209,12 @@ function rawHandshake(reqPath, timeoutMs) {
     };
     const timer = setTimeout(finish, timeoutMs || 3000);
     sock.on('connect', () => {
-      sock.write(
+      let req =
         `GET ${reqPath} HTTP/1.1\r\nHost: ${bindHost}:${bindPort}\r\nUpgrade: websocket\r\n` +
-          'Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
-          'Sec-WebSocket-Version: 13\r\n\r\n'
-      );
+        'Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+        'Sec-WebSocket-Version: 13\r\n';
+      for (const h of headers) req += h + '\r\n';
+      sock.write(req + '\r\n');
     });
     sock.on('data', (d) => {
       buf += d.toString('latin1');
@@ -221,11 +226,15 @@ function rawHandshake(reqPath, timeoutMs) {
 }
 
 // ------------------------------------------------------------------ WS client (Node >= 22)
-function connectWs(url, timeoutMs) {
+function connectWs(url, token, timeoutMs) {
   return new Promise((resolve, reject) => {
+    if (!/^wss?:\/\/[^/]+\/ws$/.test(url) || !token) {
+      reject(new Error('connectWs cần ws://HOST:PORT/ws + token (không query)'));
+      return;
+    }
     let sock;
     try {
-      sock = new WebSocket(url);
+      sock = new WebSocket(url, ['vifast-ui', 'vifast-token.' + token]);
     } catch (e) {
       reject(e);
       return;
@@ -325,87 +334,126 @@ async function runCheck(id, fn) {
   }
 }
 
-// Check 2 — transport relay: chỉ remote|agent&id=N được 101; local/role lạ/thiếu/hỏng bị 403.
-async function checkRelayGate() {
+// Check 2 — auth gate guest-direct: query/legacy/thiếu token/token giả/header trùng/xung đột
+// ⇒ 403 không Accept; Bearer hợp lệ & subprotocol Web ⇒ 101 + Accept RFC.
+async function checkAuthGate() {
+  const AGENT = args['token-agent'];
+  const REMOTE = args['token-remote'];
   const forbidden = [
-    '/ws?role=local',
-    '/ws?role=local&id=1',
-    '/ws?role=admin&id=3',
-    '/ws',
-    '/ws?role=remote',
-    '/ws?role=agent&id=abc',
-    '/ws?role=remote&id=1&role=local',
+    { path: '/ws?role=local', headers: [] },
+    { path: '/ws?role=local&id=1', headers: [] },
+    { path: '/ws?role=remote&id=1', headers: [] },
+    { path: '/ws?role=agent&id=2', headers: ['Authorization: Bearer ' + AGENT] },
+    { path: '/ws?token=' + AGENT, headers: [] },
+    { path: '/ws', headers: [] },
+    { path: '/ws', headers: ['Authorization: Bearer vf1_' + '0'.repeat(64)] },
+    { path: '/ws', headers: ['Authorization: Basic dXNlcjpwYXNz'] },
+    {
+      path: '/ws',
+      headers: ['Authorization: Bearer ' + AGENT, 'Authorization: Bearer ' + REMOTE],
+    },
+    {
+      path: '/ws',
+      headers: [
+        'Authorization: Bearer ' + AGENT,
+        'Sec-WebSocket-Protocol: vifast-ui, vifast-token.' + REMOTE,
+      ],
+    },
+    { path: '/ws', headers: ['Sec-WebSocket-Protocol: vifast-ui, other'] },
+    { path: '/other', headers: ['Authorization: Bearer ' + AGENT] },
   ];
-  for (const p of forbidden) {
-    const resp = await rawHandshake(p, 3000);
+  for (const c of forbidden) {
+    const resp = await rawHandshake(c.path, 3000, c.headers);
     const line = resp.split('\r\n')[0] || '(rỗng)';
-    if (!resp.startsWith('HTTP/1.1 403 Forbidden')) throw new Error(`${p}: phải 403, nhận ${line}`);
-    if (resp.includes('Sec-WebSocket-Accept')) throw new Error(`${p}: không được nâng cấp WebSocket`);
+    if (!resp.startsWith('HTTP/1.1 403 Forbidden')) throw new Error(`${c.path}: phải 403, nhận ${line}`);
+    if (resp.includes('Sec-WebSocket-Accept')) throw new Error(`${c.path}: không được nâng cấp WebSocket`);
+    await sleep(140);
   }
-  const allowed = ['/ws?role=remote&id=1', '/ws?role=agent&id=2'];
-  for (const p of allowed) {
-    const resp = await rawHandshake(p, 3000);
+  const allowed = [
+    { path: '/ws', headers: ['Authorization: Bearer ' + AGENT], echo: false },
+    {
+      path: '/ws',
+      headers: ['Sec-WebSocket-Protocol: vifast-ui, vifast-token.' + REMOTE],
+      echo: true,
+    },
+  ];
+  for (const c of allowed) {
+    const resp = await rawHandshake(c.path, 3000, c.headers);
     const line = resp.split('\r\n')[0] || '(rỗng)';
-    if (!resp.startsWith('HTTP/1.1 101 Switching Protocols')) throw new Error(`${p}: phải 101, nhận ${line}`);
+    if (!resp.startsWith('HTTP/1.1 101 Switching Protocols')) throw new Error(`${c.path}: phải 101, nhận ${line}`);
     if (!resp.includes('Sec-WebSocket-Accept: ' + ACCEPT)) {
-      throw new Error(`${p}: thiếu Sec-WebSocket-Accept RFC 6455 đúng`);
+      throw new Error(`${c.path}: thiếu Sec-WebSocket-Accept RFC 6455 đúng`);
     }
+    if (c.echo && !resp.includes('Sec-WebSocket-Protocol: vifast-ui\r\n')) {
+      throw new Error(`${c.path}: phải echo Sec-WebSocket-Protocol: vifast-ui`);
+    }
+    if (!c.echo && resp.toLowerCase().includes('sec-websocket-protocol')) {
+      throw new Error(`${c.path}: Bearer không được echo subprotocol`);
+    }
+    await sleep(450);
   }
-  return `${forbidden.length} đường cấm ⇒ 403 trước upgrade (không Accept); ${allowed.length} đường remote/agent ⇒ 101 + accept RFC`;
+  return (
+    `${forbidden.length} đường cấm (query/legacy/thiếu token/token giả/trùng/xung đột/path lạ) ⇒ 403 ` +
+    'trước upgrade (không Accept); Bearer Agent & subprotocol Remote ⇒ 101 + Accept RFC (echo vifast-ui)'
+  );
 }
 
-// Check 3 — 2 WS client đồng thời (?role=remote&id=1, ?role=agent&id=2), cùng thấy Hello/Snapshot
-// replay của relay + Attach(Ack). Actor guest hiện vẫn là Agent(1) cho cả hai (giới hạn đã biết).
+// Check 3 — 2 WS client đồng thời (Remote(3) subprotocol, Agent(2) Bearer), Hello actor từ token;
+// ClientId khác; Attach ⇒ Ack + Snapshot (guest-direct không có cache relay).
 async function checkTwoClients() {
-  const [a, b] = await Promise.all([
-    connectWs(args.url + '?role=remote&id=1', 5000),
-    connectWs(args.url + '?role=agent&id=2', 5000),
-  ]);
+  const a = await connectWs(args.url, args['token-remote'], 5000);
+  roleClients = { a, b: null };
+  await sleep(150);
+  const b = await connectWs(args.url, args['token-agent'], 5000);
   roleClients = { a, b };
-  const hA = await waitEvent(a, { kind: 'Hello' }, { timeoutMs: 4000, what: 'Hello replay remote&id=1' });
-  const hB = await waitEvent(b, { kind: 'Hello' }, { timeoutMs: 4000, what: 'Hello replay agent&id=2' });
-  await waitEvent(a, { kind: 'Snapshot' }, { timeoutMs: 3500, what: 'Snapshot cache client A' });
-  await waitEvent(b, { kind: 'Snapshot' }, { timeoutMs: 3500, what: 'Snapshot cache client B' });
+  const hA = await waitEvent(a, { kind: 'Hello' }, { timeoutMs: 4000, what: 'Hello Remote(3) subprotocol' });
+  const hB = await waitEvent(b, { kind: 'Hello' }, { timeoutMs: 4000, what: 'Hello Agent(2) Bearer' });
+  if (hA.ev.actor.kind !== 'Remote' || hA.ev.actor.id !== 3) {
+    throw new Error(`A Hello phải Remote(3) (từ token), nhận ${JSON.stringify(hA.ev.actor)}`);
+  }
+  if (hB.ev.actor.kind !== 'Agent' || hB.ev.actor.id !== 2) {
+    throw new Error(`B Hello phải Agent(2) (từ token), nhận ${JSON.stringify(hB.ev.actor)}`);
+  }
+  if (hA.ev.client === hB.ev.client) {
+    throw new Error(`2 client phải có ClientId khác, cùng ${hA.ev.client}`);
+  }
   sendAction(a, { kind: 'Session', op: { kind: 'Attach', last_seq: null } }, 1101);
   sendAction(b, { kind: 'Session', op: { kind: 'Attach', last_seq: null } }, 2101);
   await waitEvent(a, { kind: 'Ack', action_id: 1101 }, { timeoutMs: 5000, what: 'Ack Attach A' });
   await waitEvent(b, { kind: 'Ack', action_id: 2101 }, { timeoutMs: 5000, what: 'Ack Attach B' });
-  const actorA = JSON.stringify(hA.ev.actor);
-  const actorB = JSON.stringify(hB.ev.actor);
-  if (hA.ev.actor.kind !== 'Agent' || hB.ev.actor.kind !== 'Agent') {
-    diag(`check 3: Hello actor không còn là Agent(1) như giới hạn đã biết: ${actorA}/${actorB}`);
-  }
+  await waitEvent(a, { kind: 'Snapshot' }, { timeoutMs: 4000, what: 'Snapshot A' });
+  await waitEvent(b, { kind: 'Snapshot' }, { timeoutMs: 4000, what: 'Snapshot B' });
   return (
-    `2 WS client đồng thời (remote&id=1, agent&id=2) đều Hello+Snapshot+Attach(Ack); ` +
-    `Hello actor hiện tại: A=${actorA} B=${actorB} — guest chỉ có 1 remote_client Agent(1) (giới hạn KT-846b)`
+    `2 WS client đồng thời: A client=${hA.ev.client} actor=Remote(3) (subprotocol); ` +
+    `B client=${hB.ev.client} actor=Agent(2) (Bearer); Attach ⇒ Ack+Snapshot`
   );
 }
 
-// Check 4 — 1 client mạng giữ lease (guest thấy Agent(1)); phím vật lý (Tab) làm Local console
-// native cướp lease (Lease holder=Local + marker serial); sau đó client mạng bị NoWriteLease.
+// Check 4 — Agent(2) giữ lease; phím vật lý (Tab/Down) làm Local console native cướp lease
+// (Lease holder=Local + marker serial); sau đó Agent gửi RequestWrite ⇒ NoWriteLease.
 async function checkLocalPreempt(mon) {
   if (!roleClients) throw new Error('check 3 chưa nối được 2 WS client');
-  const { a } = roleClients;
-  const mark0 = a.events.length;
-  sendAction(a, { kind: 'Session', op: { kind: 'RequestWrite' } }, 1102);
-  await waitEvent(a, { kind: 'Ack', action_id: 1102 }, {
+  const { b } = roleClients;
+  const mark0 = b.events.length;
+  sendAction(b, { kind: 'Session', op: { kind: 'RequestWrite' } }, 2102);
+  await waitEvent(b, { kind: 'Ack', action_id: 2102 }, {
     since: mark0,
     timeoutMs: 5000,
-    what: 'Ack RequestWrite client A',
+    what: 'Ack RequestWrite Agent B',
   });
   const leaseAgent = await waitEvent(
-    a,
-    { kind: 'Lease', holder: { actor: { kind: 'Agent' } } },
-    { since: mark0, timeoutMs: 5000, what: 'Lease holder=Agent (guest remote_client)' }
+    b,
+    { kind: 'Lease', holder: { actor: { kind: 'Agent', id: 2 } } },
+    { since: mark0, timeoutMs: 5000, what: 'Lease holder=Agent(2)' }
   );
   const serialFrom = serialText().length;
   await sleep(300);
   let leaseLocal = null;
   for (let i = 0; i < 4 && !leaseLocal; i++) {
-    const mark = a.events.length;
+    const mark = b.events.length;
     await mon.sendkey('tab');
     try {
-      leaseLocal = await waitEvent(a, { kind: 'Lease', holder: { actor: { kind: 'Local' } } }, {
+      leaseLocal = await waitEvent(b, { kind: 'Lease', holder: { actor: { kind: 'Local' } } }, {
         since: mark,
         timeoutMs: 1500,
         what: 'Lease holder=Local sau Tab',
@@ -415,10 +463,10 @@ async function checkLocalPreempt(mon) {
     }
   }
   if (!leaseLocal) {
-    const mark = a.events.length;
+    const mark = b.events.length;
     await mon.sendkey('down');
     try {
-      leaseLocal = await waitEvent(a, { kind: 'Lease', holder: { actor: { kind: 'Local' } } }, {
+      leaseLocal = await waitEvent(b, { kind: 'Lease', holder: { actor: { kind: 'Local' } } }, {
         since: mark,
         timeoutMs: 2500,
         what: 'Lease holder=Local sau Down',
@@ -435,35 +483,56 @@ async function checkLocalPreempt(mon) {
     timeoutMs: 6000,
     what: 'marker # [UIGW] lease holder=local',
   });
-  const mark2 = a.events.length;
-  sendAction(a, { kind: 'Session', op: { kind: 'RequestWrite' } }, 1103);
+  const mark2 = b.events.length;
+  sendAction(b, { kind: 'Session', op: { kind: 'RequestWrite' } }, 2103);
   await waitEvent(
-    a,
-    { kind: 'Rejected', action_id: 1103, reason: { kind: 'NoWriteLease' } },
+    b,
+    { kind: 'Rejected', action_id: 2103, reason: { kind: 'NoWriteLease' } },
     { since: mark2, timeoutMs: 5000, what: 'Rejected NoWriteLease sau Local preempt' }
   );
   return (
-    `client remote&id=1 giữ lease ⇒ guest Lease actor=${JSON.stringify(leaseAgent.ev.holder.actor)}; ` +
-    `phím Tab native ⇒ Lease actor=Local (seq ${leaseAgent.ev.seq}→${leaseLocal.ev.seq}); ` +
-    'serial lease holder=local; RequestWrite#1103 ⇒ Rejected(NoWriteLease)'
+    `Agent(2) giữ lease (seq ${leaseAgent.ev.seq}); phím Tab/Down native ⇒ Lease actor=Local ` +
+    `(seq ${leaseLocal.ev.seq}); serial lease holder=local; Agent RequestWrite#2103 ⇒ NoWriteLease`
+  );
+}
+
+// Check 6 — scope lấy từ token: Remote(3) RequestWrite ⇒ Forbidden; Agent(2) RequestWrite
+// khi Local giữ lease ⇒ NoWriteLease (không phải Forbidden). Chứng minh tách actor/scope.
+async function checkTokenScope() {
+  if (!roleClients) throw new Error('check 3 chưa nối được 2 WS client');
+  const { a, b } = roleClients;
+  const markA = a.events.length;
+  sendAction(a, { kind: 'Session', op: { kind: 'RequestWrite' } }, 1104);
+  await waitEvent(
+    a,
+    { kind: 'Rejected', action_id: 1104, reason: { kind: 'Forbidden' } },
+    { since: markA, timeoutMs: 5000, what: 'Remote(3) RequestWrite ⇒ Forbidden' }
+  );
+  const markB = b.events.length;
+  sendAction(b, { kind: 'Session', op: { kind: 'RequestWrite' } }, 2104);
+  await waitEvent(
+    b,
+    { kind: 'Rejected', action_id: 2104, reason: { kind: 'NoWriteLease' } },
+    { since: markB, timeoutMs: 5000, what: 'Agent(2) RequestWrite ⇒ NoWriteLease (Local giữ)' }
+  );
+  return (
+    'Remote(3) RequestWrite#1104 ⇒ Forbidden (scope read-only từ token); ' +
+    'Agent(2) RequestWrite#2104 ⇒ NoWriteLease (Local đang giữ lease) — actor/scope tách đúng theo token'
   );
 }
 
 async function main() {
   const mon = new Monitor(args.monitor);
   await mon.connect(5000);
-  await runCheck(2, checkRelayGate);
+  await runCheck(2, checkAuthGate);
   await runCheck(3, checkTwoClients);
   await runCheck(4, () => checkLocalPreempt(mon));
-  emit(
-    6,
-    'skip',
-    'guest chỉ có 1 remote_client Agent(1) — 2 WS client chưa thấy actor Remote(1)/Agent(2) khác nhau; tách actor thật trong guest thuộc KT-846b'
-  );
+  await runCheck(6, checkTokenScope);
   try {
     if (roleClients) {
-      roleClients.a.sock.close();
-      roleClients.b.sock.close();
+      for (const c of [roleClients.a, roleClients.b]) {
+        if (c && c.sock) c.sock.close();
+      }
     }
   } catch (_) {
     /* ignore */

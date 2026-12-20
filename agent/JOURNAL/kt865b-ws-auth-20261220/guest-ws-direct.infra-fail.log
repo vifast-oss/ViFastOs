@@ -1,0 +1,27 @@
+# guest-ws-direct.sh: ảnh=/Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 identity=unknown (không có /Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared/kt846b-build-identity.txt)
+# guest-ws-direct.sh: image_sha256_16=bd514c6216b381f9
+# guest-ws-direct.sh: hostfwd 127.0.0.1:61250 → guest:8080 (không relay)
+TAP version 13
+# guest-ws-direct.sh: QEMU pid=46426 pgid=46426
+not ok 1 - boot-desktop-ready (thiếu desktop=1/# [UIGW] ready; xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/ws-direct.log)
+not ok 2 - kernel-ws-net-cap (thiếu '# product term: ws net ep=… reply=… caps=1')
+not ok 3 - ws-listener-up (thiếu '# [UIGW] ws listen port=8080 ok=1')
+not ok 4 - http-role-gate-403-and-101-accept
+# check 4: driver không in RESULT 4 (xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.out//Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.err)
+not ok 5 - two-ws-clients-actor-split
+# check 5: driver không in RESULT 5 (xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.out//Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.err)
+not ok 6 - remote-write-forbidden-no-write-lease
+# check 6: driver không in RESULT 6 (xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.out//Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.err)
+not ok 7 - agent-lease-and-write-upsert
+# check 7: driver không in RESULT 7 (xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.out//Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.err)
+not ok 8 - owner-close-releases-lease
+# check 8: driver không in RESULT 8 (xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.out//Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.err)
+not ok 9 - local-native-preempts-lease
+# check 9: driver không in RESULT 9 (xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.out//Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.err)
+not ok 10 - third-client-fourth-503
+# check 10: driver không in RESULT 10 (xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.out//Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.err)
+not ok 11 - heap-under-budget-no-panic (last='' panic=0)
+ok 12 - image-no-static-web-embedded
+# guest-ws-direct.sh: log=/Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/ws-direct.log driver=/Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-ws-direct/driver.out
+1..12
+# guest-ws-direct.sh: 11/12 phép kiểm ĐỎ

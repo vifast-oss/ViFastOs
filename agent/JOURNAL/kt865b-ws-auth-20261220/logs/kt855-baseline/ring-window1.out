@@ -1,0 +1,39 @@
+# kt855-ring: blob=/Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/kt855-baseline/kt855-ring.bin ring=0x803ccdc8 heads=0x803cedc8 counts=0x803cee08
+# kt855-ring: heads=[963, 0, 0, 0, 0, 0, 0, 0] counts=[32, 0, 0, 0, 0, 0, 0, 0]
+# kt855-ring: hart0 head=963 count=32 (PER_HART=32)
+# kt855-ring: oldest_ns=15400910000 newest_ns=16465460000 span_ns=1064550000 kinds=ipc:30,sched:2
+# kt855-ring: records (oldest→newest):
+# kt855-ring: rec t_ns=15400910000 kind=ipc tcb=195 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15402128000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15420145000 kind=ipc tcb=318 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15539453000 kind=ipc tcb=49 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15546733000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15547211000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15571050000 kind=ipc tcb=318 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15699896000 kind=ipc tcb=49 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15779519000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15788210000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15793693000 kind=ipc tcb=318 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15894911000 kind=ipc tcb=49 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15896871000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15927277000 kind=ipc tcb=195 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15927277000 kind=sched tcb=318 a=0x3b556f5c8 b=0x0
+# kt855-ring: rec t_ns=15930761000 kind=ipc tcb=195 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15934356000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15949084000 kind=ipc tcb=318 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15960039000 kind=ipc tcb=49 a=0x0 b=0x0
+# kt855-ring: rec t_ns=15960429000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16280822000 kind=ipc tcb=49 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16281705000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16282082000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16290065000 kind=ipc tcb=318 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16338819000 kind=ipc tcb=49 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16339524000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16342210000 kind=ipc tcb=195 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16342210000 kind=sched tcb=318 a=0x3ce1255d0 b=0x0
+# kt855-ring: rec t_ns=16345069000 kind=ipc tcb=195 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16345986000 kind=ipc tcb=126 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16427616000 kind=ipc tcb=318 a=0x0 b=0x0
+# kt855-ring: rec t_ns=16465460000 kind=ipc tcb=49 a=0x0 b=0x0
+# kt855-ring: kind=ipc n=30 first_ns=15400910000 last_ns=16465460000 rate_per_s=27.242
+# kt855-ring: kind=sched n=2 first_ns=15927277000 last_ns=16342210000 rate_per_s=2.410

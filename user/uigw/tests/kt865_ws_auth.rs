@@ -312,7 +312,7 @@ fn auth03_ws_token_het_han_va_thu_hoi_dong_ket_noi() {
 }
 
 /// AUTH-06/10 — mint/revoke chỉ chấp nhận client `Actor::Local`; token không bao giờ là Local;
-/// `role=local` qua WS vẫn 403 như cũ.
+/// **`KT-865b`**: mọi query (kể cả `?role=local`) bị 403 `BadQuery` trước upgrade.
 #[test]
 fn auth04_chi_local_mint_va_token_khong_bao_gio_la_local() {
     let mut d = GuestDesktop::new();
@@ -339,13 +339,14 @@ fn auth04_chi_local_mint_va_token_khong_bao_gio_la_local() {
     expect_reject(
         &mut d,
         &handshake("/ws?role=local&id=1", None),
-        WsReject::BadRole,
+        WsReject::BadQuery,
     );
     expect_reject(
         &mut d,
         &handshake("/ws?role=local", None),
-        WsReject::BadRole,
+        WsReject::BadQuery,
     );
+    expect_reject(&mut d, &handshake("/ws", None), WsReject::BadAuth);
 }
 
 /// AUTH-12 — RNG guest thiếu ⇒ không cấp token, audit `Rejected("pair_denied")`, WS không mở.

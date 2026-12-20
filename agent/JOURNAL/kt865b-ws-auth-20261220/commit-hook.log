@@ -1,0 +1,28 @@
+
+vifast-guard(pre-commit): TỪ CHỐI COMMIT — KT-85 / D2-123 mục (4)(b),(d)
+  Lý do      : chưa đặt VIFAST_ROLE (không có trong môi trường / rỗng) ⇒ fail-closed
+  Vai hiện tại: VIFAST_ROLE=(chưa đặt)
+  Người commit: vifastoss <vifastoss@gmail.com>
+  Nhánh       : task/kt865b
+  Nơi commit  : /Users/mps/dvchd/wt-kt865b (worktree liên kết)
+  Hook        : /Users/mps/dvchd/ViFastOs/.git/hooks/pre-commit
+
+  Vì sao: A1-177 (index dùng chung bị nhiễm chéo dòng) và A1-180 (agent tự
+  commit làm HEAD đỏ) — lần vi phạm thứ hai ⇒ chặn bằng cấu trúc, không nhắc
+  bằng lời. Chỉ Agent 1 (lead) đặt được VIFAST_ROLE.
+
+  Phải làm gì:
+   1) Agent (Agent 2 / reviewer) — KHÔNG commit ở checkout chính. Tạo worktree
+      riêng cho task, làm ở đó, rồi báo lead:
+          git worktree add ../wt-<mã> -b task/<mã>
+      (mọi tệp sửa nằm trong worktree đó; index của checkout chính không bị
+      chạm — đây chính là chỗ vá A1-177.)
+   2) Lead (Agent 1) — đặt biến rồi commit trong đúng worktree của task:
+          VIFAST_ROLE=lead git -C ../wt-<mã> commit ...
+      rồi merge/cherry-pick sang nhánh chính.
+   3) Người thật — `git commit --no-verify` bỏ qua hook: quyền của người, hook
+      không có đường tự bỏ qua và không được phép chặn.
+
+  Tài liệu: docs/guides/k6-git-guard.md · cài/kiểm: tools/git-guard/install.sh --check
+  vifast-guard: RESULT=DENY hook=pre-commit role=(chưa đặt)
+

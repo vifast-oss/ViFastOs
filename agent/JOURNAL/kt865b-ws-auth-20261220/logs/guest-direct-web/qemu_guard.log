@@ -1,0 +1,4 @@
+# qemu_guard: pid=11453 date_utc=2026-12-20T04:00:38Z
+# boot_start seq=1 pid=11606 pgid=11606 isolated=1 timeout_ds=400 log=/Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-direct-web/ws-direct-web.log
+# qemu_guard: pid=46315 date_utc=2026-12-20T04:26:08Z
+# boot_start seq=1 pid=46478 pgid=46478 isolated=1 timeout_ds=400 log=/Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/guest-direct-web/ws-direct-web.log
