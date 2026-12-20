@@ -147,6 +147,29 @@ pub fn sample_events() -> Vec<(&'static str, Event)> {
                 summary: "delete /tmp/a".into(),
             },
         ),
+        // **KT-870** — Actor::App tag 3 append-only (golden/v1.txt thêm vector cuối tệp).
+        (
+            "ev-app-hello",
+            Event::Hello {
+                client: 5,
+                actor: Actor::App(9),
+            },
+        ),
+        (
+            "ev-app-confirm",
+            Event::ConfirmRequest {
+                ticket: 2,
+                actor: Actor::App(3),
+                summary: "note".into(),
+            },
+        ),
+        (
+            "ev-app-lease",
+            Event::Lease {
+                seq: 4,
+                holder: Some((6, Actor::App(7))),
+            },
+        ),
     ]
 }
 

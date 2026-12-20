@@ -1011,6 +1011,7 @@ impl<B: crate::gateway::AppBackend> crate::gateway::Gateway<B> {
         }
         let kind = self.input.field_kind_for(&self.tree, node);
         let events = self.input.set_focus(client, node, kind);
+        self.route_input_events_to_apps(&events);
         self.emit_input(client, events, out);
         self.ack_and_dedupe(client, actor, action_id, out);
     }
@@ -1029,6 +1030,7 @@ impl<B: crate::gateway::AppBackend> crate::gateway::Gateway<B> {
         match ia {
             InputAction::Blur => {
                 let events = self.input.blur(client);
+                self.route_input_events_to_apps(&events);
                 self.emit_input(client, events, out);
                 self.ack_and_dedupe(client, actor, action_id, out);
             }
@@ -1138,6 +1140,7 @@ impl<B: crate::gateway::AppBackend> crate::gateway::Gateway<B> {
                                 );
                                 return;
                             }
+                            self.route_input_events_to_apps(&events);
                             for ev in events {
                                 out.push(Delivery {
                                     client,
@@ -1236,6 +1239,7 @@ impl<B: crate::gateway::AppBackend> crate::gateway::Gateway<B> {
     pub(crate) fn reconcile_input(&mut self, out: &mut Vec<Delivery>) {
         let events = self.input.reconcile(&self.tree);
         for (client, ev) in events {
+            self.route_input_events_to_apps(core::slice::from_ref(&ev));
             out.push(Delivery {
                 client,
                 event: Event::Input(ev),

@@ -37,12 +37,16 @@ use crate::{Line, D_ECAM_VA, D_IRQ_CTRL, D_PCI_ECAM, D_RAM_UNTYPED, SELF_VSPACE}
 
 /// **`KT-882`** (`DM-19`, v0.1-28) — ô cspace của `termsrv_desktop` cho RNG (rig
 /// `proc_termsrv::build`): `Untyped` Device `48` (`BootCaps.pci_mmio`), ô nháp `Retype(Frame)`
-/// BAR `49`, DMA `50`, `IOSpace` `51` — đều **trống** trong bố cục hiện có (dùng 9,10,13..16,
-/// 20,28..32,35..41,43..47). VA của BAR/DMA nằm sau `D_TABLET_DMA_VA` (0x50A0_0000).
+/// BAR `54`, DMA `55`, `IOSpace` `56`.
+/// **`KT-870`** — dời khỏi `49/50/51`: `app-rig` (`proc_app::attach_bridge`) copy cap bridge
+/// app vào đúng ba ô `49/50/51` của cnode `termsrv`, nên RNG dùng `49/50/51` sẽ đụng bridge
+/// (Rngsrv::new hỏng ⇒ `# [UIGW] audit-head-absent err=no-rng`). `54..56` trống trong bố cục
+/// (dùng 9,10,13..16,20,28..41,43..51) và dưới trần cnode 64. VA của BAR/DMA nằm sau
+/// `D_TABLET_DMA_VA` (0x50A0_0000).
 const D_RNG_DEV: u16 = 48;
-const D_RNG_BAR_SLOT: u64 = 49;
-const D_RNG_DMA_SLOT: u64 = 50;
-const D_RNG_IOS_SLOT: u64 = 51;
+const D_RNG_BAR_SLOT: u64 = 54;
+const D_RNG_DMA_SLOT: u64 = 55;
+const D_RNG_IOS_SLOT: u64 = 56;
 const D_RNG_BAR_VA: u64 = 0x50C0_0000;
 const D_RNG_DMA_VA: u64 = 0x50E0_0000;
 /// Số mẫu entropy một request 64 B lúc khởi động — **cùng** cổng χ² của `rng_qemu`/`rng.sh`

@@ -624,6 +624,8 @@ fn open_tablet(
 }
 
 #[cfg(desktop_gpu)]
+mod app_selftest;
+#[cfg(desktop_gpu)]
 mod desktop;
 #[cfg(desktop_gpu)]
 mod desktop_pair;
@@ -767,6 +769,16 @@ fn rt_main() -> ! {
                 d.tablet.is_some() as u8
             );
             d.emit_ready();
+        }
+    }
+    // **`KT-870`** — self-test app bridge **sau khi `Desktop::init` trả về** (khung init đã
+    // giải phóng, tránh tràn stack 28 KiB) và **chỉ khi** cnode `termsrv` có cap bridge
+    // (`app-rig` copy ô 50/51); ảnh `product-desktop` thường (không `app-rig`) bỏ qua. Chạy sau
+    // khi sink audit bền đã cài (trong `init`) ⇒ mọi bản ghi app_* đều `write+sync`.
+    #[cfg(desktop_gpu)]
+    if let Some(d) = desktop.as_mut() {
+        if app_selftest::bridge_present() {
+            let _ = app_selftest::run(d);
         }
     }
     term_line!(

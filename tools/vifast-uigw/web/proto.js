@@ -110,6 +110,7 @@
     if (a.kind === 'Local') w.u8(0);
     else if (a.kind === 'Remote') { w.u8(1); w.uv(a.id); }
     else if (a.kind === 'Agent') { w.u8(2); w.uv(a.id); }
+    else if (a.kind === 'App') { w.u8(3); w.uv(a.id); } // **KT-870** — tag 3 append-only
     else throw new Error('BadActor');
   }
   function rActor(r) {
@@ -117,6 +118,7 @@
     if (t === 0) return { kind: 'Local' };
     if (t === 1) return { kind: 'Remote', id: r.uv() };
     if (t === 2) return { kind: 'Agent', id: r.uv() };
+    if (t === 3) return { kind: 'App', id: r.uv() }; // **KT-870** — audit/lifecycle app
     throw new Error('BadTag:' + t);
   }
   function roleCode(role) {

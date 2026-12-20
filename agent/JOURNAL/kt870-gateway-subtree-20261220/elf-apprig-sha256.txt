@@ -1,0 +1,1 @@
+37794c74a99792cf24f45c3806e27797551400e75d847de09a189886705c717f  kernel/target/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/5f074c754e64da81/out/termsrv_desktop.elf

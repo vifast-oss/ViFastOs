@@ -114,6 +114,78 @@ impl TreeStore {
         true
     }
 
+    /// **`KT-870`** — id kế tiếp sẽ cấp (chẩn đoán; block app không bao giờ trùng id hệ thống).
+    pub fn next_id(&self) -> NodeId {
+        self.next_id
+    }
+
+    /// **`KT-870`** — cấp nguyên một block `[base, base+count)` cho subtree app (không giao lại
+    /// cho `add_node` hệ thống); trả `base`.
+    pub fn reserve_id_block(&mut self, count: u32) -> Option<NodeId> {
+        let base = self.next_id;
+        let end = base.checked_add(count)?;
+        self.next_id = end;
+        Some(base)
+    }
+
+    /// **`KT-870`** — thêm node với `NodeId` định trước trong block đã cấp (root/node app);
+    /// tăng `version` parent + đẩy `Mutation` chuẩn như [`add_node`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_node_with_id(
+        &mut self,
+        id: NodeId,
+        parent: NodeId,
+        role: Role,
+        label: Option<&str>,
+        value: Value,
+        actions: &[String],
+        state: u32,
+    ) -> bool {
+        if self.nodes.contains_key(&id) || !self.nodes.contains_key(&parent) {
+            return false;
+        }
+        let mut node = Node::new(id, Some(parent), role);
+        node.label = label.map(String::from);
+        node.value = value;
+        node.actions = actions.to_vec();
+        node.state = state;
+        node.version = 1;
+        self.nodes.insert(id, node.clone());
+        self.pending.push(Mutation::Upsert(node));
+        if let Some(p) = self.nodes.get_mut(&parent) {
+            p.children.push(id);
+            p.version += 1;
+            let p_clone = p.clone();
+            self.pending.push(Mutation::Upsert(p_clone));
+        }
+        true
+    }
+
+    /// **`KT-870`** — xoá một node **lá** (không phải root); tăng `version`/bỏ khỏi `children`
+    /// của parent + đẩy `Remove` rồi `Upsert(parent)` chuẩn.
+    pub fn remove_leaf(&mut self, id: NodeId) -> bool {
+        let Some(node) = self.nodes.get(&id) else {
+            return false;
+        };
+        if id == self.root || !node.children.is_empty() {
+            return false;
+        }
+        let Some(parent) = node.parent else {
+            return false;
+        };
+        self.nodes.remove(&id);
+        if let Some(p) = self.nodes.get_mut(&parent) {
+            p.children.retain(|&c| c != id);
+            p.version += 1;
+            self.pending.push(Mutation::Remove(id));
+            let p_clone = p.clone();
+            self.pending.push(Mutation::Upsert(p_clone));
+            true
+        } else {
+            false
+        }
+    }
+
     /// **KT-831** — cập nhật `Value::Text` tại chỗ (tái dùng `String`), tăng `version`, trả bản
     /// clone Node cho `Event::Upsert`. Không đẩy `Mutation` — dùng cho mirror terminal trên ảnh
     /// U-mode heap nhỏ (tránh clone thừa trong `pending`).

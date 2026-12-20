@@ -16,3 +16,7 @@ ev-ack 0105070d
 ev-rejected 0106080005
 ev-rejected-app 01060909106b68c3b46e672063c3b32074e1bb8770
 ev-confirm 010701024d0d64656c657465202f746d702f61
+# **KT-870** — `Actor::App(u32)` tag 3 append-only (không đổi nghĩa vector cũ).
+ev-app-hello 0100050309
+ev-app-confirm 0107020303046e6f7465
+ev-app-lease 01040401060307

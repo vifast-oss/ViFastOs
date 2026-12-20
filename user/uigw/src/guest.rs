@@ -147,6 +147,8 @@ impl GuestDesktop {
             Some((_, Actor::Local)) => "local",
             Some((_, Actor::Agent(_))) => "agent",
             Some((_, Actor::Remote(_))) => "remote",
+            // **`KT-870`** — app không giữ lease (không phải client); nhánh exhaustive.
+            Some((_, Actor::App(_))) => "app",
         }
     }
 

@@ -1,0 +1,35 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt870/lib/vifast-ui-proto)
+error[E0432]: unresolved import `vifast_ui_proto::appbr`
+ --> lib/vifast-ui-proto/tests/appbr.rs:9:22
+  |
+9 | use vifast_ui_proto::appbr::{
+  |                      ^^^^^ could not find `appbr` in `vifast_ui_proto`
+
+error[E0599]: no variant, associated function, or constant named `App` found for enum `Actor` in the current scope
+   --> lib/vifast-ui-proto/tests/appbr.rs:481:50
+    |
+481 |         (Event::Hello { client: 5, actor: Actor::App(9) }, "0100050309"),
+    |                                                  ^^^ variant, associated function, or constant not found in `Actor`
+
+error[E0599]: no variant, associated function, or constant named `App` found for enum `Actor` in the current scope
+   --> lib/vifast-ui-proto/tests/appbr.rs:485:31
+    |
+485 |                 actor: Actor::App(3),
+    |                               ^^^ variant, associated function, or constant not found in `Actor`
+
+error[E0599]: no variant, associated function, or constant named `App` found for enum `Actor` in the current scope
+   --> lib/vifast-ui-proto/tests/appbr.rs:493:41
+    |
+493 |                 holder: Some((6, Actor::App(7))),
+    |                                         ^^^ variant, associated function, or constant not found in `Actor`
+
+error[E0599]: no variant, associated function, or constant named `App` found for enum `Actor` in the current scope
+   --> lib/vifast-ui-proto/tests/appbr.rs:507:71
+    |
+507 |     for a in [Actor::Local, Actor::Remote(1), Actor::Agent(1), Actor::App(1)] {
+    |                                                                       ^^^ variant, associated function, or constant not found in `Actor`
+
+Some errors have detailed explanations: E0432, E0599.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `vifast-ui-proto` (test "appbr") due to 5 previous errors
+rc=101

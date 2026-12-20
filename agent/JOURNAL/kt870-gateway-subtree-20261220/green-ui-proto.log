@@ -1,0 +1,80 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running unittests src/lib.rs (target/debug/build/vifast-ui-proto/4f9856e85cdce4b8/out/vifast_ui_proto-4f9856e85cdce4b8)
+
+running 7 tests
+test codec::tests::varint_overflow_rejected ... ok
+test codec::tests::bad_utf8_rejected ... ok
+test codec::tests::huge_length_rejected_before_alloc ... ok
+test frame::tests::deframer_resyncs_after_garbage ... ok
+test codec::tests::varint_round_trip_edges ... ok
+test frame::tests::corrupt_rejected ... ok
+test frame::tests::round_trip_edges ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/appbr.rs (target/debug/build/vifast-ui-proto/4bf168b453c3c100/out/appbr-4bf168b453c3c100)
+
+running 11 tests
+test constants_khop_thiet_ke_4_6 ... ok
+test node_bytes_dung_cong_thuc_3_2 ... ok
+test version_la_qua_version_bi_tu_choi ... ok
+test frame_tren_4096_bi_tu_choi_truoc_khi_doc ... ok
+test manifest_strict_thieu_dua_truong_version ... ok
+test manifest_round_trip_va_validate_hop_le ... ok
+test byte_envelope_ui_khong_thanh_app_request ... ok
+test actor_app_tag_3_append_only_va_golden ... ok
+test validate_manifest_duyet_moi_rang_buoc_3_1_va_d2_393 ... ok
+test round_trip_moi_bien_the ... ok
+test decoder_hostile_khong_panic_va_khong_cap_phat_vo_han ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/input_protocol.rs (target/debug/build/vifast-ui-proto/12a59af4d8e55f70/out/input_protocol-12a59af4d8e55f70)
+
+running 6 tests
+test field_kind_va_ime_mode_truth_table ... ok
+test reject_reason_moi_va_legacy_khong_doi ... ok
+test focus_va_cac_bien_the_input_roundtrip ... ok
+test rawkey_roundtrip_va_wire_khong_dung_chuoi ... ok
+test input_event_roundtrip_log_seq_none_va_byte_xau ... ok
+test golden_vectors_input_v1 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ps_frame.rs (target/debug/build/vifast-ui-proto/0b87e65b33e47633/out/ps_frame-0b87e65b33e47633)
+
+running 3 tests
+test shell_frame_carries_suspended_and_big_pids ... ok
+test shell_frame_matches_canonical_encoder ... ok
+test shell_frame_handles_zero_and_eight_entries ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/resize.rs (target/debug/build/vifast-ui-proto/1100bb0bcc2d32d3/out/resize-1100bb0bcc2d32d3)
+
+running 3 tests
+test vector_vang_v1_khong_doi ... ok
+test resize_envelope_roundtrip_va_thu_dang_wire ... ok
+test resize_bien_u32_va_loi_giai_ma ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/wire.rs (target/debug/build/vifast-ui-proto/bf31e8f57b1281d6/out/wire-bf31e8f57b1281d6)
+
+running 7 tests
+test wrong_version_rejected ... ok
+test unknown_role_survives_round_trip ... ok
+test frame_encode_into_appends_byte_identical_to_encode ... ok
+test round_trip_all_variants ... ok
+test golden_vectors_v1 ... ok
+test every_truncation_is_an_error_not_a_panic ... ok
+test deterministic_fuzz_never_panics ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests vifast_ui_proto
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

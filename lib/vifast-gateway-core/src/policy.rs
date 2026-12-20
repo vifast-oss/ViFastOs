@@ -35,6 +35,17 @@ pub struct ActorScope {
 
 impl ActorScope {
     /// Mặc định cho `Remote`: chỉ đọc (an toàn — tránh điều khiển từ xa ngoài ý muốn).
+    /// **`KT-870`** — scope rỗng cho `Actor::App`: không ghi, không action, không resize.
+    pub const fn app_none() -> Self {
+        Self {
+            can_write: false,
+            allow_all_non_destructive: false,
+            allowed_actions: Vec::new(),
+            confirm_actions: Vec::new(),
+            max_actions_per_window: 0,
+        }
+    }
+
     pub fn remote_readonly() -> Self {
         Self {
             can_write: false,
@@ -222,6 +233,8 @@ impl Policy {
             },
             Actor::Remote(_) => ActorScope::remote_readonly(),
             Actor::Agent(_) => ActorScope::agent_default(),
+            // **`KT-870`** — app không phải client, không có quyền ghi/duyệt gì trên cây chung.
+            Actor::App(_) => ActorScope::app_none(),
         }
     }
 
@@ -235,6 +248,7 @@ impl Policy {
             Actor::Local => 0,
             Actor::Remote(_) => 120,
             Actor::Agent(_) => 30,
+            Actor::App(_) => 0,
         }
     }
 
@@ -242,6 +256,9 @@ impl Policy {
     /// actor khác chỉ khi scope `can_write` (và gateway đã đòi writer lease trước đó). Không
     /// clone `ActorScope` ⇒ 0 cấp phát trên đường nóng.
     pub fn can_resize(&self, actor: Actor) -> bool {
+        if matches!(actor, Actor::App(_)) {
+            return false;
+        }
         match actor {
             Actor::Local => true,
             _ => match self.scopes.get(&actor) {
@@ -279,6 +296,10 @@ impl Policy {
 
     /// Đánh giá một hành động ghi lên nút có `role` đã biết.
     pub fn evaluate(&self, actor: Actor, role: Role, action: &Action) -> Decision {
+        // **`KT-870`** — `Actor::App` không bao giờ đi qua policy như client; deny tuyệt đối.
+        if matches!(actor, Actor::App(_)) {
+            return Decision::Deny;
+        }
         if matches!(actor, Actor::Local) {
             return Decision::Allow;
         }

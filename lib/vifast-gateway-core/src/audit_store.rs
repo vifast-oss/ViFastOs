@@ -27,7 +27,7 @@
 //!
 //! Payload nhị phân, không serde, encode **không cấp phát**:
 //! `gateway_seq` (varint u64), `tick` (varint u64), `client` (varint u32), `actor` (tag 0 Local /
-//! 1 Remote + id / 2 Agent + id; id varint u32), `action_id` (varint u64), `node` (tag 0 None /
+//! 1 Remote + id / 2 Agent + id / **3 App + id (KT-870, append-only)**; id varint u32), `action_id` (varint u64), `node` (tag 0 None /
 //! 1 Some + id; id varint u32), `outcome` (tag + dữ liệu), `summary` (varint len + UTF-8, cắt ≤
 //! [`MAX_SUMMARY_BYTES`]). Varint là LEB128 không dấu, tối đa 10 byte cho `u64`.
 //!
@@ -83,6 +83,8 @@ const SCAN_BLOCK: usize = 1024;
 const ACTOR_LOCAL: u8 = 0;
 const ACTOR_REMOTE: u8 = 1;
 const ACTOR_AGENT: u8 = 2;
+/// **`KT-870`** — `Actor::App(instance)` (append-only, id varint u32; không phải client).
+const ACTOR_APP: u8 = 3;
 const NODE_NONE: u8 = 0;
 const NODE_SOME: u8 = 1;
 const OUTCOME_ALLOWED: u8 = 0;
@@ -95,7 +97,7 @@ const OUTCOME_REJECTED: u8 = 5;
 /// Bảng mã ổn định cho `AuditOutcome::Rejected(&'static str)`: chỉ số mảng = byte ghi xuống đĩa.
 /// **KT-866**: chỉ append sau `"unknown"` (index 10 giữ nguyên = `REJECT_UNKNOWN`).
 /// **KT-865**: append `pair_denied` (index 14).
-const REJECT_CODES: [&str; 15] = [
+const REJECT_CODES: [&str; 38] = [
     "not_attached",
     "unknown_node",
     "rate_limited",
@@ -111,6 +113,31 @@ const REJECT_CODES: [&str; 15] = [
     "confirm_cancelled",
     "audit_read_only",
     "pair_denied",
+    // **`KT-870`** — mã app bridge append-only sau index 14 (không đổi nghĩa mã cũ):
+    // 19 mã `AppRejectCode::slug()` rồi 4 mã vòng đời/pending.
+    "app_bad_version",
+    "app_bad_message",
+    "app_too_large",
+    "app_not_registered",
+    "app_already_registered",
+    "app_busy",
+    "app_bad_manifest",
+    "app_quota_too_high",
+    "app_out_of_scope",
+    "app_forbidden",
+    "app_unknown_node",
+    "app_version_mismatch",
+    "app_quota_nodes",
+    "app_quota_bytes",
+    "app_rate_limited",
+    "app_revoked",
+    "app_not_focused",
+    "app_unsupported",
+    "app_unknown_pending",
+    "app_removed",
+    "app_timeout",
+    "app_rejected",
+    "app_action_timeout",
 ];
 /// Mã dành cho `"unknown"` và mọi mã `Rejected` lạ.
 const REJECT_UNKNOWN: u8 = 10;
@@ -313,6 +340,10 @@ pub fn encode_audit_chained(
             w.write_u8(ACTOR_AGENT)?;
             w.write_varint(u64::from(id))?;
         }
+        Actor::App(id) => {
+            w.write_u8(ACTOR_APP)?;
+            w.write_varint(u64::from(id))?;
+        }
     }
     w.write_varint(entry.action_id)?;
     match entry.node {
@@ -448,6 +479,7 @@ fn decode_payload(payload: &[u8]) -> Option<AuditEntry> {
         ACTOR_LOCAL => Actor::Local,
         ACTOR_REMOTE => Actor::Remote(r.read_varint_u32()?),
         ACTOR_AGENT => Actor::Agent(r.read_varint_u32()?),
+        ACTOR_APP => Actor::App(r.read_varint_u32()?),
         _ => return None,
     };
     let action_id: ActionId = r.read_varint()?;

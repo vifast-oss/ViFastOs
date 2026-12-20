@@ -1070,6 +1070,8 @@ fn audit_line(e: &AuditEntry) -> String {
         Actor::Local => String::from("local"),
         Actor::Remote(id) => format!("remote:{id}"),
         Actor::Agent(id) => format!("agent:{id}"),
+        // **`KT-870`** — audit app bridge (không phải client; không parse được từ query).
+        Actor::App(id) => format!("app:{id}"),
     };
     let outcome = match e.outcome {
         AuditOutcome::Allowed => String::from("allowed"),

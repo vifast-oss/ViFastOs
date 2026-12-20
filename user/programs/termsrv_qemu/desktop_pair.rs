@@ -68,6 +68,9 @@ impl Desktop {
                     grant.token
                 ),
                 Actor::Local => local_line!("pair fail profile={} reason=local", profile.name()),
+                Actor::App(_) => {
+                    local_line!("pair fail profile={} reason=app_forbidden", profile.name())
+                }
             },
             Err(error) => {
                 local_line!(

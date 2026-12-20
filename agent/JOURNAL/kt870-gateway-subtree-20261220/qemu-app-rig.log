@@ -1,0 +1,21 @@
+# app-rig.sh logdir=/tmp/kt870-apprig fault=0 legacy=0
+ok 1 - boot ảnh product-desktop,app-rig lên shell> (exit)
+ok 2 - kernel in dòng rig app CNode riêng (slot 11, caps_ok=1, check=1)
+ok 3 - copy 3 cap bridge sang cnode termsrv ô 49/50/51 (cho gateway KT-870)
+ok 4 - app in '# app: up'
+ok 5 - app dò 19 ô cấm: present=0 (không FS/net/GPU/input/console/Local/procsrv)
+ok 6 - app không in dòng leak nào
+ok 7 - app dùng được cap bridge/Frame/VSpace được phép
+ok 8 - app heartbeat qua 3 lượt Yield
+ok 9 - app thoát sạch: exit code=0 (kernel báo stop=exit)
+ok 10 - đọc pid app=213 từ dòng exit của kernel
+ok 11 - procsrv nhận fault_ep: '# proc: recv exit pid=213 code=0'
+ok 12 - shell wait 213 trả code=0 (fault_ep tới procsrv)
+ok 13 - cnode gốc không nhận thêm cap nào (root_used 31 -> 31)
+ok 14 - shell còn sống sau app (exit): echo after
+ok 15 - halt sạch: shell_exit=0
+ok 16 - không vượt hằng: untypeds=7/16 mappings_peak=226/1024 endpoints_cap=32
+ok 17 - log: 0 dòng PANIC
+ok 18 - log: 0 'not ok'
+# app-rig.sh: mode=exit pid=213 log=/tmp/kt870-apprig/rig.log
+# app-rig.sh: checks=18 fails=0 logdir=/tmp/kt870-apprig

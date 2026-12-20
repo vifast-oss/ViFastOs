@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+pub mod appbr;
 pub mod codec;
 pub mod frame;
 pub mod input;

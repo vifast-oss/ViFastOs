@@ -25,8 +25,14 @@ pub const KT742_WATCH: &[&str] = &[
     "../../user/programs/termsrv_qemu/server.rs",
     "../../user/programs/termsrv_qemu/ws_io.rs",
     "../../user/programs/termsrv_qemu/desktop.rs",
+    // **`KT-870`** — `termsrv_rng.rs` cũng là module của `termsrv_desktop.elf`; watch để đổi
+    // slot RNG 49/50/51 → 54/55/56 dựng lại ELF (hết đụng cap bridge app).
+    "../../user/programs/termsrv_qemu/termsrv_rng.rs",
     "../../user/programs/termsrv_qemu/desktop_ws.rs",
     "../../user/programs/termsrv_qemu/desktop_ui.rs",
+    // **`KT-870`** — app bridge trong guest (`app_selftest.rs`) + codec/authority app (`appbr.rs`,
+    // `app.rs`); thiếu watch ⇒ sửa các tệp này không dựng lại `termsrv_desktop.elf`.
+    "../../user/programs/termsrv_qemu/app_selftest.rs",
     "../../user/uigw/src/lib.rs",
     "../../user/uigw/src/audit_fs.rs",
     "../../user/uigw/src/files_fs.rs",
@@ -43,7 +49,10 @@ pub const KT742_WATCH: &[&str] = &[
     "../../user/uigw/src/proc_panel.rs",
     "../../lib/vifast-net/src/ws.rs",
     "../../lib/vifast-ui-proto/src/msg.rs",
+    // **`KT-870`** — codec app bridge + authority app.
+    "../../lib/vifast-ui-proto/src/appbr.rs",
     "../../lib/vifast-gateway-core/src/lib.rs",
+    "../../lib/vifast-gateway-core/src/app.rs",
     "../../lib/vifast-gateway-core/src/policy.rs",
     "../../lib/vifast-gateway-core/src/gateway.rs",
     "../../lib/vifast-gateway-core/src/audit_store.rs",
