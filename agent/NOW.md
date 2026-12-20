@@ -5,50 +5,57 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-20 12:45 JST)
+## Trạng thái (2026-12-20 16:05 JST)
 
 - **M1 ĐẠT** — T2 Đợt 0 118/118 `@94808892` + nightly core 3/3 `@38b54684` + soak 7/7 `@ad1de18e`
   cùng inputs `1da7be5802df77dc`. 8 task M1 (`KT-858/866/871/879/881/882/884/885`) **DONE**.
 - **Kế hoạch v0.1.3** (`D2-395`, `agent/JOURNAL/v0.1-ke-hoach-20261219.md`): **41 task** v0.1
-  (`KT-855..KT-892`, gồm `865b/866b/880b`): **28 DONE, 5 READY (`KT-865b`/`KT-866b`/`KT-870`/`KT-883`/`KT-889`),
-  0 REVIEW, 8 BLOCKED** (`KT-867`/`KT-872`/`KT-873`/`KT-874`/`KT-875`/`KT-876`/`KT-880`/`KT-880b`);
-  toàn sổ **134 hàng — 120 DONE, 5 READY, 0 REVIEW, 9 BLOCKED** (`KT-732` + 8 v0.1). Luôn đọc `QUEUE.md`.
-- **KT-865 DONE — auth core (v0.1-10)**: code `2df67b20` (base `accaa893`), journal `kt865-auth-core-20261220.md`.
-  `auth.rs`/`crypto.rs` mới; pairing **chỉ Local** (`Alt+P` Agent, `Alt+T` Remote-ro 10 s, `Alt+R` revoke-all;
-  RNG guest KT-882, vắng ⇒ fail-closed + `pair_denied`); token `vf1_` + 32 B entropy, registry chỉ lưu
-  `SHA-256("vifast-token-v1" || token)` + actor/profile/TTL/scope; actor từ token; hết hạn/revoke đóng WS,
-  nhả lease, huỷ Confirm; audit mint/revoke/expire; guest WS nhận Bearer (query rỗng khi có token; legacy
-  `?role=` còn → KT-865b); check 59/59 PASS; host `kt865_auth` 9/9, `kt865_ws_auth` 7/7; QEMU
-  `kt865-auth.sh` 15/15 (dương + âm no-RNG; audit sạch; 0 PANIC); `termsrv_desktop.elf` **101/160**
-  (+5 trang; ELF 307.720 B, sha256 `768312c2…`); SHA-256/HMAC API cho KT-866b.
-- **KT-886 DONE — DM-20 (v0.1-31)**: code `1d65993f` (+`bec32394`/`47a5d218`), merge `b2424d22`;
-  journal `kt886-rig-cnode-20261220.md`. Rig app U-mode CNode riêng (slot 11, self + bridge + Frame + bộ nhớ
-  + `fault_ep`; **0** cap FS/net/GPU/input/console/Local/procsrv), không `spawn` chung; feature `app-rig`/
-  `app-rig-fault` (0 byte ảnh khác); đỏ-trước `app-rig.sh` 9 đỏ + `desktop.sh` 6/21 + legacy-spawn lộ cap
-  7 FS/45 net/5 PS; xanh `app-rig.sh` 18/18 (lặp 9/9), `--fault` 19/19, `desktop.sh` 21/21, `spawn.sh` 93/93,
-  `product-smp` 56/56, `product-riscv64` 80/80; check PASS 256.629 ms; budget app-rig 167.648/262.144 B,
-  stack 26.648/49.152 B; 0 byte termsrv; T2 + nightly `@b2424d22` ⇒ DONE; `DM-20` ĐÓNG.
-- **T2 + nightly `@b2424d22`** (cây sạch): T2 118/118 PASS (`kt865-886-t2-pass3-20261220.log`; wall
-  1573835 ms; inputs `9a54042303286e98`, kernel-inputs `6303d32d32074272`, dirty=0) + nightly --core 3/3 PASS
-  (`kt865-886-core-20261220.log`; L1 557 s, Miri 778 s, mutants 2875 s; cùng inputs). 2 lượt T2 đỏ trước
-  (git-guard neg-test song song; spawn reap/wait) là race harness/procsrv đã phân loại
-  `kt865-886-tich-hop-20261220.md` §3.1; `termsrv_desktop.elf` **101/160** (còn 59; M2 ≤115, M3 ≤140, M4 ≤148).
-- **Đã xong khác**: `KT-888` DONE (DM-21; T2 + core `@ca53c497`, inputs `9f86e4fc655b12ef`), `KT-892` DONE
-  (A2; T2 `@d60e0e3c` + core `@c0ebaaa0`), `KT-887`/`KT-891`/`KT-885`/`KT-879`/`KT-881`/`KT-882`/`KT-884`/
-  `KT-871`/`KT-866`/`KT-858` DONE; `KT-855/856/857/859/860/862/864/868/869/877/878/890/861/863` DONE.
-- **Chờ/khóa**: READY `KT-865b`, `KT-866b`, `KT-870`, `KT-883`, `KT-889`; `KT-867` chờ `KT-865b`;
-  `KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-880` chờ `KT-889`; `KT-880b` chờ
-  `KT-880/883/859`; `KT-874` chờ `KT-865b/866b/873/880b`; `KT-875` chờ `KT-858/861/863/867/868/872/874/881/880b`;
-  `KT-876` chờ `KT-875`; `KT-732` BLOCKED; `KT-848` chờ K5′; `DM-17`/`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`
-  đóng; `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: giao `KT-866b` (audit head/anchor/verifier) + `KT-865b` (WS transport, bỏ `?role=`) +
-  `KT-883` (native renderer generic) → merge + T2/nightly → `KT-867`/`KT-870`/`KT-889`/`KT-880`/`KT-872` →
-  `KT-880b`/`KT-873` → `KT-874`/`KT-875`/`KT-876`.
-- **Bằng chứng neo**: T2 118/118 `@b2424d22` + core 3/3 `@b2424d22` (KT-865+KT-886, inputs
-  `9a54042303286e98`); `kt865-886-t2-pass3-20261220.log`, `kt865-886-core-20261220.log`,
-  `kt865-886-tich-hop-20261220.md`, `kt865-auth-core-20261220.md`, `kt886-rig-cnode-20261220.md`;
-  KT-888 `@ca53c497` (T2+core, inputs `9f86e4fc655b12ef`); KT-892 `@d60e0e3c`/`@c0ebaaa0`; M1
-  `@94808892`/`@38b54684`/`@ad1de18e`; `nightly/nightly-20261220-022630-b2424d22/`.
+  (`KT-855..KT-892`, gồm `865b/866b/880b`): **31 DONE, 3 READY (`KT-867`/`KT-870`/`KT-889`), 0 REVIEW,
+  7 BLOCKED** (`KT-872`/`KT-873`/`KT-874`/`KT-875`/`KT-876`/`KT-880`/`KT-880b`); toàn sổ **134 hàng —
+  123 DONE, 3 READY, 0 REVIEW, 8 BLOCKED** (`KT-732` + 7 v0.1). Luôn đọc `QUEUE.md`.
+- **KT-883 DONE — native renderer generic (v0.1-32)**: code `152c2903`, journal `kt883-native-renderer-20261220.md`.
+  `gpusrv/src/render.rs` generic N cửa sổ (`MAX_WINDOWS=16`, `FieldView`, `window_rect`, style theo `Role`,
+  TextField node dùng chung alloc/static, `hit_test`/`on_key` generic); bỏ hết `PANEL_*`/3 panel cứng;
+  `uigw` thêm cửa sổ 4 `Text` + TextField `note`; fixture chung Web/Native `test/fixtures/kt883-tree.tsv`;
+  host gpusrv 30/30, uigw 38/38, web_app 2/2, node `webapp-ok A..N`; QEMU desktop 21/21, mouse 15/15,
+  sync 16/16, editor 15/15, delete-persist 18/18, term-resize 9/9, kt865-auth 15/15; check PASS 401261 ms;
+  ELF +1 trang **102/160** (311.816 B; sha `0291cb10…`, ảnh cuối `833903c4…`).
+- **KT-865b DONE — WS auth transport strict (v0.1-29)**: code `b3633922`, journal `kt865b-ws-auth-20261220.md`.
+  `/ws` chỉ không query (mọi `?role=`/`?id=`/`?token=`/`?` ⇒ 403 trước 101); token chỉ
+  `Authorization: Bearer` hoặc `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>` (echo `vifast-ui`);
+  actor/scope chỉ từ `connect_token`, xoá `parse_ws_actor`; Web ô token chỉ bộ nhớ tab + subprotocol;
+  static `--ws-url` không query; harness `ws_token.sh` mint token thật qua Local pairing (`alt-p`/`alt-o`/
+  `alt-t`); sửa `after_ws_feed` đồng bộ guest-direct; `Alt+O` Remote read-only; host net ws 16/16, guest
+  `kt865b_ws_auth` 4/4, `kt865_ws_auth` 7/7; QEMU actor-roles 6/6, guest-ws-direct 12/12, guest-direct-web
+  8/8, term-resize 9/9, lease-timeout 5/5, sync 16/16, kt855-baseline rc=0; check PASS 283914 ms; 0 byte ELF;
+  nợ đường dev hosted/relay còn `?role=` (dev-only), docs token/Alt+O → KT-874.
+- **KT-866b DONE — audit head ngoài + anchor + verifier (v0.1-30)**: code `1df6fdab`, journal
+  `kt866b-audit-head-20261220.md`. Boot tag 32 B CSPRNG fail-closed; marker
+  `# [UIGW] audit-head v=1 tag=<64hex> seq=<u64> hash=<64hex> len=<u64>` sau append+sync Ok, boot head sau
+  recover trước ready; không đổi VFAU/marker cũ; anchor store host theo đĩa/seat đơn điệu; CLI
+  `vifast-uigw audit-verify` exit 0 OK / 2 TAMPER-TRUNCATED-ROLLBACK / 3 UNVERIFIED / 1 lỗi + JSON; dùng chung
+  `crypto::Sha256`; host 9/9 + 12/12 + clippy sạch; QEMU `kt866b-audit-head.sh` 34/34; regression audit-persist
+  10/10, desktop-sync 16/16, delete-persist 18/18; check PASS; 0 byte ELF; nợ TOFU `--init-anchor`, chưa lock
+  anchor đa tiến trình, `--allow-unanchored-tail`.
+- **T2 + nightly `@8b765fb6`** (cây sạch, merge KT-883+KT-865b+KT-866b): check PASS 193643 ms; T2
+  **118/118 PASS** một lượt (`kt883-865b-866b-t2-pass-20261220.log`; wall 1641053 ms; inputs
+  `d7238b2c3849d7dc`, kernel-inputs `269debbefaab5451`, dirty=0; count=734) + nightly --core **3/3 PASS**
+  (`kt883-865b-866b-core-20261220.log`; L1 571 s, Miri 901 s, đột biến 3057 s; cùng inputs);
+  `termsrv_desktop.elf` **102/160** (311.816 B, sha `c940ad6f…`; còn 58; M2 ≤115 ĐẠT, M3 ≤140, M4 ≤148).
+- **Đã xong khác**: KT-865/KT-886/KT-888/KT-892/KT-887/KT-891/KT-861/KT-863/KT-890 + 8 task M1 DONE.
+- **Chờ/khóa**: READY `KT-867` (TLS edge host + loopback guard + tài liệu tin cậy), `KT-870` (gateway
+  subtree/lifecycle app), `KT-889` (vendor/pin ViFastKey + conformance + ELF thật); `KT-872` chờ
+  `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-880` chờ `KT-889`; `KT-880b` chờ `KT-880/883/859`;
+  `KT-874` chờ `KT-865b/866b/873/880b`; `KT-875` chờ `KT-858/861/863/867/868/872/874/881/880b`; `KT-876` chờ
+  `KT-875`; `KT-732` BLOCKED; `KT-848` chờ K5′; `DM-17`/`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21` đóng; `DM-08`
+  chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
+- **Bước kế tiếp**: giao `KT-867` + `KT-870` + `KT-889` → merge + T2/nightly → `KT-880`/`KT-872` →
+  `KT-880b`/`KT-873` → `KT-874`/`KT-875`/`KT-876`; cập nhật 2 check trần trang cũ 96 ngoài T2.
+- **Bằng chứng neo**: T2 + core `@8b765fb6` (inputs `d7238b2c3849d7dc`); `kt883-865b-866b-t2-pass-20261220.log`,
+  `kt883-865b-866b-core-20261220.log`, `kt883-865b-866b-tich-hop-20261220.md`, `kt883-native-renderer-20261220.md`,
+  `kt865b-ws-auth-20261220.md`, `kt866b-audit-head-20261220.md`; KT-865+886 `@b2424d22` (inputs
+  `9a54042303286e98`); KT-888 `@ca53c497`; KT-892 `@d60e0e3c`/`@c0ebaaa0`; M1 `@94808892`/`@38b54684`/`@ad1de18e`;
+  `nightly/nightly-20261220-051313-8b765fb6/`.
 
 ## Điểm vào & lệnh hay dùng
 
@@ -70,8 +77,10 @@
 
 - **Files** (desktop): chỉ tệp thường gốc `/`, tên ≤ 23 B, Preview ≤ 256 B; chưa create/rename ở panel
   Files; ẩn + chặn `/audit.log`; audit hash-chain **không** phát hiện cắt đuôi khi không có head ngoài.
-- **Desktop**: Processes thật DONE (`KT-884`; nợ tên state → `KT-873`); **native renderer cứng 3
-  panel** (`KT-883`, READY); tablet chỉ QEMU `virt`/`product-desktop`; chưa chuột phải/cuộn/kéo;
+- **Desktop**: Processes thật DONE (`KT-884`; nợ tên state → `KT-873`); **native renderer generic theo
+  Role/Action** (`KT-883` DONE: N cửa sổ, TextField node, fixture chung Web/Native; nợ Focus/Input/raw-key/
+  IME vào TextField + cửa sổ `Text` gõ phím native → `KT-880b`; `desktop_ppm.py` vẫn hình học 3 panel);
+  tablet chỉ QEMU `virt`/`product-desktop`; chưa chuột phải/cuộn/kéo;
   Editor chỉ append + backspace, tệp > 512 B từ chối mở, Local save không audit; không kill con
   foreground (`KT-841a`); legacy `OP_*` bump ở `fs_qemu` (`KT-843`); Web Terminal chưa có action
   `run`, modal Confirm cần render mark (mở sau KT-883).
@@ -84,27 +93,33 @@
   `proc_spawn_pool`/`proc_pager`/`proc_irq` còn `Task::new`/by-value (follow-up out-param, không chặn
   DM-21; `proc_spawn_pool` inline làm frame `run` 10.080→12.416 B @160); entry REG cũ nếu TCB ObjId
   tái dùng trước `register`; `product-net` thuần lỗi build `ns_up` có sẵn từ trước.
-- **Tin cậy**: RNG fail-closed (`KT-882` DONE); policy/audit (`KT-866` DONE); token/pairing/core
-  (`KT-865` DONE); **chưa head/verifier ngoài (`KT-866b` READY)**; actor còn nhận legacy `?role=` khi
-  không có Authorization (`KT-865b` READY); `spawn` con dùng chung root CNode (`KT-886` DONE — rig app
-  CNode riêng slot 11 + `fault_ep`, DM-20).
+- **Tin cậy**: RNG fail-closed (`KT-882` DONE); policy/audit (`KT-866` DONE); token/pairing/core (`KT-865`
+  DONE); WS strict `/ws` không query, Bearer + subprotocol (`KT-865b` DONE); head/anchor/verifier host-only
+  (`KT-866b` DONE: tag boot 32 B, anchor store host đơn điệu, CLI `audit-verify`; nợ TOFU `--init-anchor`,
+  anchor chưa lock đa tiến trình, `--allow-unanchored-tail`); đường dev hosted/relay còn `?role=` (dev-only,
+  checker sản phẩm 0 hit; KT-867/874); `spawn` con dùng chung root CNode (`KT-886` DONE — rig app CNode
+  riêng slot 11 + `fault_ep`, DM-20).
 - **ViFastKey**: spike `KT-878` — stock +≈47 trang, heap ≥112 KiB, **không lắp**; hướng A `KT-885`
   đạt **trong harness** (+9,4 trang, heap 0 B, 10.404/10.404; commit `71e1a68` cục bộ); chưa vendor/pin
   (`KT-889` READY), chưa nối UI, chưa thêm dependency sản phẩm.
-- **Web**: renderer đã generic theo Role/action (`KT-860` DONE); checker `KT-881` DONE; panel Files
-  semantic qua `hub --desktop-relay` trống; host relay/console-parse còn; relay đồng bộ terminal;
-  hosted Web UI không còn option Local (`D2-380`).
-- **Bộ nhớ/trang**: heap desktop free-list 64 KiB (`KT-862` DONE); **`termsrv_desktop` 101/160 trang**
-  (KT-865 +5; KT-888 DONE: cap profile-gated 160/96, ratchet `<used>/<cap>`; còn 59 trang; ratchet M2 ≤115,
-  M3 ≤140, M4 ≤148); KT-890 tách `termsrv_qemu/` dùng `--remap-path-prefix` giữ path bytes (nợ: gỡ
+- **Web**: renderer đã generic theo Role/action (`KT-860` DONE); checker `KT-881` DONE; Web nhập token
+  trong bộ nhớ tab + subprotocol (`KT-865b` DONE); panel Files semantic qua `hub --desktop-relay` trống;
+  host relay/console-parse còn (dev-only); relay đồng bộ terminal; hosted Web UI không còn option Local
+  (`D2-380`), hosted/relay dev vẫn `?role=`; TLS edge/loopback guard → `KT-867` READY.
+- **Bộ nhớ/trang**: heap desktop free-list 64 KiB (`KT-862` DONE); **`termsrv_desktop` 102/160 trang**
+  (KT-883 +1; KT-865 +5; KT-888 DONE: cap profile-gated 160/96, ratchet `<used>/<cap>`; còn 58 trang; M2 ≤115
+  ĐẠT, M3 ≤140, M4 ≤148); KT-890 tách `termsrv_qemu/` dùng `--remap-path-prefix` giữ path bytes (nợ: gỡ
   remap sau KT-888); chưa dynamic PageSource/broker/quota; CNode 64 ô/`RAM_UNTYPED` dùng chung.
 - **Cổng**: flake tải đã gặp — spawn `caps` 203/202 (T2 M1 attempt4 + KT-892 pass1), net-nc `recv`
   Timeout, actor-roles treo sau `ifconfig`; log ở `kt892-flake-20261220/`; trước A2 cũng đỏ dưới tải.
   RTC harness flaky; marker `native sel` có thể dính cuối dòng shell; T2 KT-865+KT-886 đỏ 2 lượt trước
   do race harness/procsrv (git-guard `--selftest-parallel` đếm worktree 11→10; `spawn.sh` check reap/wait
   trước khi procsrv tiêu thụ `FAULT_EXIT` — `wait` 65535/137, `recv exit` sau `wait`) đã phân loại
-  (`kt865-886-tich-hop-20261220.md` §3.1; log cùng thư mục); pass3 118/118 cùng cây; K6 còn `N1`/`N3`
-  MỘT PHẦN (`agent/BLOCKED.md`).
+  (`kt865-886-tich-hop-20261220.md` §3.1; log cùng thư mục); pass3 118/118 cùng cây; đợt KT-883/865b/866b:
+  T2 1 lượt + nightly sạch; agent chạy song song gặp `guest-ws-direct` treo boot `ns: register name=net`
+  (1 lần), `actor-roles` retry nội bộ hub=1, timeout do tải — log trong thư mục bằng chứng task; **2 check
+  trần trang cũ 96/96** ngoài T2 (`kt861-web-parity` 16/17, `kt884-processes` 14/15) cần cập nhật cap 160
+  đã duyệt (giữ stack 7 + IPC 1); K6 còn `N1`/`N3` MỘT PHẦN (`agent/BLOCKED.md`).
 - **Lịch sử & bài học** chắt từ kế hoạch/nhật ký cũ: `docs/hien-trang/08-lich-su-u1-u3.md`; toàn văn
   cũ ở tag `docs-archive-2026-12-18`.
 

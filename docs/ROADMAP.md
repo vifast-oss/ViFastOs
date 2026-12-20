@@ -93,37 +93,39 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
 (bản **v0.1.3**; `D2-395`). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (**41 task v0.1**
-`KT-855..KT-892`, gồm `865b/866b/880b`: 28 DONE, 5 READY (`KT-865b`/`KT-866b`/`KT-870`/`KT-883`/`KT-889`),
-0 REVIEW, 8 BLOCKED; toàn sổ 134 hàng — 120 DONE, 5 READY, 0 REVIEW, 9 BLOCKED gồm `KT-732`); nhu cầu kernel:
+`KT-855..KT-892`, gồm `865b/866b/880b`: 31 DONE, 3 READY (`KT-867`/`KT-870`/`KT-889`),
+0 REVIEW, 7 BLOCKED; toàn sổ 134 hàng — 123 DONE, 3 READY, 0 REVIEW, 8 BLOCKED gồm `KT-732`); nhu cầu kernel:
 [`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`); quyết định:
 [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
 **Tiến độ 2026-12-20 (`D2-395`):** **M0 ĐẠT** — baseline `KT-855`, ADR `KT-877`, threat model `KT-864`,
 bridge `KT-869`, spike `KT-878` (stock không lắp → hướng A), Web generic `KT-860`, `KT-856` DONE.
-T2 Đợt 0 **118/118 PASS `@94808892`**; **nightly --core 3/3 PASS `@38b54684`**; **nightly --soak 7/7 PASS
-`@ad1de18e`** (cùng `inputs=1da7be5802df77dc`). **8 task đã DONE** (`KT-858`, `KT-866`, `KT-871`, `KT-879`,
-`KT-881`, `KT-882`, `KT-884`, `KT-885`), `KT-861` READY, **M1 ĐẠT**. **`KT-887` DONE — NO-GO `DM-21` nguyên
-trạng**: CNode/object/ELF/gate không chặn; blocker duy nhất là **stack boot 64 KiB** (55.696/65.536 B;
-+13×768=9.984 B > 9.840 B dư khi cap 160); ELF 88 PT_LOAD + 7 stack + 1 IPC = **96/96**, `.rodata` còn
-còn **89 B**. **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → **`KT-892` DONE**
-(A2: stack đỉnh @160 tạm **28.312 B** ≤49.152, biên tới guard 37.224 B; 0 đổi `smp.rs`/asm/linker;
-0 byte termsrv; `product-all` 80/80, `product-smp` 56/56; T2 118/118 `@d60e0e3c` + nightly core 3/3
-`@c0ebaaa0`, inputs `58372a0efb54c6d3`) → **`KT-888` DONE** (`DM-21`, `7e79df11`: `MAX_INIT_PAGES`
-profile-gated **160** (`profile-general`)/**96** (`product-all`); ratchet `<used>/<cap>` host-side trong
-`build_desktop.rs`; `termsrv_desktop.elf` **96/160**, 0 byte delta; đỏ-trước 97/96 `kind=Image` → 97/160
-PASS, 161 reject sạch; `product-all` 80/80, `product-smp` 56/56, `product-general` 34/34, `desktop.sh`
-15/15; T2 118/118 `@ca53c497` + nightly core 3/3 `@ca53c497`, inputs `9f86e4fc655b12ef`). **`KT-865` DONE**
-(auth core, `2df67b20`: pairing Local, token registry hash/actor/scope/TTL/revoke, actor từ token, audit
-mint/revoke, Bearer guest WS; crypto API dùng chung; check 59/59; QEMU `kt865-auth.sh` 15/15; ELF
-**101/160**, +5 trang) và **`KT-886` DONE** (`DM-20`, `1d65993f`: rig app CNode riêng slot 11 +
-`fault_ep`, 0 cap FS/net/GPU/input/console/Local/procsrv, không `spawn` chung; `app-rig` 18/18,
-`--fault` 19/19, `desktop.sh` 21/21, `spawn.sh` 93/93, `product-smp` 56/56, `product-riscv64` 80/80;
-0 byte termsrv; T2 118/118 + nightly core 3/3 `@b2424d22`, inputs `9a54042303286e98`). B/C/D/E
-không phải hướng chính. **READY**: `KT-865b`, `KT-866b`, `KT-870`, `KT-883`, `KT-889`; `KT-867`
-TLS ngoài ELF; `KT-880` chờ `KT-889`; `KT-867` chờ `KT-865b`; `KT-872` chờ
-`KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`; `KT-874`/`KT-875`/
-`KT-876` chờ chuỗi trước. `KT-863` DONE (leak-slope 0 B, 0 byte delta); `KT-890` DONE (tách
-`termsrv_qemu/`, ELF size/ABI/trang giữ, sha đổi do thứ tự module/line); `KT-861` DONE (Web parity 17/17;
-nợ Terminal run/modal mở sau KT-888).
+**M1 ĐẠT** — 8 task `KT-858/866/871/879/881/882/884/885` DONE; T2 Đợt 0 **118/118 PASS `@94808892`**;
+**nightly --core 3/3 PASS `@38b54684`**; **nightly --soak 7/7 PASS `@ad1de18e`** (cùng
+`inputs=1da7be5802df77dc`). **`KT-887` DONE — NO-GO `DM-21` nguyên trạng**; **`D2-395` chọn `A2→A1`**
+→ `KT-891`/`KT-892` DONE (A2: stack đỉnh @160 tạm **28.312 B** ≤49.152; 0 đổi `smp.rs`/asm/linker) →
+**`KT-888` DONE** (`DM-21`, `7e79df11`: `MAX_INIT_PAGES` profile-gated **160** (`profile-general`) /
+**96** (`product-all`), ratchet `<used>/<cap>` host-side; T2 118/118 + nightly core 3/3 `@ca53c497`,
+inputs `9f86e4fc655b12ef`). **`KT-865` DONE** (auth core, `2df67b20`: pairing Local, token registry
+hash/actor/scope/TTL/revoke, actor từ token, audit mint/revoke, Bearer guest WS; crypto API dùng chung;
+QEMU `kt865-auth.sh` 15/15; ELF 101/160 +5 trang; T2+core `@b2424d22`, inputs `9a54042303286e98`) và
+**`KT-886` DONE** (`DM-20`, `1d65993f`: rig app CNode riêng slot 11 + `fault_ep`, 0 cap
+FS/net/GPU/input/console/Local/procsrv, không `spawn` chung; `app-rig` 18/18, `--fault` 19/19,
+`desktop.sh` 21/21, `spawn.sh` 93/93, `product-smp` 56/56, `product-riscv64` 80/80; 0 byte termsrv;
+T2+core `@b2424d22`). **`KT-883` DONE** (native renderer generic Role/Action, N cửa sổ, TextField node,
+fixture chung Web/Native; `152c2903`; ELF **102/160** +1 trang; desktop 21/21, host 30/38/2),
+**`KT-865b` DONE** (WS `/ws` không query, Bearer + `Sec-WebSocket-Protocol: vifast-ui,
+vifast-token.<token>`, bỏ `?role=`/`parse_ws_actor`, Web ô token bộ nhớ tab, harness token thật;
+`b3633922`; 0 byte ELF), **`KT-866b` DONE** (audit head ngoài, boot tag CSPRNG, anchor store host đơn
+điệu, CLI `audit-verify` exit 0/2/3/1 + JSON; `1df6fdab`; QEMU 34/34; 0 byte ELF) — **T2 118/118 PASS
+`@8b765fb6`** (một lượt; wall 1641053 ms; inputs `d7238b2c3849d7dc`, kernel-inputs `269debbefaab5451`,
+dirty=0; count=734) + **nightly --core 3/3 PASS `@8b765fb6`** (L1 571 s, Miri 901 s, đột biến 3057 s;
+cùng inputs). **`termsrv_desktop.elf` 102/160** (311.816 B; sha `c940ad6f…`; M2 ≤115 ĐẠT, M3 ≤140,
+M4 ≤148). **READY**: `KT-867` (TLS edge host + loopback guard + tài liệu tin cậy), `KT-870` (gateway
+subtree/lifecycle app), `KT-889` (vendor/pin ViFastKey + conformance + ELF thật); `KT-872` chờ
+`KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-880` chờ `KT-889`; `KT-880b` chờ
+`KT-880/883/859`; `KT-874` chờ `KT-865b/866b/873/880b`; `KT-875`/`KT-876` chờ chuỗi trước. `KT-863`/
+`KT-890`/`KT-861` DONE; B/C/D/E không phải hướng chính. Nợ: 2 check trần trang cũ 96/96 ngoài T2
+(`kt861-web-parity`, `kt884-processes`) cần cập nhật cap 160.
 
 **Mục tiêu sản phẩm:** bản dùng được cho một người dùng trên QEMU — Web + Native + Agent trên cùng cây
 ngữ nghĩa, **gõ tiếng Việt tối thiểu (ViFastKey Telex/VNI) trong Terminal/Editor/native TextField**,

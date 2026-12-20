@@ -151,40 +151,37 @@ trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch
 **Kế hoạch v0.1 — bản v0.1.3 (`D2-387`..`D2-395`, 2026-12-19; M0 ĐẠT)**: bản dùng được cho một người
 dùng trên QEMU, tính theo **mốc M0–M4** + M5 hậu phát hành (không lịch/tuần) — xem
 [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md) và
-[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): 28 DONE,
-5 READY (`KT-865b`/`KT-866b`/`KT-870`/`KT-883`/`KT-889`), 0 REVIEW, 8 BLOCKED trong
+[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): **31 DONE**,
+**3 READY** (`KT-867`/`KT-870`/`KT-889`), 0 REVIEW, **7 BLOCKED** trong
 [`../../agent/QUEUE.md`](../../agent/QUEUE.md).
 Trọng tâm: **chốt kiến trúc nền + cấm đường demo/host relay/console-parse trong sản phẩm** (`KT-877`/
-`KT-881`, DONE), guest-direct Web + generic renderer (Web `KT-860` DONE; **native
-chưa — `KT-883`**), `DM-18` timeout/wfi (`KT-858` DONE), **`DM-19` RNG
-ảnh sản phẩm (`KT-882` DONE)** + **`DM-20` rig app CNode riêng (`KT-886` DONE)**, token/pairing/scope/audit
-đầy đủ + fail-closed (`KT-865` DONE; `KT-865b`/`KT-866b` READY) + head ngoài (`KT-866b` READY), TLS edge host cho dev preview (**TLS ngoài `termsrv_desktop.elf`**), app bridge **user-space**
-(`KT-869` DONE) + app ngoài process riêng subtree scoped (`KT-870`/`KT-872`), **Processes thật (`KT-884`
-DONE)**, SDK Rust + Elm-style (`KT-871`, DONE), và
-**input tiếng Việt tối thiểu**: `KT-878` spike stock không lắp (+≈47 trang, heap ≥112 KiB) → `KT-885`
-hướng A **đạt trong harness** (+9,4 trang, heap 0 B, 10.404/10.404; chỉ riscv64; DONE)
-→ `KT-889` vendor/pin + đo ELF thật (READY); `KT-879` raw-key/IME user-space (DONE; 0 `spec/`);
-`KT-880` Terminal/Editor, `KT-880b` native TextField + Web boundary.
-**ViScript ngoài v0.1**; kernel v0.1 `DM-18` + `DM-19` + `DM-20` + **`DM-21b`** (A2 cho biên stack
-boot) + **`DM-21`** (cap 160, `KT-888` DONE).
-**Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` = **101/160** (KT-865 +5 trang; còn 59; cap
-profile-gated 160/96; `KT-888` DONE; ratchet M2 ≤115, M3 ≤140, M4 ≤148). **`KT-887` DONE — NO-GO `DM-21` nguyên trạng** vì stack boot 64 KiB
-(55.696/65.536 B; cap 160 cần thêm 9.984 B > 9.840 B dư). **`D2-395` chọn A2**: **`KT-891` DONE**
-(A2 khả thi; A1 phá envelope) → **`KT-892` DONE** (A2: stack đỉnh @160 tạm **28.312 B** ≤49.152, biên tới
-guard 37.224 B; 0 đổi `smp.rs`/asm/linker; 0 byte termsrv; T2 118/118 `@d60e0e3c` + nightly core 3/3
-`@c0ebaaa0`, inputs `58372a0efb54c6d3`) → **`KT-888` DONE** (`DM-21`, `7e79df11`: profile-gated
-`MAX_INIT_PAGES=160/96`, ratchet `<used>/<cap>` host-side; `termsrv_desktop.elf` **96/160**, 0 byte
-delta; 97/160 PASS, 161 reject sạch; T2 118/118 `@ca53c497` + core 3/3 `@ca53c497`, inputs
-`9f86e4fc655b12ef`); B/C/D/E không phải hướng chính.
-`KT-863` DONE (leak-slope 0 B, 0 byte delta); `KT-890` DONE (tách `termsrv_qemu/`, ELF size/ABI/trang
-giữ, sha đổi do thứ tự module/line); `KT-861` DONE (Web parity 17/17, ELF delta=0; nợ Terminal run/modal
-mở sau KT-888); **READY**: `KT-865b`/`KT-866b`/`KT-870`/`KT-883`/`KT-889`; `KT-880` chờ `KT-889`.
-**T2 118/118 PASS `@b2424d22`** + **nightly --core 3/3 PASS `@b2424d22`** (KT-865+KT-886, inputs
-`9a54042303286e98`; 2 lượt T2 đỏ trước là race harness/procsrv đã phân loại); trước đó KT-888 T2+core
-`@ca53c497` (inputs `9f86e4fc655b12ef`); trước đó KT-892 T2 `@d60e0e3c` + core `@c0ebaaa0`; T2 Đợt 0 118/118 `@94808892` + core 3/3 `@38b54684` + soak 7/7 `@ad1de18e`
-(inputs `1da7be5802df77dc`). 8 task M1 **DONE**, **M1 ĐẠT**. Local seat = native desktop;
-Web renderer đã generic (`KT-860` DONE); `KT-862`/`KT-868` đã DONE; host relay/console-parse còn nợ
-(`KT-861` DONE; `KT-881` DONE); **native renderer vẫn 3 panel (`KT-883` READY)**;
+`KT-881`, DONE), guest-direct Web + generic renderer (**Web `KT-860` DONE; native `KT-883` DONE** —
+N cửa sổ, TextField node, fixture chung), `DM-18` timeout/wfi (`KT-858` DONE), **`DM-19` RNG ảnh sản phẩm
+(`KT-882` DONE)** + **`DM-20` rig app CNode riêng (`KT-886` DONE)**, token/pairing/scope/audit đầy đủ +
+fail-closed (`KT-865` DONE) + WS strict `/ws` không query, Bearer + `Sec-WebSocket-Protocol` (`KT-865b`
+DONE) + head/anchor/verifier host (`KT-866b` DONE), TLS edge host cho dev preview (**TLS ngoài
+`termsrv_desktop.elf`**, `KT-867` READY), app bridge **user-space** (`KT-869` DONE) + app ngoài process
+riêng subtree scoped (`KT-870`/`KT-872`), **Processes thật (`KT-884` DONE)**, SDK Rust + Elm-style
+(`KT-871` DONE), và **input tiếng Việt tối thiểu**: `KT-878` spike stock không lắp → `KT-885` hướng A
+đạt trong harness (+9,4 trang, heap 0 B, 10.404/10.404; DONE) → `KT-889` vendor/pin + đo ELF thật
+(READY); `KT-879` raw-key/IME user-space (DONE; 0 `spec/`); `KT-880` Terminal/Editor, `KT-880b` native
+TextField + Web boundary.
+**ViScript ngoài v0.1**; kernel v0.1 `DM-18` + `DM-19` + `DM-20` + **`DM-21b`** (A2 cho biên stack boot)
++ **`DM-21`** (cap 160, `KT-888` DONE).
+**Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` = **102/160** (KT-883 +1 trang; KT-865 +5;
+còn 58; cap profile-gated 160/96; `KT-888` DONE; ratchet M2 ≤115 ĐẠT, M3 ≤140, M4 ≤148). **`KT-887`
+DONE — NO-GO `DM-21` nguyên trạng** vì stack boot 64 KiB (55.696/65.536 B). **`D2-395` chọn A2**:
+`KT-891` DONE → `KT-892` DONE (stack đỉnh @160 tạm **28.312 B** ≤49.152; 0 đổi `smp.rs`/asm/linker) →
+`KT-888` DONE; B/C/D/E không phải hướng chính. `KT-863`/`KT-890`/`KT-861` DONE; **READY**: `KT-867`/
+`KT-870`/`KT-889`; `KT-880` chờ `KT-889`; `KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ
+`KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`; `KT-874` chờ `KT-865b/866b/873/880b`; `KT-875`/`KT-876`
+chờ chuỗi trước. **T2 118/118 PASS `@8b765fb6`** (một lượt; wall 1641053 ms; inputs
+`d7238b2c3849d7dc`, kernel-inputs `269debbefaab5451`, dirty=0) + **nightly --core 3/3 PASS `@8b765fb6`**
+(L1 571 s, Miri 901 s, đột biến 3057 s; cùng inputs); trước đó KT-865+886 `@b2424d22` (inputs
+`9a54042303286e98`), KT-888 `@ca53c497` (inputs `9f86e4fc655b12ef`), KT-892 `@d60e0e3c`/`@c0ebaaa0`,
+M1 `@94808892`/`@38b54684`/`@ad1de18e` (inputs `1da7be5802df77dc`). 8 task M1 **DONE**, **M1 ĐẠT**.
+Local seat = native desktop; Web renderer generic (`KT-860` DONE); host relay/console-parse còn (dev-only;
+`KT-865b` bỏ `?role=` khỏi sản phẩm; `KT-867` TLS edge/loopback guard; nợ 2 check trần 96 cũ ngoài T2);
 Files/Processes thật: Processes DONE (`KT-884`), Files chờ `KT-873`.
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)

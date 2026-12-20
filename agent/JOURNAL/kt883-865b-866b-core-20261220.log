@@ -1,0 +1,14 @@
+# measure-lock: ĐÃ GIỮ khoá máy đo (pid=19336 host=mps nhãn="nightly --core (Mức D-Core: L1-full + Miri + đột biến --jobs 1; KHÔNG soak/ảnh sản phẩm — D2-322)")
+== v2 nightly: phạm vi --core (Mức D-Core: L1-full + Miri + đột biến --jobs 1; KHÔNG soak/ảnh sản phẩm — D2-322) ==
+   HEAD=8b765fb6 dirty=0; bằng chứng: /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261220-051313-8b765fb6
+--- nightly 1: L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000)
+--- nightly 1: PASS (571s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261220-051313-8b765fb6/step-1-l1.log)
+--- nightly 2: Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a))
+--- nightly 2: PASS (901s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261220-051313-8b765fb6/step-2-miri.log)
+--- nightly 3: Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)
+--- nightly 3: PASS (3057s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261220-051313-8b765fb6/step-3-mutation.log)
+# build: algo=kt134-v6 inputs=d7238b2c3849d7dc dirty=0
+nightly-report: đã ghi `agent/JOURNAL/nightly/nightly-20261220-051313-8b765fb6/summary.log` + `/Users/mps/dvchd/ViFastOs/agent/reports/STATUS.md` (3 bước, kết quả PASS)
+v2 nightly: PASS (3/3 bước; bằng chứng /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261220-051313-8b765fb6; STATUS.md đã sinh)
+# measure-lock: đã nhả khoá (pid=19336)
+NIGHTLY_RC=0
