@@ -10,25 +10,28 @@
 
 `KT-848` giữ ở U6, **chưa có trong `QUEUE`** cho tới khi có phần cứng/log máy x86 K5′ (không bịa
 số đo). Trong backlog **v0.1** (`D2-387`..`D2-395`, bản **v0.1.3**), **41 task** (`KT-855..KT-892`,
-gồm `865b/866b/880b`): **31 DONE, 3 READY (`KT-867`/`KT-870`/`KT-889`), 0 REVIEW, 7 BLOCKED**
-(chi tiết trong `QUEUE.md`); toàn sổ **134 hàng — 123 DONE, 3 READY, 0 REVIEW, 8 BLOCKED (gồm `KT-732`)**.
-`KT-732` là task BLOCKED tồn đọng duy nhất ngoài backlog v0.1. **M1 ĐẠT**: 8 task
-`KT-858/866/871/879/881/882/884/885` đã **DONE**; `KT-892` (A2), `KT-888` (DM-21, cap 160/96 +
-ratchet), `KT-865` (auth core, ELF 101/160), `KT-883` (renderer generic, ELF **102/160** +1 trang),
-`KT-865b` (WS strict `/ws` không query, Bearer + subprotocol, Web token, harness token thật),
-`KT-866b` (audit head ngoài + anchor + verifier CLI; QEMU 34/34), `KT-886` (DM-20 rig app CNode
-riêng); `KT-861`/`KT-863`/`KT-890` DONE; `KT-887` DONE; **T2 118/118 + nightly core 3/3 `@8b765fb6`**
-(inputs `d7238b2c3849d7dc`; trước đó KT-865+886 `@b2424d22`, inputs `9a54042303286e98`).
-**Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` **102/160 trang** (KT-883 +1; còn 58; M2 ≤115
-ĐẠT, M3 ≤140, M4 ≤148); **`KT-887` DONE — NO-GO `DM-21` nguyên trạng** (stack boot 64 KiB; A2→A1
-chọn A2, `KT-891`/`KT-892` DONE; `MAX_INIT_PAGES` profile-gated 160/96 + ratchet `KT-888` DONE).
-**READY**: `KT-867` (TLS edge host + loopback guard + tài liệu tin cậy), `KT-870` (gateway subtree/
-lifecycle app), `KT-889` (vendor/pin ViFastKey + conformance + ELF thật); `KT-872` chờ
-`KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-880` chờ `KT-889`; `KT-880b` chờ
-`KT-880/883/859`; `KT-874` chờ `KT-865b/866b/873/880b`; `KT-875` chờ
-`KT-858/861/863/867/868/872/874/881/880b`; `KT-876` chờ `KT-875`. U5.2 (`KT-850`/`851`/`852`) và U5.3
-(`KT-853`/`KT-854`) DONE; `DM-17`/`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21` đóng; `KT-867` TLS ngoài ELF;
-2 check trần trang cũ 96/96 ngoài T2 (`kt861-web-parity`, `kt884-processes`) cần cập nhật cap 160.
+gồm `865b/866b/880b`): **34 DONE, 0 REVIEW, 5 BLOCKED** (`KT-873`/`KT-874`/`KT-875`/`KT-876`/`KT-880b`),
+**2 READY** (`KT-880`/`KT-872`) (chi tiết trong `QUEUE.md`); toàn sổ **134 hàng — 126 DONE, 2 READY,
+0 REVIEW, 6 BLOCKED (gồm `KT-732`)**. `KT-732` là task BLOCKED tồn đọng duy nhất ngoài backlog v0.1.
+**M1 ĐẠT**: 8 task `KT-858/866/871/879/881/882/884/885` **DONE**; `KT-892` (A2), `KT-888` (DM-21,
+cap 160/96 + ratchet), `KT-865` (auth core), `KT-883` (renderer generic), `KT-865b` (WS strict),
+`KT-866b` (audit head ngoài + anchor + verifier), `KT-886` (DM-20 rig app CNode riêng); `KT-861`/
+`KT-863`/`KT-890`/`KT-887` DONE; `KT-867` DONE (TLS edge host dev preview + loopback guard trước bind;
+TLS ngoài ELF); `KT-889` DONE (vendor/pin ViFastKey `71e1a68` + tag `v0.1.3-kt885-no-std-slim`,
+`arrayvec` 0.7.8 path-dep, conformance 10404/10404, probe ELF 108/160; ảnh mặc định 0 delta);
+`KT-870` DONE (app subtree/quota/lifecycle/timeout 50 tick; ELF **119/160** +17 trang; nợ IPC
+app-process→gateway ở KT-872); **T2 118/118 + nightly core 3/3** (`@8a0d0d4dd` T2 + `@7437dfcb0`
+nightly, cùng inputs `2a8782ca788ff6ac`; nightly lượt 1 FAIL `mut-no-netsrv` do `tools/mutants.py`
+thiếu `vendor/` trong bản sao — đã sửa `7437dfcb0` + chạy lại PASS; xem journal đợt §4).
+**Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` **119/160 trang** (KT-870 +17; còn 41;
+M3 ≤140 còn 21, M4 ≤148; M2 ≤115 ĐẠT trước đó); **`KT-887` DONE — NO-GO `DM-21` nguyên trạng**
+(stack boot 64 KiB; A2→A1 chọn A2, `KT-891`/`KT-892` DONE; `MAX_INIT_PAGES` profile-gated 160/96 +
+ratchet `KT-888` DONE). **READY**: `KT-880` (IME Telex/VNI Terminal/Editor native; KT-889 DONE),
+`KT-872` (app ngoài mẫu process riêng + IPC + crash isolation; KT-870/871/883/886 DONE); `KT-873` chờ
+`KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`; `KT-874` chờ `KT-865b/866b/873/880b`; `KT-875` chờ
+`KT-858/861/863/867/868/872/874/881/880b`; `KT-876` chờ `KT-875`. U5.2 (`KT-850`/`851`/`852`) và
+U5.3 (`KT-853`/`KT-854`) DONE; `DM-17`/`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21` đóng. 2 check trần
+trang cũ 96/96 ngoài T2 đã cập nhật cap 160 (log `kt888-cap160-20261220/`).
 
 ## 2. Nợ K6 còn `MỘT PHẦN` (xem [`JOURNAL/K6-EVIDENCE-CURRENT.md`](JOURNAL/K6-EVIDENCE-CURRENT.md))
 
