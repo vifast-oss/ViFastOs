@@ -1,0 +1,4 @@
+ok - mut-no-netsrv: KILLED (30.9 s) copy=/tmp/kt403-mutants-ecxvsm2a/mut-mut-no-netsrv sites=7 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-ecxvsm2a/mut-no-netsrv.log
+# mutants: jobs=1 qemu-slots=0 host-slots=1 chạy=1 killed=1 survived=0 wrong-reason=0 stale=0 chưa-nối=0 wall=35.1 s
+# target: slots=/Users/mps/dvchd/ViFastOs/target-task/mut-slot-* (CARGO_TARGET_DIR ấm; xoá: rm -rf target-task/mut-slot-*)
+# slot-iso: V2_RUN_TMP=/tmp/kt403-mutants-ecxvsm2a/slot-<n>-tmp CARGO_TARGET_DIR=/Users/mps/dvchd/ViFastOs/target-task/mut-slot-<n> links=target,kernel/target,user/target qemu<=3

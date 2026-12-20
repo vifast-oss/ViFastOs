@@ -121,7 +121,12 @@ EXPECTS = ("red", "pass")
 # **KT-463/KT-467** — bản sao chỉ cần **đầu vào build/test**: các cây mã + `spec/` + tệp gốc.
 # Sau `KT-467` mã OS nằm ở **gốc repo** (không còn ``), nên `COPY_ENTRIES` liệt kê từng cây;
 # `docs/` (gồm `docs/guides/`) không tham gia build nên không chép.
-COPY_ENTRIES = ("bin", "boot", "kernel", "lib", "sim", "test", "tools", "user", "agent", "spec")
+# **KT-889** — `vendor/` (path-dep ngoài workspace, vd `vendor/arrayvec`) phải có trong bản sao:
+# `_copy_tree` bỏ qua cây không nằm trong danh sách ⇒ build `vifast-fsutil`/suite trong bản sao
+# đột biến hỏng (nightly 2026-12-20: `mut-no-netsrv` E_WRONG-REASON `no matching package named
+# arrayvec`). Đây là tệp nguồn phụ thuộc thực sự của crate `lib/vifastkey/vfk-core` (không chứa
+# `target/`, không phải log), nên thuộc bản sao build/test.
+COPY_ENTRIES = ("bin", "boot", "kernel", "lib", "sim", "test", "tools", "user", "agent", "spec", "vendor")
 COPY_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "AGENTS.md")
 # **KT-463** — đường dẫn (so với gốc repo) của các cây con **nặng mà suite không đọc**:
 #   * `agent/JOURNAL` (~49 MB, 1.366 tệp) — nhật ký; `build-rev.sh` còn TRỪ hẳn khỏi dấu vân tay.
