@@ -9,7 +9,8 @@
 //! sổ/app mới tự hiện, mọi Role + action generic điều khiển được; (M) KT-859 — guest-direct:
 //! endpoint WS do host tĩnh cấp (`window.VIFAST_ENDPOINT`) thay `location.host`, 2 tab cùng
 //! cây/seq, reconnect `Attach{last_seq}`, không Local, và dev fallback vẫn dùng `location.host`.
-//! Kèm khoá tĩnh a11y và khoá tĩnh renderer generic (không dò nhãn cửa sổ) trên `index.html`/`app.js`.
+//! (N) KT-883 — cây fixture dùng chung Web/Native `test/fixtures/kt883-tree.tsv` (4 Window, mọi Role,
+//! action generic). Kèm khoá tĩnh a11y và khoá tĩnh renderer generic (không dò nhãn cửa sổ) trên `index.html`/`app.js`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -33,8 +34,8 @@ fn web_app_harness_node() {
         "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("webapp-ok A B C D E F G H I J K L M"),
-        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L/M, thấy: {stdout}"
+        stdout.contains("webapp-ok A B C D E F G H I J K L M N"),
+        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L/M/N, thấy: {stdout}"
     );
 }
 

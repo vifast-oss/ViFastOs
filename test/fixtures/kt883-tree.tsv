@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-883 cây dùng chung Web/Native: id	parent	role	label	value_kind	value	version	state	actions	children
+1	-	Root	-	none	-	0	0	-	2,10,20,30
+2	1	Window	Terminal	none	-	0	0	-	3
+3	2	Terminal	-	text	shell>	0	0	run	-
+10	1	Window	Files	none	-	0	0	-	11
+11	10	List	Tệp	none	-	0	0	refresh	12,13
+12	11	ListItem	hello.txt	text	5 B	0	0	open,delete	-
+13	11	ListItem	notes.txt	text	7 B	0	0	open,delete	-
+20	1	Window	Processes	none	-	0	0	-	21,25
+21	20	List	Tiến trình	none	-	0	0	refresh	22
+22	21	ListItem	shell	text	pid=11	0	0	kill	-
+25	20	Group	Nhóm	none	-	0	0	-	26,27
+26	25	Label	inside	text	bên trong	0	0	-	-
+27	25	Button	Phát	none	-	0	0	launch	-
+30	1	Window	Ghi chú	none	-	0	0	-	31,32,33
+31	30	Label	title	text	Xin chào	0	0	-	-
+32	30	TextField	note	text	nháp	0	0	set_value	-
+33	30	Unknown(900)	bí ẩn	text	giá trị lạ	0	0	-	34
+34	33	Label	con	text	con của lạ	0	0	-	-

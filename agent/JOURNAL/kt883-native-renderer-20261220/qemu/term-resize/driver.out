@@ -1,0 +1,11 @@
+RESULT 3 ok Terminal#3 size#8=80x24 (mặc định 80x24), seq=2
+RESULT 4 ok Resize#2 120x40 không lease → Rejected(NoWriteLease); size vẫn 80x24; 0 marker
+RESULT 5 ok Resize#4 120x40 → Ack + Upsert size=120x40; marker "# [UIGW] term resize cols=120 rows=40 status=0 size=120x40"
+# Resize#5 0x24 → Rejected(App: InvalidArgument)
+# Resize#6 24x0 → Rejected(App: InvalidArgument)
+# Resize#7 257x24 → Rejected(App: InvalidArgument)
+# Resize#8 80x129 → Rejected(App: InvalidArgument)
+# Resize#9 0x0 → Rejected(App: InvalidArgument)
+RESULT 6 ok biên 0/257/129 → Rejected(App: InvalidArgument), state giữ 120x40; 256x128 + 80x24 → Ack/Upsert/marker
+RESULT 7 ok 120 resize (5 đợt × 24) → Ack đủ; heap 19984 → 19984/65536 (0 tăng); QEMU sống; 0 PANIC
+RESULT 8 ok size cuối 80x24; 123 marker term resize (cuối "# [UIGW] term resize cols=80 rows=24 status=0 size=80x24"); stats "# [UIGW] stats audit=8 seq=133 heap=19984/65536"; QEMU pid 80306 sống; 0 PANIC

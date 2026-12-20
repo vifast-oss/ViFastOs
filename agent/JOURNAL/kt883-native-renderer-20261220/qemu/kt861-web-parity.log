@@ -1,0 +1,48 @@
+# kt861-web-parity.sh: ảnh=/Users/mps/dvchd/wt-kt883/target-task/kt883/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 identity=unknown (không có /Users/mps/dvchd/wt-kt883/target-task/kt861/kt861-build-identity.txt)
+# kt861-web-parity.sh: image_sha256_16=833903c4cfdc9636 uigw=/Users/mps/dvchd/wt-kt883/target-task/kt883-host/debug/vifast-uigw
+# kt861-web-parity.sh: hostfwd 127.0.0.1:61300 → guest:8080; host tĩnh http://127.0.0.1:61301/ (không relay)
+TAP version 13
+# kt861-web-parity.sh: QEMU pid=80354 pgid=80354
+ok 1 - boot: ready + desktop=1 + ws:8080 + proc ps ep=33 reply=34 caps=1 + shell>
+# check 1: # [UIGW] ready heap=12728/65536; # product term: proc ps ep=33 reply=34 caps=1
+# static host: http://127.0.0.1:61301 -> ws://127.0.0.1:61300/ws?role=agent&id=2 (host tĩnh không có /ws, không state/relay)
+# terminal node id=3 actions=[set_value] value="ViFast desktop # shell: up cmds=help/echo/ps/wait/kill/ls/cd/pwd/cat/write/time/uptime/dat"
+# focusToTerminal: tab -> Processes
+# focusToTerminal: tab -> Text
+# focusToTerminal: tab -> Terminal
+# focusToTerminal: tab -> Processes
+# focusToTerminal: tab -> Text
+# focusToTerminal: tab -> Terminal
+# kt861-web-parity: OK failures=0
+ok 2 - host-static-guest-direct-no-relay
+# check 1: host tĩnh: / + /config.js (ws=ws://127.0.0.1:61300/ws?role=agent&id=2) + /app.js + /proto.js; /ws,/audit,/health ⇒ 404; không relay
+ok 3 - two-clients-same-tree-real
+# check 2: 2 Web client Agent(2) client=3/4 Attach ⇒ cùng cây/seq=8; Window Terminal/Files/Processes; Files=hello.txt,notes.txt,z-alpha.txt; Processes=3 ListItem pid/state (pid=49 state=4; pid=51 state=1; pid=53 state=0); Terminal thật (id=3)
+ok 4 - files-real-open-sync
+# check 3: Lease Agent(2) chủ client=3 tới cả 2; A Invoke open notes.txt (node=10) ⇒ Ack chỉ tới A + Upsert value="real-notes-content" (đọc fs.vidl thật) trên A(seq=11) và B(seq=11); 2 client cùng cây/seq=13
+ok 5 - processes-real-ps-crosscheck
+# check 4: shell ps (phím ảo monitor 'ps') n=3 pid=[49 51 53] = WS Window Processes pid=[49 51 53]; 3 ListItem pid=… state=<0..=10>; 2 client cùng cây/seq=13
+ok 6 - processes-refresh-shared
+# check 5: 4 lượt 'ps' (native) ⇒ state TCB đổi thật: A nhận 3 PROCCHANGE, B nhận 3; nhãn đổi (pid=51 state=1, pid=51 state=5); pid giữ [49 51 53]; cùng cây/seq=18
+ok 7 - terminal-real-shared
+# check 6: native 'echo parity-ok'+ret ⇒ shell thật; WS Upsert Terminal (node=3) tới A seq=20 & B seq=20; cùng cây/seq=20; terminal tail="3746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100 shell> # shell: echo parity-ok shell> "
+ok 8 - confirm-local-only
+# check 7: Agent Invoke delete hello.txt (node=9) ⇒ Rejected(NeedsConfirmation) ticket=1; marker confirm=pending; không ConfirmRequest tới 2 Web client; không Remove; hello.txt còn
+ok 9 - confirm-agent-forbidden
+# check 8: Agent Confirm(ticket=1, approve=true) ⇒ Rejected(Forbidden); ticket còn mở; không confirm=approved; hello.txt còn
+ok 10 - confirm-native-reject
+# check 9: native Esc (Local) ⇒ marker confirm=rejected ticket=1; A nhận Rejected(Denied) action=9; hello.txt còn; cùng cây/seq=22
+ok 11 - confirm-native-approve
+# check 10: A delete hello.txt lần 2 ⇒ ticket=2 (khác t1=1); marker pending; native Enter (Local) ⇒ marker confirm=approved; A nhận Ack(seq=27) + Remove hello=9 (A/B), hello.txt biến mất khỏi cây; notes.txt còn; cùng cây/seq=27
+ok 12 - reconnect-delta-no-lease-drift
+# check 11: B cũ client=4 đóng tại S=27; A nhận Upsert Terminal reconn-ok (seq=29); B2 client=5 Attach{last_seq=27} ⇒ Ack(seq=29) + delta Upsert Terminal (seq=29), KHÔNG Snapshot; cùng cây/seq=29; lease A (client=3) giữ nguyên, A open notes.txt ⇒ Ack + Upsert tới B2 (seq=33)
+ok 13 - static-host-off-ws-alive
+# check 12: host tĩnh đã tắt; WS A/B2 vẫn mở; A Invoke open notes.txt ⇒ Ack + Upsert tới cả 2 (cùng cây/seq=36) — host không nằm trên luồng dữ liệu (không relay)
+ok 14 - heap-under-budget-no-panic: stats heap=26920/65536 (<60000, cap 65536), 0 PANIC/alloc fail
+ok 15 - disk-real-after-shutdown: hello.txt đã xoá thật (Local duyệt Confirm); notes/z-alpha còn nguyên
+# elf: /Users/mps/dvchd/wt-kt883/target-task/kt883/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/5f074c754e64da81/out/termsrv_desktop.elf bytes=311816 sha256_16=0291cb1094d5d8d6
+not ok 16 - elf-frozen-pages: termsrv_desktop.elf PT_LOAD=94 (cần ≤ 88 + 8 = ≤ 96)
+ok 17 - launcher-product-scan: tools/uigw-desktop.sh không có hub/--desktop-relay/--serial
+# kt861-web-parity.sh: log=/tmp/kt883-kt861/serial.log static=/tmp/kt883-kt861/static.log driver=/tmp/kt883-kt861/driver.out disk=/tmp/kt883-kt861/disk.img
+1..17
+# kt861-web-parity.sh: 1/17 phép kiểm ĐỎ

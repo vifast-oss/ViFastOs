@@ -12,7 +12,7 @@ impl Desktop {
     /// và select được route qua gateway (guest authority) để Audit/Policy/Upsert thống nhất.
     /// **`KT-840`** — xử lý một phím UI (tách khỏi `poll_keyboard` để click chuột dùng lại
     /// đúng đường Confirm gateway/local). `true` ⇔ phím đã bị UI nuốt (không gửi shell).
-    fn handle_ui_key(&mut self, key: UiKey, counts: [usize; PANEL_COUNT]) -> bool {
+    fn handle_ui_key(&mut self, key: UiKey, counts: &[usize]) -> bool {
         let confirm_open = self.ui.confirm.is_some();
         let gateway_pending = self.gw.pending_confirm().is_some();
         // **`KT-866`** (`D-08`) — modal của phiếu gateway nhưng phiếu đã bị huỷ/hết hạn ⇒
@@ -22,14 +22,19 @@ impl Desktop {
             self.confirm_from_gateway = false;
             return true;
         }
-        // **`KT-842`** — phím tắt Editor/clipboard chỉ nuốt khi focus Files và không ở modal.
+        // **`KT-842`** — phím tắt Editor/clipboard chỉ nuốt khi focus Files (cửa sổ Files
+        // theo `files_window_id`, không hard-code index) và không ở modal.
+        let files_focus = self.files_panel() == Some(self.ui.focus);
         let browser_cmd = !confirm_open
             && matches!(key, UiKey::Copy | UiKey::Paste | UiKey::Save | UiKey::Edit)
-            && self.ui.focus == PANEL_FILES;
+            && files_focus;
+        // Cửa sổ 0 là Terminal (shell input): giữ đường shell; cửa sổ khác có mục thì UI nuốt.
         let intercepted = key == UiKey::Tab
             || confirm_open
             || browser_cmd
-            || (self.ui.focus != 0 && counts[self.ui.focus] > 0 && key != UiKey::Esc);
+            || (self.ui.focus != 0
+                && counts.get(self.ui.focus).copied().unwrap_or(0) > 0
+                && key != UiKey::Esc);
         if !intercepted {
             return false;
         }
@@ -38,7 +43,10 @@ impl Desktop {
             match key {
                 UiKey::Enter => {
                     let (panel, index) = (
-                        self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
+                        self.ui
+                            .confirm
+                            .map(|c| c.panel)
+                            .unwrap_or_else(|| self.files_panel().unwrap_or(0)),
                         self.ui.confirm.map(|c| c.index).unwrap_or(0),
                     );
                     let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
@@ -55,12 +63,12 @@ impl Desktop {
                     );
                     term_line!(
                         "desktop: confirm=ok panel={} index={}",
-                        panel_name(panel),
+                        self.panel_label(panel),
                         index
                     );
                     term_line!(
                         "desktop: audit confirm=approved panel={} index={}",
-                        panel_name(panel),
+                        self.panel_label(panel),
                         index
                     );
                     // Ticket gateway có thể vừa xoá nút Files ⇒ clamp selection native.
@@ -69,7 +77,10 @@ impl Desktop {
                 }
                 UiKey::Esc => {
                     let (panel, index) = (
-                        self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
+                        self.ui
+                            .confirm
+                            .map(|c| c.panel)
+                            .unwrap_or_else(|| self.files_panel().unwrap_or(0)),
                         self.ui.confirm.map(|c| c.index).unwrap_or(0),
                     );
                     let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
@@ -86,12 +97,12 @@ impl Desktop {
                     );
                     term_line!(
                         "desktop: confirm=cancel panel={} index={}",
-                        panel_name(panel),
+                        self.panel_label(panel),
                         index
                     );
                     term_line!(
                         "desktop: audit confirm=rejected panel={} index={}",
-                        panel_name(panel),
+                        self.panel_label(panel),
                         index
                     );
                     self.sync_selection_from_gateway();
@@ -107,16 +118,16 @@ impl Desktop {
         // **`KT-842`** — lệnh clipboard/Editor ở chế độ Browse (panel Files), không khi modal.
         if !confirm_open {
             match key {
-                UiKey::Copy if self.ui.focus == PANEL_FILES => {
+                UiKey::Copy if self.files_panel() == Some(self.ui.focus) => {
                     self.editor_copy_action();
                     self.flush_gateway_out();
                     return true;
                 }
-                UiKey::Edit if self.ui.focus == PANEL_FILES => {
+                UiKey::Edit if self.files_panel() == Some(self.ui.focus) => {
                     self.editor_open_selected();
                     return true;
                 }
-                UiKey::Paste | UiKey::Save if self.ui.focus == PANEL_FILES => {
+                UiKey::Paste | UiKey::Save if self.files_panel() == Some(self.ui.focus) => {
                     return true;
                 }
                 _ => {}
@@ -157,10 +168,14 @@ impl Desktop {
     }
 
     fn editor_open_selected(&mut self) {
+        let files_sel = self
+            .files_panel()
+            .and_then(|p| self.ui.selected.get(p).copied())
+            .unwrap_or(0);
         let node = self
             .gw
             .selected_file_node()
-            .or_else(|| self.gw.find_file_index(self.ui.selected[PANEL_FILES]));
+            .or_else(|| self.gw.find_file_index(files_sel));
         let ok = match node {
             Some(n) => self.gw.editor_open_node(n),
             None => false,
@@ -281,12 +296,12 @@ impl Desktop {
         term_line!(
             "desktop: {} panel={} index={}",
             event,
-            panel_name(panel),
+            self.panel_label(panel),
             index
         );
         match action {
             UiAction::SelectionChanged { panel: p, index: i } => {
-                if p == PANEL_FILES {
+                if self.files_panel() == Some(p) {
                     if let Some(node) = self.gw.find_file_index(i) {
                         self.gw.select_file_node(node);
                     }
@@ -295,7 +310,7 @@ impl Desktop {
             }
             UiAction::ConfirmAccepted { panel: p, index: i } => {
                 // Local confirm accepted (no gateway pending ticket): execute via gateway.
-                if p == PANEL_FILES {
+                if self.files_panel() == Some(p) {
                     if let Some(node) = self.gw.find_file_index(i) {
                         self.gw.delete_file_node(node);
                     }
@@ -303,8 +318,9 @@ impl Desktop {
                     self.flush_gateway_out();
                 }
             }
-            UiAction::FocusChanged { to, .. } if to == PANEL_FILES => {
-                if let Some(node) = self.gw.find_file_index(self.ui.selected[PANEL_FILES]) {
+            UiAction::FocusChanged { to, .. } if self.files_panel() == Some(to) => {
+                let selected = self.ui.selected.get(to).copied().unwrap_or(0);
+                if let Some(node) = self.gw.find_file_index(selected) {
                     self.gw.select_file_node(node);
                     self.sync_selection_from_gateway();
                 }
@@ -336,10 +352,10 @@ impl Desktop {
                     let modal = self.ui.confirm.is_some() || self.gw.pending_confirm().is_some();
                     if modal {
                         if let Some(key) = ui_key_from_bytes(&buf[..n]) {
-                            let counts = self.panel_counts();
+                            let (counts, nwin) = self.window_counts();
                             // **`KT-849`** — `handle_ui_key` vẽ trước marker (nếu có); không vẽ
                             // đồng bộ sau mỗi phím.
-                            let _ = self.handle_ui_key(key, counts);
+                            let _ = self.handle_ui_key(key, &counts[..nwin]);
                         }
                         continue;
                     }
@@ -355,8 +371,8 @@ impl Desktop {
                         continue;
                     }
                     if let Some(key) = ui_key_from_bytes(&buf[..n]) {
-                        let counts = self.panel_counts();
-                        if self.handle_ui_key(key, counts) {
+                        let (counts, nwin) = self.window_counts();
+                        if self.handle_ui_key(key, &counts[..nwin]) {
                             // **`KT-849`** — phím UI đổi trạng thái đã vẽ trong `apply_ui_action`
                             // (trước marker) hoặc đánh dấu vẽ thưa.
                             continue;
@@ -418,7 +434,7 @@ impl Desktop {
         // **`KT-849`** — con trỏ đổi ⇒ khung bẩn; hành động bên dưới vẽ trước marker của nó
         // (`apply_ui_action`/`handle_ui_key`) hoặc để vẽ thưa nếu chỉ đổi con trỏ.
         self.mark_render_dirty();
-        let counts = self.panel_counts();
+        let (counts, nwin) = self.window_counts();
         let editor = if self.gw.editor_open() {
             Some(EditorPane {
                 path: self.gw.editor_path(),
@@ -446,7 +462,9 @@ impl Desktop {
             x,
             y,
             match hit {
-                Some(UiHit::Panel { panel }) | Some(UiHit::Item { panel, .. }) => panel_name(panel),
+                Some(UiHit::Panel { panel }) | Some(UiHit::Item { panel, .. }) => {
+                    self.panel_label(panel)
+                }
                 Some(UiHit::ConfirmAccept) => "confirm-ok",
                 Some(UiHit::ConfirmCancel) => "confirm-cancel",
                 None => "none",
@@ -454,10 +472,10 @@ impl Desktop {
         );
         match hit {
             Some(UiHit::ConfirmAccept) => {
-                self.handle_ui_key(UiKey::Enter, counts);
+                let _ = self.handle_ui_key(UiKey::Enter, &counts[..nwin]);
             }
             Some(UiHit::ConfirmCancel) => {
-                self.handle_ui_key(UiKey::Esc, counts);
+                let _ = self.handle_ui_key(UiKey::Esc, &counts[..nwin]);
             }
             Some(UiHit::Panel { panel }) => {
                 if self.ui.confirm.is_none() && self.ui.focus != panel {
@@ -467,22 +485,25 @@ impl Desktop {
                 }
             }
             Some(UiHit::Item { panel, index }) => {
-                if self.ui.confirm.is_none() && index < counts[panel] {
+                let count = counts.get(panel).copied().unwrap_or(0);
+                if self.ui.confirm.is_none() && index < count {
                     // Đặt selection trước để FocusChanged (gateway `select_file_node`) chọn đúng nút.
-                    self.ui.selected[panel] = index;
+                    if let Some(slot) = self.ui.selected.get_mut(panel) {
+                        *slot = index;
+                    }
                     let from = self.ui.focus;
                     if from != panel {
                         self.ui.focus = panel;
                         self.apply_ui_action(UiAction::FocusChanged { from, to: panel });
                     }
-                    if panel == PANEL_FILES {
+                    if self.files_panel() == Some(panel) {
                         self.apply_ui_action(UiAction::SelectionChanged { panel, index });
                     } else {
                         // **`KT-849`** — marker trực tiếp (không qua `apply_ui_action`): vẽ trước.
                         self.render_now();
                         term_line!(
                             "desktop: select panel={} index={}",
-                            panel_name(panel),
+                            self.panel_label(panel),
                             index
                         );
                     }

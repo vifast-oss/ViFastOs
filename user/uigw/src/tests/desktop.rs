@@ -383,3 +383,79 @@ fn kt841b_pending_resize_xep_hang_nhieu_frame() {
     }
     assert!(d.take_pending_resize().is_none());
 }
+
+/// **`KT-883`** — vế đỏ-trước: cây desktop sản phẩm phải có **cửa sổ thứ 4** (Window) chứa
+/// `Role::TextField` (node trong cây) — renderer generic Native vẽ theo cây; base chỉ có 3 cửa sổ.
+#[test]
+fn kt883_product_tree_has_fourth_window_with_text_field_node() {
+    let d = GuestDesktop::new();
+    let nodes = d.nodes();
+    let windows: Vec<&vifast_ui_proto::Node> =
+        nodes.iter().filter(|n| n.role == Role::Window).collect();
+    assert_eq!(
+        windows.len(),
+        4,
+        "cây desktop phải có 4 Window (Terminal/Files/Processes/Text)"
+    );
+    let fourth = windows[3];
+    let has_field = fourth.children.iter().any(|cid| {
+        nodes
+            .iter()
+            .any(|n| n.id == *cid && n.role == Role::TextField)
+    });
+    assert!(
+        has_field,
+        "cửa sổ thứ 4 phải có node Role::TextField trong cây"
+    );
+}
+
+/// **`KT-883`** — TextField là node trong cây: `SetValue` cập nhật `Value` node (và phát
+/// Upsert), từ chối `too_long` khi vượt `MAX_INPUT_TEXT_BYTES`, giữ giá trị cũ.
+#[test]
+fn kt883_text_field_set_value_updates_node_with_bound() {
+    let mut d = GuestDesktop::new();
+    let field_id = d
+        .nodes()
+        .iter()
+        .find(|n| n.role == Role::TextField)
+        .expect("cây sản phẩm phải có Role::TextField")
+        .id;
+    assert_eq!(
+        d.gw.tree().get(field_id).expect("field node").value,
+        Value::Text(String::from("ViFastOs"))
+    );
+    assert!(
+        d.send_local_write(
+            Action::SetValue {
+                node: field_id,
+                value: Value::Text(String::from("xin chào")),
+            },
+            Some(field_id),
+        ),
+        "SetValue local trên TextField phải qua gateway/audit"
+    );
+    assert_eq!(
+        d.gw.tree().get(field_id).expect("field node").value,
+        Value::Text(String::from("xin chào")),
+        "SetValue trên TextField phải cập nhật node trong cây"
+    );
+    let mut too_long = String::new();
+    for _ in 0..513 {
+        too_long.push('x');
+    }
+    assert!(
+        !d.send_local_write(
+            Action::SetValue {
+                node: field_id,
+                value: Value::Text(too_long),
+            },
+            Some(field_id),
+        ),
+        "quá MAX_INPUT_TEXT_BYTES phải bị từ chối"
+    );
+    assert_eq!(
+        d.gw.tree().get(field_id).expect("field node").value,
+        Value::Text(String::from("xin chào")),
+        "quá MAX_INPUT_TEXT_BYTES phải giữ giá trị cũ"
+    );
+}

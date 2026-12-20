@@ -124,8 +124,8 @@ use alloc::vec::Vec;
 use vifast_gpusrv::dev as gdev;
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::render::{
-    hit_test, panel_name, render_desktop_static, ui_key_from_bytes, ConfirmState, DesktopState,
-    EditorPane, NodeView, UiAction, UiHit, UiKey, PANEL_COUNT, PANEL_FILES,
+    fill_window_counts, hit_test, render_desktop_static, ui_key_from_bytes, ConfirmState,
+    DesktopState, EditorPane, NodeView, UiAction, UiHit, UiKey, MAX_WINDOWS,
 };
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::term::{Term, EMPTY as TERM_EMPTY};

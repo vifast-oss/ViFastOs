@@ -287,6 +287,24 @@ impl AppBackend for DesktopBackend {
         let processes = tree
             .add_node(root, Role::Window, Some("Processes"), Value::None, &[])
             .unwrap_or(files);
+        // **`KT-883`** — **cửa sổ thứ 4** `Window "Text"` với `TextField` là **node trong cây**
+        // (không phải field ngoài cây): renderer Native/Web vẽ cùng cây; giá trị mặc định
+        // `ViFastOs`, `SetValue` cập nhật node (biên `MAX_INPUT_TEXT_BYTES`). IME/raw-key cho
+        // field này nối ở `KT-880b` (không đổi hành vi bàn phím hiện có ở đây).
+        let text_win = tree
+            .add_node(root, Role::Window, Some("Text"), Value::None, &[])
+            .unwrap_or(processes);
+        let mut note_text = String::with_capacity(16);
+        note_text.push_str("ViFastOs");
+        let _ = tree
+            .add_node(
+                text_win,
+                Role::TextField,
+                Some("note"),
+                Value::Text(note_text),
+                &["set_value"],
+            )
+            .unwrap_or(text_win);
         // **`KT-841b`** — nút kích thước logic (Label "size", giá trị `<cols>x<rows>`), con của
         // Terminal; cấp **một lần** với capacity 16 B để mọi lần resize sau chỉ `clear()` +
         // `push_str` (0 cấp phát lại trên bump heap 64 KiB; giá trị dài nhất "256x128" = 7 B).
@@ -441,6 +459,27 @@ impl AppBackend for DesktopBackend {
                         self.set_term(t, tree);
                         return Ok(String::from("terminal"));
                     }
+                }
+                // **`KT-883`** — TextField là node: `SetValue` cập nhật giá trị node (có biên
+                // `MAX_INPUT_TEXT_BYTES` byte UTF-8; quá dài ⇒ từ chối có tên, giữ giá trị cũ).
+                if tree
+                    .get(*node)
+                    .map(|n| n.role == Role::TextField)
+                    .unwrap_or(false)
+                {
+                    return match value {
+                        Value::Text(t) => {
+                            if t.len() > vifast_ui_proto::MAX_INPUT_TEXT_BYTES {
+                                Err(String::from("too_long"))
+                            } else {
+                                let _ = tree.update_node(*node, |n| {
+                                    n.value = Value::Text(t.clone());
+                                });
+                                Ok(String::from("field"))
+                            }
+                        }
+                        _ => Err(String::from("InvalidArgument")),
+                    };
                 }
                 Ok(String::from("set"))
             }

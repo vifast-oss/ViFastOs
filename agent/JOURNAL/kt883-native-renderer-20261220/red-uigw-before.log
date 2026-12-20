@@ -1,0 +1,25 @@
+   Compiling vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt883/user/termsrv)
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt883/user/uigw)
+    Finished `test` profile [optimized] target(s) in 3.98s
+     Running unittests src/lib.rs (target-task/kt883/debug/build/vifast-uigw-guest/6fe2f9f6e8faa8c7/out/vifast_uigw_guest-6fe2f9f6e8faa8c7)
+
+running 1 test
+test tests::desktop::kt883_product_tree_has_fourth_window_with_text_field_node ... FAILED
+
+failures:
+
+---- tests::desktop::kt883_product_tree_has_fourth_window_with_text_field_node stdout ----
+
+thread 'tests::desktop::kt883_product_tree_has_fourth_window_with_text_field_node' (415330184) panicked at uigw/src/tests/desktop.rs:397:5:
+assertion `left == right` failed: cây desktop phải có 4 Window (Terminal/Files/Processes/Text)
+  left: 3
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::desktop::kt883_product_tree_has_fourth_window_with_text_field_node
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vifast-uigw-guest --lib`

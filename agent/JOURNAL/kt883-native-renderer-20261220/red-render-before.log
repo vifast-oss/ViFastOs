@@ -1,0 +1,49 @@
+   Compiling vifast-urt v0.1.0 (/Users/mps/dvchd/wt-kt883/user/runtime)
+   Compiling vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt883/lib/vifast-virtio)
+   Compiling vifast-abi v0.1.0 (/Users/mps/dvchd/wt-kt883/lib/vifast-abi)
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt883/lib/vifast-ui-proto)
+   Compiling vifast-pcidrv v0.1.0 (/Users/mps/dvchd/wt-kt883/user/pcidrv)
+   Compiling vifast-rt v0.1.0 (/Users/mps/dvchd/wt-kt883/user/rt)
+   Compiling vifast-virtio-u v0.1.0 (/Users/mps/dvchd/wt-kt883/user/virtio-u)
+   Compiling vifast-gpusrv v0.1.0 (/Users/mps/dvchd/wt-kt883/user/gpusrv)
+    Finished `test` profile [optimized] target(s) in 2.46s
+     Running tests/render.rs (target-task/kt883/debug/build/vifast-gpusrv/bdb661accafb96a1/out/render-bdb661accafb96a1)
+
+running 3 tests
+test kt883_fourth_window_is_drawn_generic ... FAILED
+test kt883_single_window_has_no_placeholder_panels ... FAILED
+test kt883_text_field_button_group_render_by_role ... FAILED
+
+failures:
+
+---- kt883_fourth_window_is_drawn_generic stdout ----
+
+thread 'kt883_fourth_window_is_drawn_generic' (415329001) panicked at gpusrv/tests/render.rs:1115:5:
+assertion `left == right` failed: cửa sổ thứ 4 (và N cửa sổ) phải được vẽ
+  left: 3
+ right: 4
+
+---- kt883_single_window_has_no_placeholder_panels stdout ----
+
+thread 'kt883_single_window_has_no_placeholder_panels' (415329002) panicked at gpusrv/tests/render.rs:1138:5:
+assertion `left == right` failed: không vẽ panel placeholder ngoài cây
+  left: 3
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- kt883_text_field_button_group_render_by_role stdout ----
+
+thread 'kt883_text_field_button_group_render_by_role' (415329003) panicked at gpusrv/tests/render.rs:1152:5:
+assertion `left != right` failed: TextField phải là node/field có style riêng, không vẽ như Label
+  left: [28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17 ...[cắt: assertion in toàn bộ buffer, xem test đã đổi sang assert!(a != b)]
+ right: [28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17, 255, 28, 21, 17 ...[cắt: assertion in toàn bộ buffer, xem test đã đổi sang assert!(a != b)]
+
+
+failures:
+    kt883_fourth_window_is_drawn_generic
+    kt883_single_window_has_no_placeholder_panels
+    kt883_text_field_button_group_render_by_role
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p vifast-gpusrv --test render`

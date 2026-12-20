@@ -1,0 +1,5 @@
+desktop-relay: http://127.0.0.1:60702  serial=tcp:127.0.0.1:60699
+desktop-relay: ws client id=1 actor=Agent(1) (requested; guest authority is single remote_client Agent(1) until KT-846b)
+desktop-relay: ws client id=1 actor=Agent(1) disconnected
+desktop-relay: ws client id=2 actor=Agent(1) (requested; guest authority is single remote_client Agent(1) until KT-846b)
+desktop-relay: ws client id=2 actor=Agent(1) disconnected

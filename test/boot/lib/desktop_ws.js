@@ -412,7 +412,7 @@ function countFiles() {
 // check 10 (confirm đóng) + check 12 (vòng Tab) marker cuối luôn phản ánh đúng; chưa có marker
 // ⇒ trạng thái khởi đầu là Terminal.
 function currentFocusFromSerial() {
-  const re = /desktop: focus panel=(Terminal|Files|Processes) index=0\r?\n/g;
+  const re = /desktop: focus panel=(.+?) index=0\r?\n/g;
   let last = null;
   let m;
   const text = serialText();
@@ -428,7 +428,7 @@ async function focusToTerminal(mon) {
     const from = serialText().length;
     await mon.sendkey('tab');
     try {
-      await waitSerial(/desktop: focus panel=(Terminal|Files|Processes) index=0\r?\n/, {
+      await waitSerial(/desktop: focus panel=(.+?) index=0\r?\n/, {
         from,
         timeoutMs: 3000,
         what: 'marker focus panel',

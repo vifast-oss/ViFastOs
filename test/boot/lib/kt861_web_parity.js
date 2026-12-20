@@ -936,10 +936,10 @@ async function check9() {
 
 async function focusToTerminalFromFiles() {
   let cur = 'Files';
-  for (let i = 0; i < 4 && cur !== 'Terminal'; i++) {
+  for (let i = 0; i < 6 && cur !== 'Terminal'; i++) {
     const from = serialText().length;
     await mon.sendkey('tab');
-    const r = await waitSerial(/desktop: focus panel=(Terminal|Files|Processes) index=\d+\r?\n/, {
+    const r = await waitSerial(/desktop: focus panel=(.+?) index=\d+\r?\n/, {
       from,
       timeoutMs: 3000,
       what: 'marker focus panel',

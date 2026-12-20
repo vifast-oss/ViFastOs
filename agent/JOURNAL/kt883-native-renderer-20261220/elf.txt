@@ -1,0 +1,7 @@
+file=target-task/kt883/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/5f074c754e64da81/out/termsrv_desktop.elf
+bytes=311816 sha256=0291cb1094d5d8d60b6173be0e9559d0244b134a7875e6fe1d589b1d6fcc29d7
+PT_LOAD[0] vaddr=0x40000000 offset=0x1000 filesz=0x3a120 memsz=0x3a120 pages=59
+PT_LOAD[1] vaddr=0x4003b000 offset=0x3c000 filesz=0xf4f7 memsz=0xf4f7 pages=16
+PT_LOAD[2] vaddr=0x4004b000 offset=0x4c000 filesz=0x60 memsz=0x12010 pages=19
+PT_LOAD pages=94; +7 stack +1 IPC = 102/160
+ratchet=102/160

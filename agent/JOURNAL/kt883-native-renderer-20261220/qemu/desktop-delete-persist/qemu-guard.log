@@ -1,0 +1,3 @@
+# qemu_guard: pid=78129 date_utc=2026-12-20T04:31:10Z
+# boot_start seq=1 pid=78226 pgid=78226 isolated=1 timeout_ds=1200 log=/tmp/kt883-del/qemu-boot1.log
+# boot_start seq=2 pid=78533 pgid=78533 isolated=1 timeout_ds=1200 log=/tmp/kt883-del/qemu-boot2.log

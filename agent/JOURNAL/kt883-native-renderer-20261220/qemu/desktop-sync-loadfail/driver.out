@@ -1,0 +1,15 @@
+RESULT 2 ok Hello client=2 actor=Agent; cache Snapshot seq=1 11 nút; Attach(None) → Snapshot seq=2 11 nút (hello=9 notes=10)
+RESULT 3 ok action=1001 (Invoke open notes.txt) → Rejected(NoWriteLease); version=1 không đổi
+RESULT 4 ok action=1002 RequestWrite → Ack + Lease seq=3 holder=Agent(2); serial lease holder=agent
+RESULT 5 ok action=1003 → Ack + Upsert notes=10 (seq=4) state SELECTED; value="real-notes-content" (đọc thật); native sel=1 (native mirror từ cây gateway — KHÔNG kiểm pixel renderer)
+RESULT 6 ok action=1004 delete hello.txt → Rejected(NeedsConfirmation) ticket=1; pending marker ok; hello.txt vẫn còn
+RESULT 7 ok action=1005 Confirm(ticket=1, approve=true) từ Agent → Rejected(Forbidden); ticket=1 vẫn mở; hello.txt còn
+RESULT 8 ok sendkey esc → serial confirm=rejected ticket=1; WS Rejected(Denied) action=1004; hello.txt còn
+RESULT 9 ok action=1006 delete hello.txt lần 2 → ticket=2 (khác t1=1); pending marker ok
+RESULT 10 ok sendkey ret (Agent vẫn giữ lease) → serial confirm=approved ticket=2; WS Remove hello=9 + Ack action=1006
+RESULT 11 ok đủ 5 marker # [UIGW] audit đúng thứ tự (#1@8187, #2@8346, #3@8972, #4@9169, #5@9799)
+RESULT 12 fail sendkey tab/down không làm Local preempt lease (không nhận Lease holder=Local)
+RESULT 13 fail timeout 10000ms chờ serial shell in "# shell: echo sync-ok"
+# check 14: đóng WS, last_seq S=20
+RESULT 14 fail timeout 10000ms chờ serial shell in "# shell: echo reconn-ok"
+RESULT 15 ok 20 chu kỳ echo h01..h20 (có Upsert từng chu kỳ); stats audit=12 seq=56 heap=24480/65536 (S_last=56); không panic; QEMU còn sống

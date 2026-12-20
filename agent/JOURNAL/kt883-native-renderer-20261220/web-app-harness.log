@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running tests/web_app.rs (target-task/kt883-host/debug/build/vifast-uigw/8fec11c65b44d364/out/web_app-8fec11c65b44d364)
+
+running 2 tests
+test web_index_co_a11y_toi_thieu ... ok
+test web_app_harness_node ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+

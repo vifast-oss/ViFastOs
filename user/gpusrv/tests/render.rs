@@ -18,12 +18,13 @@
 //! không ghi tràn, kết quả tường minh (`RenderError`/`windows=0`).
 
 use vifast_gpusrv::render::{
-    focus_change_rects, hit_test, panel_rects, render_desktop, render_desktop_static, render_tree,
-    ui_key_from_bytes, DesktopState, EditorPane, NodeView, UiAction, UiHit, UiKey, COLOR_FG_TERM,
-    COLOR_FOCUS, COLOR_STATUS_BG, PANEL_FILES, PANEL_PROCESSES, PANEL_TERMINAL, WIN_W, WIN_X,
-    WIN_Y,
+    fill_window_counts, focus_change_rects, hit_test, render_desktop, render_desktop_static,
+    render_desktop_static_view, render_desktop_view, render_tree, ui_key_from_bytes, window_count,
+    window_item_count, window_item_id, window_label, window_rect, DesktopState, EditorPane,
+    FieldView, NodeView, UiAction, UiHit, UiKey, COLOR_FG_MID, COLOR_FG_TERM, COLOR_FG_TOP,
+    COLOR_FOCUS, COLOR_STATUS_BG, FIELD_ADVANCE, MAX_WINDOWS, WIN_W, WIN_X, WIN_Y,
 };
-use vifast_ui_proto::{Node, Role, Value};
+use vifast_ui_proto::{FieldKind, Node, Role, Value};
 use vifast_virtio::gpu::{
     get_pixel, glyph16, glyph16_or_fallback, glyph16_pixel, COLOR_BLACK, COLOR_WHITE, GLYPH16_H,
     GLYPH16_W,
@@ -32,6 +33,19 @@ use vifast_virtio::gpu::{
 const W: usize = 640;
 const H: usize = 480;
 const STRIDE: usize = W * 4;
+
+// **`KT-883`** — chỉ số cửa sổ mặc định của cây demo (thứ tự cây, không còn hằng panel cứng
+// trong renderer). Test cũ giữ nguyên kỳ vọng pixel/hình học với 3 cửa sổ demo.
+const PANEL_TERMINAL: usize = 0;
+const PANEL_FILES: usize = 1;
+const PANEL_PROCESSES: usize = 2;
+
+fn panel_rects(width: usize, height: usize) -> [vifast_virtio::gpu::Rect; 3] {
+    let rects: Vec<_> = (0..3)
+        .map(|i| window_rect(3, i, width, height).expect("3 cửa sổ demo"))
+        .collect();
+    [rects[0], rects[1], rects[2]]
+}
 
 fn fb() -> Vec<u8> {
     vec![0x7fu8; STRIDE * H]
@@ -499,7 +513,7 @@ fn kt830_panels_disjoint_inside_and_all_drawn() {
 #[test]
 fn kt830_focus_change_dirty_rects_are_panel_sized() {
     let rects = panel_rects(W, H);
-    let dirty = focus_change_rects(W, H, PANEL_TERMINAL, PANEL_FILES);
+    let dirty = focus_change_rects(3, W, H, PANEL_TERMINAL, PANEL_FILES);
     assert_eq!(dirty[0], rects[PANEL_TERMINAL]);
     assert_eq!(dirty[1], rects[PANEL_FILES]);
     let frame_area = (W * H) as u64;
@@ -529,40 +543,40 @@ fn kt830_key_bytes_and_state_machine() {
     assert_eq!(st.focus, PANEL_TERMINAL);
     // Tab vòng focus 0 -> 1 -> 2 -> 0.
     assert_eq!(
-        st.on_key(UiKey::Tab, counts),
+        st.on_key(UiKey::Tab, &counts),
         Some(UiAction::FocusChanged { from: 0, to: 1 })
     );
     assert_eq!(
-        st.on_key(UiKey::Tab, counts),
+        st.on_key(UiKey::Tab, &counts),
         Some(UiAction::FocusChanged { from: 1, to: 2 })
     );
     assert_eq!(
-        st.on_key(UiKey::Tab, counts),
+        st.on_key(UiKey::Tab, &counts),
         Some(UiAction::FocusChanged { from: 2, to: 0 })
     );
     // Down/Up bão hoà ở biên danh sách của panel đang focus.
-    let _ = st.on_key(UiKey::Tab, counts); // -> Files
+    let _ = st.on_key(UiKey::Tab, &counts); // -> Files
     assert_eq!(
-        st.on_key(UiKey::Down, counts),
+        st.on_key(UiKey::Down, &counts),
         Some(UiAction::SelectionChanged {
             panel: PANEL_FILES,
             index: 1
         })
     );
     assert_eq!(
-        st.on_key(UiKey::Down, counts),
+        st.on_key(UiKey::Down, &counts),
         None,
         "đã ở mục cuối ⇒ không đổi"
     );
     assert_eq!(
-        st.on_key(UiKey::Up, counts),
+        st.on_key(UiKey::Up, &counts),
         Some(UiAction::SelectionChanged {
             panel: PANEL_FILES,
             index: 0
         })
     );
     assert_eq!(
-        st.on_key(UiKey::Up, counts),
+        st.on_key(UiKey::Up, &counts),
         None,
         "đã ở mục đầu ⇒ không đổi"
     );
@@ -572,10 +586,10 @@ fn kt830_key_bytes_and_state_machine() {
 fn kt830_confirm_open_accept_and_dialog_pixels() {
     let counts = [0usize, 2, 2];
     let mut st = DesktopState::new();
-    let _ = st.on_key(UiKey::Tab, counts); // focus Files
-    let _ = st.on_key(UiKey::Down, counts); // chọn mục 1
+    let _ = st.on_key(UiKey::Tab, &counts); // focus Files
+    let _ = st.on_key(UiKey::Down, &counts); // chọn mục 1
     assert_eq!(
-        st.on_key(UiKey::Enter, counts),
+        st.on_key(UiKey::Enter, &counts),
         Some(UiAction::ConfirmOpened {
             panel: PANEL_FILES,
             index: 1
@@ -596,7 +610,7 @@ fn kt830_confirm_open_accept_and_dialog_pixels() {
     );
 
     assert_eq!(
-        st.on_key(UiKey::Enter, counts),
+        st.on_key(UiKey::Enter, &counts),
         Some(UiAction::ConfirmAccepted {
             panel: PANEL_FILES,
             index: 1
@@ -613,10 +627,10 @@ fn kt830_confirm_open_accept_and_dialog_pixels() {
     );
 
     // Esc huỷ dialog đang mở.
-    let _ = st.on_key(UiKey::Enter, counts);
+    let _ = st.on_key(UiKey::Enter, &counts);
     assert!(st.confirm.is_some());
     assert_eq!(
-        st.on_key(UiKey::Esc, counts),
+        st.on_key(UiKey::Esc, &counts),
         Some(UiAction::ConfirmCancelled {
             panel: PANEL_FILES,
             index: 1
@@ -683,15 +697,15 @@ fn kt840_static_matches_reference_for_demo_states() {
     let mut states = Vec::new();
     states.push(DesktopState::new());
     let mut st = DesktopState::new();
-    let _ = st.on_key(UiKey::Tab, counts); // focus Files
+    let _ = st.on_key(UiKey::Tab, &counts); // focus Files
     states.push(st);
-    let _ = st.on_key(UiKey::Down, counts);
+    let _ = st.on_key(UiKey::Down, &counts);
     states.push(st);
-    let _ = st.on_key(UiKey::Enter, counts); // Confirm mở cho Files index=1
+    let _ = st.on_key(UiKey::Enter, &counts); // Confirm mở cho Files index=1
     states.push(st);
     let mut st2 = DesktopState::new();
-    let _ = st2.on_key(UiKey::Tab, counts);
-    let _ = st2.on_key(UiKey::Tab, counts); // focus Processes
+    let _ = st2.on_key(UiKey::Tab, &counts);
+    let _ = st2.on_key(UiKey::Tab, &counts); // focus Processes
     states.push(st2);
     // focus ngoài 0..3 (dữ liệu cũ bẩn) — cả hai đường phải rơi về `Unknown` như nhau.
     let mut st3 = DesktopState::new();
@@ -719,13 +733,13 @@ fn kt840_static_matches_reference_big_tree_and_map_view() {
     let counts = [0usize, 30, 2];
     let mut states = Vec::new();
     let mut st = DesktopState::new();
-    let _ = st.on_key(UiKey::Tab, counts);
-    let _ = st.on_key(UiKey::Down, counts);
+    let _ = st.on_key(UiKey::Tab, &counts);
+    let _ = st.on_key(UiKey::Down, &counts);
     states.push(st);
     let mut st2 = DesktopState::new();
-    let _ = st2.on_key(UiKey::Tab, counts);
+    let _ = st2.on_key(UiKey::Tab, &counts);
     st2.selected[PANEL_FILES] = 29;
-    let _ = st2.on_key(UiKey::Enter, counts);
+    let _ = st2.on_key(UiKey::Enter, &counts);
     states.push(st2);
     for st in states {
         let mut a = fb();
@@ -818,8 +832,8 @@ fn kt840_hit_test_panels_items_and_confirm() {
     // Modal Confirm: nửa trái = OK, nửa phải = Cancel, ngoài dialog = nuốt.
     let counts = [0usize, 2, 2];
     let mut modal = DesktopState::new();
-    let _ = modal.on_key(UiKey::Tab, counts);
-    let _ = modal.on_key(UiKey::Enter, counts);
+    let _ = modal.on_key(UiKey::Tab, &counts);
+    let _ = modal.on_key(UiKey::Enter, &counts);
     assert!(modal.confirm.is_some());
     let (dx, dy) = ((W as u32 - 360) / 2, (H as u32 - 112) / 2);
     assert_eq!(
@@ -871,7 +885,7 @@ fn kt842_editor_static_matches_reference_and_draws_content() {
     let nodes = demo_desktop_tree();
     let counts = [0usize, 2, 2];
     let mut st = DesktopState::new();
-    let _ = st.on_key(UiKey::Tab, counts); // focus Files
+    let _ = st.on_key(UiKey::Tab, &counts); // focus Files
 
     let panes = [
         EditorPane {
@@ -946,7 +960,7 @@ fn kt842_editor_hit_test_panel_only_and_confirm_still_modal() {
     };
     let counts = [0usize, 2, 2];
     let mut st = DesktopState::new();
-    let _ = st.on_key(UiKey::Tab, counts);
+    let _ = st.on_key(UiKey::Tab, &counts);
     let r1 = rects[PANEL_FILES];
     for i in 0..2usize {
         let y = r1.y + 24 + 16 + (i as u32) * GLYPH16_H as u32 + 8;
@@ -990,7 +1004,7 @@ fn kt842_editor_hit_test_panel_only_and_confirm_still_modal() {
     );
     // Modal Confirm vẫn nuốt click ngoài dialog và chia OK/Cancel.
     let mut modal = st;
-    let _ = modal.on_key(UiKey::Enter, counts);
+    let _ = modal.on_key(UiKey::Enter, &counts);
     assert!(modal.confirm.is_some());
     let (dx, dy) = ((W as u32 - 360) / 2, (H as u32 - 112) / 2);
     assert_eq!(
@@ -1031,12 +1045,702 @@ fn kt842_key_bytes_for_editor_shortcuts() {
     assert_eq!(ui_key_from_bytes(b"s"), None);
     let counts = [0usize, 2, 2];
     let mut st = DesktopState::new();
-    let _ = st.on_key(UiKey::Tab, counts);
+    let _ = st.on_key(UiKey::Tab, &counts);
     for key in [UiKey::Copy, UiKey::Paste, UiKey::Save, UiKey::Edit] {
         assert_eq!(
-            st.on_key(key, counts),
+            st.on_key(key, &counts),
             None,
             "máy trạng thái không đổi {key:?}"
         );
     }
+}
+
+// ============================================================================ KT-883: generic native renderer
+// Test đỏ-trước (chạy trên base trước khi sửa): renderer cũ cứng 3 panel, bỏ cửa sổ thứ 4,
+// TextField/Button/Group không có style/rendering theo Role. Các ca dưới chỉ dùng API sẵn có
+// trên base nên phải biên dịch được và ĐỎ trước khi sửa.
+
+/// Cây 4 cửa sổ: demo 3 panel + Window thứ 4 chứa Label/Button/TextField.
+fn four_window_tree() -> Vec<Node> {
+    let mut nodes = demo_desktop_tree();
+    let mut win = node(12, Some(1), Role::Window, Some("Zeta"), Value::None);
+    win.children = vec![13, 14, 15];
+    let mut label = node(
+        13,
+        Some(12),
+        Role::Label,
+        Some("note"),
+        Value::Text(String::from("v")),
+    );
+    label.version = 1;
+    let mut button = node(14, Some(12), Role::Button, Some("Go"), Value::None);
+    button.version = 1;
+    let mut field = node(
+        15,
+        Some(12),
+        Role::TextField,
+        Some("input"),
+        Value::Text(String::from("abc")),
+    );
+    field.version = 1;
+    for n in &mut nodes {
+        if n.id == 1 {
+            n.children.push(12);
+        }
+    }
+    nodes.push(win);
+    nodes.push(label);
+    nodes.push(button);
+    nodes.push(field);
+    nodes
+}
+
+fn one_window_with(child: Node) -> Vec<Node> {
+    let mut root = node(1, None, Role::Root, None, Value::None);
+    root.children = vec![2];
+    let mut win = node(2, Some(1), Role::Window, Some("Solo"), Value::None);
+    win.children = vec![child.id];
+    let mut child = child;
+    child.parent = Some(2);
+    vec![root, win, child]
+}
+
+fn count_color_in(buf: &[u8], x: usize, y: usize, w: usize, h: usize, color: u32) -> usize {
+    let mut n = 0;
+    for yy in y..(y + h).min(H) {
+        for xx in x..(x + w).min(W) {
+            if get_pixel(buf, W, H, STRIDE, xx, yy) == Some(color) {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn kt883_fourth_window_is_drawn_generic() {
+    let nodes = four_window_tree();
+    let mut buf = fb();
+    let stats = render_desktop(
+        &mut buf,
+        W,
+        H,
+        STRIDE,
+        &nodes,
+        "ViFast desktop",
+        &DesktopState::new(),
+        None,
+    )
+    .expect("vẽ desktop 4 cửa sổ");
+    assert_eq!(stats.windows, 4, "cửa sổ thứ 4 (và N cửa sổ) phải được vẽ");
+    assert_eq!(stats.panels, 4, "không còn hard-code 3 panel");
+    // Hình học kỳ vọng: top 60% là 2 panel 60/40; bottom 40% chia đều 2 cửa sổ còn lại.
+    // 4th window nằm nửa phải dải dưới (window_rect(4, 3, 640, 480)).
+    let r4 = window_rect(4, 3, W, H).expect("rect cửa sổ 4");
+    assert_eq!(r4, vifast_virtio::gpu::Rect::new(324, 289, 308, 159));
+    let (rx, ry, rw, rh) = (
+        r4.x as usize,
+        r4.y as usize,
+        r4.width as usize,
+        r4.height as usize,
+    );
+    let title_ink = count_color_in(&buf, rx, ry, rw, 24, COLOR_FG_TOP);
+    assert!(
+        title_ink > 20,
+        "cửa sổ thứ 4 phải có tiêu đề chữ trắng (ink={title_ink})"
+    );
+    let text_ink = count_color_in(&buf, rx, ry, rw, rh, COLOR_FG_MID);
+    assert!(
+        text_ink > 20,
+        "cửa sổ thứ 4 phải vẽ nội dung Role theo cây (ink={text_ink})"
+    );
+}
+
+#[test]
+fn kt883_single_window_has_no_placeholder_panels() {
+    let nodes = one_window_with(node(
+        3,
+        Some(2),
+        Role::Label,
+        Some("k"),
+        Value::Text(String::from("v")),
+    ));
+    let mut buf = fb();
+    let stats = render_desktop(
+        &mut buf,
+        W,
+        H,
+        STRIDE,
+        &nodes,
+        "T",
+        &DesktopState::new(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(stats.windows, 1, "một Window trong cây ⇒ một cửa sổ");
+    assert_eq!(stats.panels, 1, "không vẽ panel placeholder ngoài cây");
+}
+
+#[test]
+fn kt883_text_field_button_group_render_by_role() {
+    let label = one_window_with(node(
+        3,
+        Some(2),
+        Role::Label,
+        Some("same"),
+        Value::Text(String::from("same")),
+    ));
+    let field = one_window_with(node(
+        3,
+        Some(2),
+        Role::TextField,
+        Some("same"),
+        Value::Text(String::from("same")),
+    ));
+    let button = one_window_with(node(3, Some(2), Role::Button, Some("same"), Value::None));
+    let mut a = fb();
+    let mut b = fb();
+    let mut c = fb();
+    render_desktop(
+        &mut a,
+        W,
+        H,
+        STRIDE,
+        &label,
+        "T",
+        &DesktopState::new(),
+        None,
+    )
+    .unwrap();
+    render_desktop(
+        &mut b,
+        W,
+        H,
+        STRIDE,
+        &field,
+        "T",
+        &DesktopState::new(),
+        None,
+    )
+    .unwrap();
+    render_desktop(
+        &mut c,
+        W,
+        H,
+        STRIDE,
+        &button,
+        "T",
+        &DesktopState::new(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        a != b,
+        "TextField phải là node/field có style riêng, không vẽ như Label"
+    );
+    assert!(a != c, "Button phải có style theo Role, không vẽ như Label");
+
+    // Group phải vẽ con của nó theo cây (cũ: Group không đệ quy con).
+    let mut group_with = node(3, Some(2), Role::Group, Some("grp"), Value::None);
+    group_with.children = vec![4];
+    let group_with = one_window_with(group_with)
+        .into_iter()
+        .chain(core::iter::once(node(
+            4,
+            Some(3),
+            Role::Label,
+            Some("child"),
+            Value::Text(String::from("inside")),
+        )))
+        .collect::<Vec<_>>();
+    let group_without = one_window_with(node(3, Some(2), Role::Group, Some("grp"), Value::None));
+    let mut d = fb();
+    let mut e = fb();
+    render_desktop(
+        &mut d,
+        W,
+        H,
+        STRIDE,
+        &group_with,
+        "T",
+        &DesktopState::new(),
+        None,
+    )
+    .unwrap();
+    render_desktop(
+        &mut e,
+        W,
+        H,
+        STRIDE,
+        &group_without,
+        "T",
+        &DesktopState::new(),
+        None,
+    )
+    .unwrap();
+    assert!(d != e, "Group phải vẽ con của nó (dựa trên cây)");
+}
+
+// ============================================================================ KT-883: generic layout/state/view/TextField
+
+/// Layout tổng quát cho `n` cửa sổ: mọi rect nằm trong khung, không chồng nhau, `n=3` giữ
+/// đúng hình học cũ (3 panel demo), `n=4` cửa sổ thứ 4 ở nửa phải dải dưới.
+#[test]
+fn kt883_window_rect_generic_layouts_disjoint_inside() {
+    for n in 1..=6 {
+        let rects: Vec<_> = (0..n)
+            .map(|i| window_rect(n, i, W, H).unwrap_or_else(|| panic!("n={n} i={i}")))
+            .collect();
+        for (i, r) in rects.iter().enumerate() {
+            assert!(!r.is_empty(), "n={n} i={i} rect rỗng");
+            assert!(r.x >= 8 && r.y >= 32, "n={n} i={i} lọt lề: {r:?}");
+            assert!(
+                r.right() <= W as u32 && r.bottom() <= (H as u32) - 24,
+                "n={n} i={i} lọt status/khung: {r:?}"
+            );
+            for (j, other) in rects.iter().enumerate().skip(i + 1) {
+                assert!(
+                    !rects_overlap(r, other),
+                    "n={n}: rect {i} {r:?} chồng rect {j} {other:?}"
+                );
+            }
+        }
+    }
+    let old: Vec<_> = (0..3).map(|i| window_rect(3, i, W, H).unwrap()).collect();
+    assert_eq!(
+        old,
+        vec![
+            vifast_virtio::gpu::Rect::new(8, 32, 369, 249),
+            vifast_virtio::gpu::Rect::new(385, 32, 247, 249),
+            vifast_virtio::gpu::Rect::new(8, 289, 624, 159),
+        ],
+        "n=3 phải giữ đúng hình học 3 panel cũ"
+    );
+    assert_eq!(window_rect(0, 0, W, H), None);
+    assert_eq!(window_rect(3, 3, W, H), None);
+    assert_eq!(window_rect(4, 4, W, H), None);
+    // focus_change_rects tổng quát modulo N (n=4, n=0 an toàn).
+    let fr = focus_change_rects(4, W, H, 3, 4);
+    assert_eq!(fr[0], window_rect(4, 3, W, H).unwrap());
+    assert_eq!(fr[1], window_rect(4, 0, W, H).unwrap());
+    let empty = focus_change_rects(0, W, H, 0, 1);
+    assert!(empty[0].is_empty() && empty[1].is_empty());
+}
+
+/// Cây 4 cửa sổ: đếm mục generic (`Group`/`List`/`TextField` — field không phải mục chọn),
+/// `DesktopState::on_key` Tab vòng qua 0..N và mở Confirm ở cửa sổ thứ 4.
+#[test]
+fn kt883_four_windows_counts_and_state_cycle_generic() {
+    let nodes = four_window_tree();
+    assert_eq!(window_count(&nodes), 4);
+    let mut counts = [0usize; MAX_WINDOWS];
+    let n = fill_window_counts(&nodes, &mut counts);
+    assert_eq!(n, 4);
+    assert_eq!(
+        &counts[..4],
+        &[0, 2, 2, 1],
+        "Windows 0..4: Terminal(0), Files(2), Processes(2), Zeta(Button=1)"
+    );
+    assert_eq!(counts[4], 0, "slot ngoài số cửa sổ phải giữ 0");
+    assert_eq!(window_item_count(&nodes, 3), 1);
+    assert_eq!(window_item_id(&nodes, 3, 0), Some(14));
+    assert_eq!(window_item_id(&nodes, 3, 1), None);
+    assert_eq!(window_label(&nodes, 3), Some("Zeta"));
+    assert_eq!(window_label(&nodes, 4), None);
+
+    let mut st = DesktopState::new();
+    let mut from = 0usize;
+    for to in [1usize, 2, 3, 0, 1, 2, 3] {
+        assert_eq!(
+            st.on_key(UiKey::Tab, &counts[..n]),
+            Some(UiAction::FocusChanged { from, to }),
+            "Tab vòng 0..{n}"
+        );
+        from = to;
+    }
+    assert_eq!(st.focus, 3);
+    assert_eq!(st.on_key(UiKey::Down, &counts[..n]), None);
+    assert_eq!(
+        st.on_key(UiKey::Enter, &counts[..n]),
+        Some(UiAction::ConfirmOpened { panel: 3, index: 0 }),
+        "Enter ở cửa sổ thứ 4 mở Confirm với index của nó"
+    );
+    assert!(st.confirm.is_some());
+    assert_eq!(
+        st.on_key(UiKey::Esc, &counts[..n]),
+        Some(UiAction::ConfirmCancelled { panel: 3, index: 0 })
+    );
+    // Cây không cửa sổ: mọi phím no-op, không panic/chia 0.
+    let mut none = DesktopState::new();
+    assert_eq!(none.on_key(UiKey::Tab, &[]), None);
+    assert_eq!(none.on_key(UiKey::Down, &[]), None);
+    assert_eq!(none.on_key(UiKey::Enter, &[]), None);
+    // counts ngắn/thiếu: bão hoà an toàn (không panic).
+    let mut short = DesktopState::new();
+    let _ = short.on_key(UiKey::Tab, &[0]);
+    assert_eq!(short.focus, 0);
+    let _ = short.on_key(UiKey::Tab, &[0, 1]);
+    assert_eq!(short.focus, 1);
+    assert_eq!(short.on_key(UiKey::Down, &[0, 1]), None);
+    assert_eq!(
+        short.on_key(UiKey::Enter, &[0, 1]),
+        Some(UiAction::ConfirmOpened { panel: 1, index: 0 })
+    );
+}
+
+/// Cửa sổ chứa `TextField` + `Button`: `TextField` advance 24 px (đo chung draw/hit-test) nên
+/// click hàng Button ngay sau field trúng `Item`, click hàng field vẫn là `Panel`.
+fn field_tree_with_button(text: &str) -> Vec<Node> {
+    let mut root = node(1, None, Role::Root, None, Value::None);
+    root.children = vec![2];
+    let mut win = node(2, Some(1), Role::Window, Some("Solo"), Value::None);
+    win.children = vec![3, 4];
+    let field = node(
+        3,
+        Some(2),
+        Role::TextField,
+        Some("note"),
+        Value::Text(String::from(text)),
+    );
+    let button = node(4, Some(2), Role::Button, Some("After"), Value::None);
+    vec![root, win, field, button]
+}
+
+#[test]
+fn kt883_text_field_advance_24_and_hit_after_field() {
+    let nodes = field_tree_with_button("abc");
+    let rect = window_rect(1, 0, W, H).unwrap();
+    let st = DesktopState::new();
+    let x = (rect.x as usize + 20) as u16;
+    let y_field = (rect.y as usize + 24 + 8) as u16;
+    let y_button = (rect.y as usize + 24 + FIELD_ADVANCE + 8) as u16;
+    assert_eq!(
+        hit_test(W, H, &nodes, &st, x, y_field, None),
+        Some(UiHit::Panel { panel: 0 }),
+        "TextField không phải mục chọn được"
+    );
+    assert_eq!(
+        hit_test(W, H, &nodes, &st, x, y_button, None),
+        Some(UiHit::Item { panel: 0, index: 0 }),
+        "Button sau TextField phải đo đúng sau {FIELD_ADVANCE} px"
+    );
+}
+
+#[test]
+fn kt883_text_field_view_focus_preedit_selection_password() {
+    let base = field_tree_with_button("abc");
+    let st = DesktopState::new();
+    let render = |nodes: &[Node], state: &DesktopState, view: Option<&FieldView<'_>>| {
+        let mut b = fb();
+        render_desktop_view(&mut b, W, H, STRIDE, nodes, "T", state, None, view).unwrap();
+        b
+    };
+    let unfocused = render(&base, &st, None);
+    let focused_view = FieldView::new(3, FieldKind::Text);
+    let focused = render(&base, &st, Some(&focused_view));
+    assert!(
+        focused != unfocused,
+        "FieldView focus phải vẽ khác (viền focus/con trỏ)"
+    );
+
+    // Node.state FOCUSED (không cần FieldView) cũng vẽ viền focus.
+    let mut marked = base.clone();
+    for n in &mut marked {
+        if n.id == 3 {
+            n.state |= vifast_ui_proto::state::FOCUSED;
+        }
+    }
+    assert!(
+        render(&marked, &st, None) != unfocused,
+        "FOCUSED trên node phải có hiệu lực vẽ"
+    );
+
+    let mut with_preedit = focused_view;
+    with_preedit.preedit = "zz";
+    with_preedit.preedit_cursor = 1;
+    let pre_buf = render(&base, &st, Some(&with_preedit));
+    assert!(pre_buf != focused, "preedit phải thay đổi pixel");
+    assert!(
+        count_color_in(&pre_buf, 0, 0, W, H, COLOR_FG_TERM) > 0,
+        "preedit vẽ màu FG_TERM"
+    );
+
+    let mut cursor2 = focused_view;
+    cursor2.cursor = 2;
+    assert!(
+        render(&base, &st, Some(&cursor2)) != focused,
+        "con trỏ đổi vị trí phải đổi pixel"
+    );
+
+    let mut selected = focused_view;
+    selected.selection = Some((0, 2));
+    assert!(
+        render(&base, &st, Some(&selected)) != focused,
+        "selection phải đổi nền pixel"
+    );
+
+    let password = FieldView::new(3, FieldKind::Password);
+    let p1 = field_tree_with_button("abc");
+    let p2 = field_tree_with_button("xyz");
+    assert_eq!(
+        render(&p1, &st, Some(&password)),
+        render(&p2, &st, Some(&password)),
+        "Password phải che giá trị (cùng độ dài ⇒ cùng pixel)"
+    );
+    assert!(render(&p1, &st, Some(&password)) != render(&p1, &st, Some(&focused_view)));
+    let mut password_preedit = password;
+    password_preedit.preedit = "zz";
+    password_preedit.selection = Some((0, 2));
+    assert_eq!(
+        render(&p1, &st, Some(&password_preedit)),
+        render(&p1, &st, Some(&password)),
+        "Password không hiện preedit/selection"
+    );
+    // Non-password đổi giá trị một ký tự phải đổi pixel.
+    assert!(render(&p1, &st, Some(&focused_view)) != render(&p2, &st, Some(&focused_view)));
+}
+
+/// Parity từng byte đường cấp phát vs 0-heap cho cây 4 cửa sổ đủ Role + FieldView, kể cả
+/// trạng thái Confirm modal.
+#[test]
+fn kt883_static_view_matches_reference_four_windows_and_field() {
+    let nodes = four_window_tree();
+    let mut counts = [0usize; MAX_WINDOWS];
+    let n = fill_window_counts(&nodes, &mut counts);
+    let mut st = DesktopState::new();
+    let _ = st.on_key(UiKey::Tab, &counts[..n]); // focus Files
+    let mut view = FieldView::new(15, FieldKind::Text);
+    view.cursor = 2;
+    view.selection = Some((0, 2));
+    view.preedit = "xy";
+    view.preedit_cursor = 1;
+    let mut a = fb();
+    let mut b = fb();
+    let sa =
+        render_desktop_view(&mut a, W, H, STRIDE, &nodes, "T", &st, None, Some(&view)).unwrap();
+    let sb = render_desktop_static_view(&mut b, W, H, STRIDE, &nodes, "T", &st, None, Some(&view))
+        .unwrap();
+    assert_eq!(
+        a, b,
+        "4 cửa sổ + TextField view: pixel hai đường phải khớp từng byte"
+    );
+    assert_eq!(sa, sb);
+
+    let _ = st.on_key(UiKey::Tab, &counts[..n]); // focus Processes
+    let _ = st.on_key(UiKey::Down, &counts[..n]); // index 1
+    let _ = st.on_key(UiKey::Enter, &counts[..n]); // Confirm
+    assert!(st.confirm.is_some());
+    let mut a = fb();
+    let mut b = fb();
+    let sa =
+        render_desktop_view(&mut a, W, H, STRIDE, &nodes, "T", &st, None, Some(&view)).unwrap();
+    let sb = render_desktop_static_view(&mut b, W, H, STRIDE, &nodes, "T", &st, None, Some(&view))
+        .unwrap();
+    assert_eq!(a, b, "Confirm trên cây 4 cửa sổ phải parity");
+    assert_eq!(sa, sb);
+}
+
+/// Editor chọn cửa sổ theo **`actions` của mục** (không dò tên panel): cây 2 cửa sổ "A"/"B",
+/// cửa sổ A có Button actions mở ⇒ Editor vẽ ở A; click chỗ A là Panel, chỗ B vẫn Item.
+#[test]
+fn kt883_editor_target_window_by_actions_not_name() {
+    let mut root = node(1, None, Role::Root, None, Value::None);
+    root.children = vec![2, 5];
+    let mut wa = node(2, Some(1), Role::Window, Some("A"), Value::None);
+    wa.children = vec![3];
+    let mut button = node(3, Some(2), Role::Button, Some("Go"), Value::None);
+    button.actions = vec![String::from("open")];
+    let mut wb = node(5, Some(1), Role::Window, Some("B"), Value::None);
+    wb.children = vec![6];
+    let item = node(6, Some(5), Role::ListItem, Some("x"), Value::None);
+    let nodes = vec![root, wa, button, wb, item];
+    let st = DesktopState::new();
+    let pane = EditorPane {
+        path: "f",
+        text: "x",
+        dirty: false,
+        status: "",
+    };
+    let (r0, r1) = (
+        window_rect(2, 0, W, H).unwrap(),
+        window_rect(2, 1, W, H).unwrap(),
+    );
+    let row = |r: vifast_virtio::gpu::Rect| (r.y + 24 + 8) as u16;
+    assert_eq!(
+        hit_test(W, H, &nodes, &st, (r0.x + 20) as u16, row(r0), Some(&pane)),
+        Some(UiHit::Panel { panel: 0 }),
+        "Editor chiếm cửa sổ A (có actions) ⇒ click chỉ là Panel"
+    );
+    assert_eq!(
+        hit_test(W, H, &nodes, &st, (r1.x + 20) as u16, row(r1), Some(&pane)),
+        Some(UiHit::Item { panel: 1, index: 0 }),
+        "cửa sổ B không có actions vẫn hiện ListItem"
+    );
+    assert_eq!(
+        hit_test(W, H, &nodes, &st, (r0.x + 20) as u16, row(r0), None),
+        Some(UiHit::Item { panel: 0, index: 0 })
+    );
+    let mut buf = fb();
+    let stats = render_desktop(&mut buf, W, H, STRIDE, &nodes, "T", &st, Some(&pane)).unwrap();
+    assert_eq!(stats.windows, 2);
+    assert_eq!(stats.panels, 2);
+}
+
+/// Scan nguồn: renderer **không** còn hard-code tên/khối panel cũ.
+#[test]
+fn kt883_renderer_has_no_hardcoded_panel_names() {
+    const SRC: &str = include_str!("../src/render.rs");
+    for needle in [
+        "PANEL_COUNT",
+        "panel_name",
+        "PANEL_FILES",
+        "PANEL_TERMINAL",
+        "PANEL_PROCESSES",
+        "\\\"Files\\\"",
+        "\\\"Terminal\\\"",
+        "\\\"Processes\\\"",
+    ] {
+        assert!(!SRC.contains(needle), "render.rs còn hard-code {needle}");
+    }
+}
+
+/// Cây dùng chung Web/Native (`test/fixtures/kt883-tree.tsv`): native đọc **cùng** fixture
+/// với `tools/vifast-uigw/tests/web_app_harness.js` case N, dựng `Vec<Node>` và render.
+fn parse_shared_tree_fixture() -> Vec<Node> {
+    const RAW: &str = include_str!("../../../test/fixtures/kt883-tree.tsv");
+    let mut nodes = Vec::new();
+    for line in RAW.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        assert_eq!(cols.len(), 10, "fixture sai cột: {line:?}");
+        let id: u32 = cols[0].parse().unwrap();
+        let parent = if cols[1] == "-" {
+            None
+        } else {
+            Some(cols[1].parse().unwrap())
+        };
+        let role = match cols[2] {
+            "Root" => Role::Root,
+            "Window" => Role::Window,
+            "Terminal" => Role::Terminal,
+            "List" => Role::List,
+            "ListItem" => Role::ListItem,
+            "Label" => Role::Label,
+            "TextField" => Role::TextField,
+            "Button" => Role::Button,
+            "Group" => Role::Group,
+            other => {
+                let inner = other
+                    .strip_prefix("Unknown(")
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or_else(|| panic!("role lạ {other}"));
+                Role::Unknown(inner.parse().unwrap())
+            }
+        };
+        let label = if cols[3] == "-" { None } else { Some(cols[3]) };
+        let value = match cols[4] {
+            "none" => Value::None,
+            "text" => Value::Text(String::from(cols[5])),
+            "int" => Value::Int(cols[5].parse().unwrap()),
+            other => panic!("value_kind lạ {other}"),
+        };
+        let mut n = node(id, parent, role, label, value);
+        n.version = cols[6].parse().unwrap();
+        n.state = cols[7].parse().unwrap();
+        n.actions = if cols[8] == "-" {
+            Vec::new()
+        } else {
+            cols[8].split(',').map(String::from).collect()
+        };
+        n.children = if cols[9] == "-" {
+            Vec::new()
+        } else {
+            cols[9].split(',').map(|c| c.parse().unwrap()).collect()
+        };
+        nodes.push(n);
+    }
+    nodes
+}
+
+#[test]
+fn kt883_shared_web_native_fixture_renders_generic_tree() {
+    let nodes = parse_shared_tree_fixture();
+    assert_eq!(window_count(&nodes), 4, "fixture chung phải có 4 Window");
+    let labels: Vec<Option<&str>> = (0..4).map(|i| window_label(&nodes, i)).collect();
+    assert_eq!(
+        labels,
+        vec![
+            Some("Terminal"),
+            Some("Files"),
+            Some("Processes"),
+            Some("Ghi chú")
+        ]
+    );
+    let mut counts = [0usize; MAX_WINDOWS];
+    let n = fill_window_counts(&nodes, &mut counts);
+    assert_eq!(n, 4);
+    assert_eq!(&counts[..4], &[0, 2, 2, 0]);
+    assert_eq!(window_item_id(&nodes, 1, 0), Some(12));
+    assert_eq!(window_item_id(&nodes, 1, 1), Some(13));
+    // Processes: ListItem trong List + Button trong Group (đệ quy container), TextField không tính.
+    assert_eq!(window_item_count(&nodes, 2), 2);
+    assert_eq!(window_item_id(&nodes, 2, 0), Some(22));
+    assert_eq!(window_item_id(&nodes, 2, 1), Some(27));
+    assert_eq!(window_item_id(&nodes, 3, 0), None);
+    assert_eq!(
+        window_item_count(&nodes, 3),
+        0,
+        "TextField/Label/Unknown không phải mục chọn được"
+    );
+
+    let mut buf = fb();
+    let stats = render_desktop(
+        &mut buf,
+        W,
+        H,
+        STRIDE,
+        &nodes,
+        "ViFast desktop",
+        &DesktopState::new(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(stats.windows, 4);
+    assert_eq!(stats.panels, 4);
+    let r4 = window_rect(4, 3, W, H).unwrap();
+    let (rx, ry, rw, rh) = (
+        r4.x as usize,
+        r4.y as usize,
+        r4.width as usize,
+        r4.height as usize,
+    );
+    assert!(
+        count_color_in(&buf, rx, ry, rw, 24, COLOR_FG_TOP) > 20,
+        "fixture chung: cửa sổ 'Ghi chú' phải vẽ tiêu đề"
+    );
+    assert!(
+        count_color_in(&buf, rx, ry, rw, rh, COLOR_FG_MID) > 20,
+        "fixture chung: cửa sổ 'Ghi chú' phải vẽ Label/TextField/Unknown"
+    );
+    // TextField trong fixture (node 32) nhận FieldView: pixel đổi so với không view.
+    let mut with_field = fb();
+    let view = FieldView::new(32, FieldKind::Text);
+    render_desktop_view(
+        &mut with_field,
+        W,
+        H,
+        STRIDE,
+        &nodes,
+        "ViFast desktop",
+        &DesktopState::new(),
+        None,
+        Some(&view),
+    )
+    .unwrap();
+    assert!(
+        with_field != buf,
+        "TextField node 32 trong fixture chung phải vẽ theo FieldView"
+    );
 }

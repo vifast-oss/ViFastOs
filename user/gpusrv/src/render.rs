@@ -25,7 +25,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vifast_ui_proto::{Node, NodeId, Role, Value};
+use vifast_ui_proto::{FieldKind, ImeMode, Node, NodeId, Role, Value};
 use vifast_virtio::gpu::{bgra, draw_text16, fill_rect, DrawError, Rect, GLYPH16_H, GLYPH16_W};
 
 /// Màu nền toàn khung (khớp tông host `render_png::BG`).
@@ -47,27 +47,52 @@ pub const COLOR_FOCUS: u32 = bgra(255, 213, 74);
 /// Màu nền status bar dưới cùng (`KT-830`).
 pub const COLOR_STATUS_BG: u32 = bgra(21, 27, 38);
 
-/// Số panel desktop (`KT-830`): Terminal / Files / Processes — ba cửa sổ đầu tiên của cây
-/// theo thứ tự mảng lần lượt chiếm ba panel này.
-pub const PANEL_COUNT: usize = 3;
-/// Panel terminal (trái-trên).
-pub const PANEL_TERMINAL: usize = 0;
-/// Panel tệp (phải-trên).
-pub const PANEL_FILES: usize = 1;
-/// Panel tiến trình (dưới, chạyfull bề ngang nội dung).
-pub const PANEL_PROCESSES: usize = 2;
+/// **`KT-883`** — số cửa sổ tối đa giữ trạng thái chọn/focus **không cấp phát** (`DesktopState`).
+/// Renderer vẫn vẽ **mọi** `Window` trong cây; trần này chỉ chặn mảng trạng thái stack.
+pub const MAX_WINDOWS: usize = 16;
 /// Chiều cao thanh tiêu đề trên cùng (px).
 pub const TITLE_H: usize = 24;
 /// Chiều cao status bar dưới cùng (px).
 pub const STATUS_H: usize = 24;
+/// **`KT-883`** — chiều cao hàng (`advance`) của node `Role::TextField` (đo/draw/hit-test chung).
+pub const FIELD_ADVANCE: usize = 24;
+const FIELD_H: usize = 22;
+const FIELD_PAD_X: usize = 4;
 
-/// Tên panel theo chỉ số — `Unknown` ngoài 0..3 (không panic).
-pub fn panel_name(panel: usize) -> &'static str {
-    match panel {
-        PANEL_TERMINAL => "Terminal",
-        PANEL_FILES => "Files",
-        PANEL_PROCESSES => "Processes",
-        _ => "Unknown",
+/// **`KT-883`** — trạng thái nhập/IME của `TextField` đang focus, **mượn** từ protocol input
+/// (`InputEvent::Focus`/`Preedit`/`Surrounding`): field kind, preedit (không vào cây), con trỏ
+/// và vùng chọn tính bằng **Unicode scalar** (cùng đơn vị `cursor`/`start`/`end` protocol).
+/// Renderer chỉ đọc để vẽ; không sở hữu cây/seq/audit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldView<'a> {
+    /// Node `Role::TextField` đang focus.
+    pub node: NodeId,
+    /// Loại field do gateway/tree quyết (`Password` không echo/preedit).
+    pub field_kind: FieldKind,
+    /// Chế độ IME hiện hành của client (chẩn đoán; preedit đã được gateway lọc).
+    pub ime_mode: ImeMode,
+    /// Preedit đang hiển thị (rỗng = không có).
+    pub preedit: &'a str,
+    /// Vị trí con trỏ trong `preedit` (char).
+    pub preedit_cursor: u32,
+    /// Vị trí con trỏ trong giá trị đã commit của node (char).
+    pub cursor: u32,
+    /// Vùng chọn `[start, end)` trong giá trị đã commit (char).
+    pub selection: Option<(u32, u32)>,
+}
+
+impl<'a> FieldView<'a> {
+    /// Field text thường, chưa có preedit/selection (con trỏ ở đầu).
+    pub const fn new(node: NodeId, field_kind: FieldKind) -> Self {
+        Self {
+            node,
+            field_kind,
+            ime_mode: ImeMode::Off,
+            preedit: "",
+            preedit_cursor: 0,
+            cursor: 0,
+            selection: None,
+        }
     }
 }
 
@@ -210,26 +235,242 @@ fn find(nodes: &[Node], id: NodeId) -> Option<&Node> {
     nodes.iter().find(|n| n.id == id)
 }
 
-/// Chiều cao (pixel) một nút + con cháu nó chiếm, theo cùng luật với [`draw_node`].
-fn next_y(nodes: &[Node], node: &Node, y: usize, text_w: usize, bottom: usize) -> usize {
-    match node.role {
-        Role::Terminal => {
-            y + (wrap(&value_text(&node.value), text_w, TERM_MAX_LINES).len() + 1) * GLYPH16_H
-        }
-        Role::List => {
-            let mut yy = y + GLYPH16_H;
-            for cid in &node.children {
-                if let Some(c) = find(nodes, *cid) {
-                    yy = next_y(nodes, c, yy, text_w, bottom);
-                }
-            }
-            yy.min(bottom.saturating_add(GLYPH16_H))
-        }
-        _ => y + GLYPH16_H,
-    }
+/// **`KT-883`** — vẽ một ô chữ của TextField (nền ô + glyph) tại cột `col`.
+#[allow(clippy::too_many_arguments)]
+fn field_put(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    inner_x: usize,
+    text_y: usize,
+    col: usize,
+    ch: char,
+    fg: u32,
+    bg: u32,
+) {
+    let cx = inner_x + col * GLYPH16_W;
+    let _ = fill_rect(
+        fb,
+        width,
+        height,
+        stride,
+        Rect::new(cx as u32, text_y as u32, GLYPH16_W as u32, GLYPH16_H as u32),
+        bg,
+    );
+    let mut tmp = [0u8; 4];
+    let s = ch.encode_utf8(&mut tmp);
+    try_text(fb, width, height, stride, cx, text_y, s, fg, bg);
 }
 
-/// Vẽ một nút (và đệ quy con của `List`) tại `(x, y)` trong khung `bottom` (pixel, không vẽ quá).
+/// **`KT-883`** — TextField là **node trong cây**: render/đo/focus/preedit/cursor/selection
+/// theo `FieldView` (protocol input). Style **cố định theo role** (không theo tên panel):
+/// nền `COLOR_WIN`, viền `COLOR_EDGE` (focus `COLOR_FOCUS` dày 2), nhãn `COLOR_FG_MID`, giá trị
+/// `COLOR_FG_TOP`, preedit `COLOR_FG_TERM`, vùng chọn nền `COLOR_EDGE`, con trỏ `COLOR_FOCUS`.
+/// Password (`FieldKind::Password`) không echo/preedit/chọn (che `*`). Con trỏ/selection tính
+/// bằng char (Unicode scalar) đúng protocol. Trả cao độ đo [`FIELD_ADVANCE`] (dùng chung với
+/// hit-test).
+#[allow(clippy::too_many_arguments)]
+fn draw_text_field(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    node: &Node,
+    x: usize,
+    y: usize,
+    text_w: usize,
+    bottom: usize,
+    field: Option<&FieldView<'_>>,
+) -> usize {
+    let row_h = FIELD_ADVANCE;
+    let box_w = text_w
+        .saturating_mul(GLYPH16_W)
+        .min(width.saturating_sub(x));
+    if text_w == 0 || box_w < FIELD_PAD_X * 2 + GLYPH16_W || y + FIELD_H > bottom {
+        return y + row_h;
+    }
+    let view = field.filter(|f| f.node == node.id);
+    let focused = (node.state & vifast_ui_proto::state::FOCUSED) != 0 || view.is_some();
+    let selected_whole = (node.state & vifast_ui_proto::state::SELECTED) != 0;
+    let kind = view.map(|v| v.field_kind).unwrap_or(FieldKind::Text);
+    let secret = kind.is_secret();
+    let inner_bg = if selected_whole {
+        COLOR_EDGE
+    } else {
+        COLOR_WIN
+    };
+    let rect = Rect::new(x as u32, y as u32, box_w as u32, FIELD_H as u32);
+    let _ = fill_rect(fb, width, height, stride, rect, inner_bg);
+    let (border_color, border_thick) = if focused {
+        (COLOR_FOCUS, 2)
+    } else {
+        (COLOR_EDGE, 1)
+    };
+    let _ = draw_border(fb, width, height, stride, rect, border_color, border_thick);
+    let inner_x = x + FIELD_PAD_X;
+    let text_y = y + 3;
+    let max_cols = box_w.saturating_sub(FIELD_PAD_X * 2) / GLYPH16_W;
+    let mut col = 0usize;
+    if let Some(label) = node.label.as_deref() {
+        for ch in label.chars() {
+            if col >= max_cols {
+                break;
+            }
+            field_put(
+                fb,
+                width,
+                height,
+                stride,
+                inner_x,
+                text_y,
+                col,
+                ch,
+                COLOR_FG_MID,
+                inner_bg,
+            );
+            col += 1;
+        }
+        if col + 1 < max_cols {
+            field_put(
+                fb,
+                width,
+                height,
+                stride,
+                inner_x,
+                text_y,
+                col,
+                ':',
+                COLOR_FG_MID,
+                inner_bg,
+            );
+            col += 1;
+            field_put(
+                fb,
+                width,
+                height,
+                stride,
+                inner_x,
+                text_y,
+                col,
+                ' ',
+                COLOR_FG_MID,
+                inner_bg,
+            );
+            col += 1;
+        }
+    }
+    let mut value_buf = ClipBuf::new(usize::MAX);
+    with_value(&node.value, |v| value_buf.push(v));
+    let value = value_buf.as_str();
+    let value_chars = value.chars().count();
+    let cursor = view
+        .map(|v| (v.cursor as usize).min(value_chars))
+        .unwrap_or(0);
+    let sel = if secret {
+        None
+    } else {
+        view.and_then(|v| v.selection)
+            .filter(|&(s, e)| s < e)
+            .map(|(s, e)| ((s as usize).min(value_chars), (e as usize).min(value_chars)))
+    };
+    let preedit = if secret {
+        ""
+    } else {
+        view.map(|v| v.preedit).unwrap_or("")
+    };
+    let preedit_chars = preedit.chars().count();
+    let preedit_cursor = view
+        .map(|v| (v.preedit_cursor as usize).min(preedit_chars))
+        .unwrap_or(0);
+    let mut cursor_col: Option<usize> = None;
+    let pstart_col = |col: usize| col.min(max_cols);
+    for (i, ch) in value.chars().enumerate() {
+        if !preedit.is_empty() && i == cursor {
+            let pstart = pstart_col(col);
+            for pch in preedit.chars() {
+                if col >= max_cols {
+                    break;
+                }
+                field_put(
+                    fb,
+                    width,
+                    height,
+                    stride,
+                    inner_x,
+                    text_y,
+                    col,
+                    pch,
+                    COLOR_FG_TERM,
+                    inner_bg,
+                );
+                col += 1;
+            }
+            cursor_col = Some((pstart + preedit_cursor).min(max_cols));
+        }
+        if preedit.is_empty() && i == cursor {
+            cursor_col = Some(col.min(max_cols));
+        }
+        if col >= max_cols {
+            continue;
+        }
+        let in_sel = sel.map(|(s, e)| i >= s && i < e).unwrap_or(false);
+        let (fg, bg) = if in_sel {
+            (COLOR_FG_TOP, COLOR_EDGE)
+        } else {
+            (COLOR_FG_TOP, inner_bg)
+        };
+        let shown = if secret { '*' } else { ch };
+        field_put(
+            fb, width, height, stride, inner_x, text_y, col, shown, fg, bg,
+        );
+        col += 1;
+    }
+    if !preedit.is_empty() && cursor >= value_chars {
+        let pstart = pstart_col(col);
+        for pch in preedit.chars() {
+            if col >= max_cols {
+                break;
+            }
+            field_put(
+                fb,
+                width,
+                height,
+                stride,
+                inner_x,
+                text_y,
+                col,
+                pch,
+                COLOR_FG_TERM,
+                inner_bg,
+            );
+            col += 1;
+        }
+        cursor_col = Some((pstart + preedit_cursor).min(max_cols));
+    }
+    if preedit.is_empty() && cursor >= value_chars {
+        cursor_col = Some(col.min(max_cols));
+    }
+    if focused {
+        if let Some(c) = cursor_col {
+            if c < max_cols {
+                let cx = inner_x + c * GLYPH16_W;
+                let _ = fill_rect(
+                    fb,
+                    width,
+                    height,
+                    stride,
+                    Rect::new(cx as u32, text_y as u32, 2, GLYPH16_H as u32),
+                    COLOR_FOCUS,
+                );
+            }
+        }
+    }
+    y + row_h
+}
+
+/// **`KT-883`** — vẽ một nút theo `Role` (style cố định theo role, không theo tên panel).
+/// `List`/`Group` đệ quy con; `TextField` gọi [`draw_text_field`]; `Button` có nền/viền role.
 #[allow(clippy::too_many_arguments)]
 fn draw_node(
     fb: &mut [u8],
@@ -243,6 +484,7 @@ fn draw_node(
     text_w: usize,
     bottom: usize,
     selected: Option<NodeId>,
+    field: Option<&FieldView<'_>>,
 ) -> usize {
     let clipped = y + GLYPH16_H > bottom;
     match node.role {
@@ -267,12 +509,17 @@ fn draw_node(
             }
             yy
         }
-        Role::List => {
+        Role::List | Role::Group => {
             if clipped {
                 return y;
             }
+            let label = node.label.clone().unwrap_or_default();
             let head = clip(
-                &format!("[] {}", node.label.clone().unwrap_or_default()),
+                &if node.role == Role::List {
+                    format!("[] {label}")
+                } else {
+                    format!("{{{label}}}")
+                },
                 text_w,
             );
             try_text(
@@ -287,10 +534,7 @@ fn draw_node(
                 COLOR_WIN,
             );
             let mut yy = y + GLYPH16_H;
-            // **`KT-778`** — con thụt vào **một glyph** (`x + GLYPH16_W`), nên bề ngang phải bớt đúng
-            // một glyph. Trước bản vá con vẫn nhận `text_w` của cả cửa sổ ⇒ chuỗi dài nhất kết thúc
-            // ở `x + GLYPH16_W + text_w*16` = 632 px trong khi viền phải ở `win_x + WIN_W - 1` = 623:
-            // **đè viền + tràn ra ngoài cửa sổ**, im lặng (ca `list_con_khong_tran_ra_ngoai_cua_so`).
+            // Bề ngang con thụt đúng một glyph (giữ luật KT-778 cho List).
             let child_w = text_w.saturating_sub(1);
             for cid in &node.children {
                 if let Some(c) = find(nodes, *cid) {
@@ -306,6 +550,7 @@ fn draw_node(
                         child_w,
                         bottom,
                         selected,
+                        field,
                     );
                 }
             }
@@ -320,8 +565,6 @@ fn draw_node(
                     _ => String::new(),
                 };
                 let text = clip(&format!("- {label}{val}"), text_w);
-                // **`KT-830`** — mục đang chọn trong panel focus nổi nền viền (chỉ khi
-                // `selected` khớp id này); đường cũ (`None`) giữ pixel nguyên văn.
                 let (fg, bg) = if selected == Some(node.id) {
                     (COLOR_FG_TOP, COLOR_EDGE)
                 } else {
@@ -331,7 +574,28 @@ fn draw_node(
             }
             y + GLYPH16_H
         }
-        Role::Label | Role::TextField | Role::Button | Role::Group | Role::Unknown(_) => {
+        Role::TextField => {
+            draw_text_field(fb, width, height, stride, node, x, y, text_w, bottom, field)
+        }
+        Role::Button => {
+            if !clipped {
+                let label = node.label.clone().unwrap_or_default();
+                let text = clip(&format!("[{label}]"), text_w);
+                try_text(
+                    fb,
+                    width,
+                    height,
+                    stride,
+                    x,
+                    y,
+                    &text,
+                    COLOR_FG_TOP,
+                    COLOR_EDGE,
+                );
+            }
+            y + GLYPH16_H
+        }
+        Role::Label | Role::Unknown(_) => {
             if !clipped {
                 let label = node.label.clone().unwrap_or_default();
                 let val = value_text(&node.value);
@@ -452,7 +716,9 @@ pub fn render_tree(
     // **`KT-830`** — thân cửa sổ dùng chung [`draw_window`] với renderer desktop đa panel;
     // cờ `focused=false`/`selected=None` giữ pixel đúng nguyên văn của `KT-754`/`KT-778`.
     let rect = Rect::new(win_x as u32, win_y as u32, win_w as u32, win_h as u32);
-    let seen = draw_window(fb, width, height, stride, nodes, win, rect, false, None)?;
+    let seen = draw_window(
+        fb, width, height, stride, nodes, win, rect, false, None, None,
+    )?;
     Ok(RenderStats {
         windows: 1,
         nodes_seen: seen,
@@ -521,6 +787,7 @@ fn draw_window(
     rect: Rect,
     focused: bool,
     selected: Option<NodeId>,
+    field: Option<&FieldView<'_>>,
 ) -> Result<usize, RenderError> {
     let (x, y, w, h) = (
         rect.x as usize,
@@ -574,8 +841,8 @@ fn draw_window(
             text_w,
             bottom,
             selected,
+            field,
         );
-        let _ = next_y(nodes, child, yy, text_w, bottom);
     }
     Ok(seen)
 }
@@ -585,9 +852,9 @@ fn draw_window(
 /// Kết quả một lần [`render_desktop`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DesktopStats {
-    /// Số cửa sổ đã vẽ (tối đa [`PANEL_COUNT`] — cửa sổ thừa bị bỏ qua tường minh).
+    /// Số cửa sổ đã vẽ (mọi `Role::Window` trong cây, **không** giới hạn 3).
     pub windows: usize,
-    /// Số panel đã vẽ khung (3 khi khung đủ lớn, kể cả panel trống không có cửa sổ).
+    /// Số panel/cửa sổ đã vẽ khung (= số `Window` trong cây; 0 nếu cây không có Window).
     pub panels: usize,
     /// Tổng nút con đã xét trong các cửa sổ đã vẽ.
     pub nodes_seen: usize,
@@ -598,29 +865,191 @@ pub struct DesktopStats {
     pub confirm: bool,
 }
 
-/// Hình học ba panel cho khung `width`×`height`: Terminal trái-trên (60%×60% nội dung),
-/// Files phải-trên, Processes dưới chạy full bề ngang nội dung; lề 8 px, khe 8 px, chừa
-/// thanh tiêu đề trên (24 px) và status bar dưới (24 px). Tại 640×480 cho ba rect rời nhau
-/// hoàn toàn nằm trong khung (ca `kt830_panels_disjoint_inside_and_all_drawn`).
-pub fn panel_rects(width: usize, height: usize) -> [Rect; PANEL_COUNT] {
+/// **`KT-883`** — hình học cửa sổ thứ `index` trong **`n`** cửa sổ (không cứng 3): lề 8, khe 8,
+/// chừa thanh tiêu đề 24 + status bar 24. Với `n >= 3`: dải trên (60% chiều cao nội dung) chia
+/// 60/40 cho cửa sổ 0/1; dải dưới chia **đều** cho `n-2` cửa sổ còn lại (`n=3` ⇒ một cửa sổ
+/// full bề ngang, đúng hình học cũ; `n=4` ⇒ hai cửa sổ; `n=5` ⇒ ba…). `n=1` full nội dung,
+/// `n=2` hai cột 60/40 full chiều cao. `None` nếu `index >= n` hoặc `n == 0` (không panic).
+pub fn window_rect(n: usize, index: usize, width: usize, height: usize) -> Option<Rect> {
+    if n == 0 || index >= n {
+        return None;
+    }
     let (w, h) = (width as u32, height as u32);
     let margin = 8u32;
     let gap = 8u32;
-    let content_x = margin.min(w);
-    let content_y = (TITLE_H as u32 + margin).min(h);
-    let content_w = w.saturating_sub(margin * 2);
-    let content_bottom = h.saturating_sub(STATUS_H as u32 + margin);
-    let content_h = content_bottom.saturating_sub(content_y);
-    let top_h = content_h * 3 / 5;
-    let bottom_h = content_h.saturating_sub(top_h + gap);
-    let inner_w = content_w.saturating_sub(gap);
-    let left_w = inner_w * 3 / 5;
-    let right_w = inner_w.saturating_sub(left_w);
-    [
-        Rect::new(content_x, content_y, left_w, top_h),
-        Rect::new(content_x + left_w + gap, content_y, right_w, top_h),
-        Rect::new(content_x, content_y + top_h + gap, content_w, bottom_h),
-    ]
+    let cx = margin.min(w);
+    let cy = (TITLE_H as u32 + margin).min(h);
+    let cw = w.saturating_sub(margin * 2);
+    let cbottom = h.saturating_sub(STATUS_H as u32 + margin);
+    let ch = cbottom.saturating_sub(cy);
+    match n {
+        1 => Some(Rect::new(cx, cy, cw, ch)),
+        2 => {
+            let inner = cw.saturating_sub(gap);
+            let left = inner * 3 / 5;
+            let right = inner.saturating_sub(left);
+            Some(if index == 0 {
+                Rect::new(cx, cy, left, ch)
+            } else {
+                Rect::new(cx.saturating_add(left).saturating_add(gap), cy, right, ch)
+            })
+        }
+        _ => {
+            let top_h = ch * 3 / 5;
+            let bottom_h = ch.saturating_sub(top_h.saturating_add(gap));
+            if index < 2 {
+                let inner = cw.saturating_sub(gap);
+                let left = inner * 3 / 5;
+                let right = inner.saturating_sub(left);
+                Some(if index == 0 {
+                    Rect::new(cx, cy, left, top_h)
+                } else {
+                    Rect::new(
+                        cx.saturating_add(left).saturating_add(gap),
+                        cy,
+                        right,
+                        top_h,
+                    )
+                })
+            } else {
+                let k = (n - 2) as u32;
+                let j = (index - 2) as u32;
+                let inner = cw.saturating_sub(gap.saturating_mul(k.saturating_sub(1)));
+                let base = inner / k;
+                let rem = inner % k;
+                let mut x = cx;
+                let mut i = 0u32;
+                while i < j {
+                    x = x
+                        .saturating_add(base + u32::from(i < rem))
+                        .saturating_add(gap);
+                    i += 1;
+                }
+                let wj = base + u32::from(j < rem);
+                Some(Rect::new(
+                    x,
+                    cy.saturating_add(top_h).saturating_add(gap),
+                    wj,
+                    bottom_h,
+                ))
+            }
+        }
+    }
+}
+
+/// Số cửa sổ hiện có trong nguồn nút (lọc `Role::Window`, thứ tự nguồn/z-order).
+pub fn window_count<N: NodeView + ?Sized>(nodes: &N) -> usize {
+    nodes.window_count()
+}
+
+/// Nhãn cửa sổ thứ `window` từ cây (rỗng/không tên ⇒ `None`; renderer tự fallback).
+pub fn window_label<N: NodeView + ?Sized>(nodes: &N, window: usize) -> Option<&str> {
+    nodes.window_at(window).and_then(|w| w.label.as_deref())
+}
+
+fn is_selectable(role: Role) -> bool {
+    matches!(role, Role::ListItem | Role::Button)
+}
+
+fn is_item_container(role: Role) -> bool {
+    matches!(role, Role::List | Role::Group)
+}
+
+fn count_items<N: NodeView + ?Sized>(nodes: &N, children: &[NodeId]) -> usize {
+    let mut count = 0usize;
+    for cid in children {
+        let Some(child) = nodes.get_node(*cid) else {
+            continue;
+        };
+        if is_selectable(child.role) {
+            count += 1;
+        } else if is_item_container(child.role) {
+            count += count_items(nodes, &child.children);
+        }
+    }
+    count
+}
+
+fn nth_item<N: NodeView + ?Sized>(
+    nodes: &N,
+    children: &[NodeId],
+    index: &mut usize,
+) -> Option<NodeId> {
+    for cid in children {
+        let Some(child) = nodes.get_node(*cid) else {
+            continue;
+        };
+        if is_selectable(child.role) {
+            if *index == 0 {
+                return Some(child.id);
+            }
+            *index -= 1;
+        } else if is_item_container(child.role) {
+            if let Some(found) = nth_item(nodes, &child.children, index) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn first_actionable_item<N: NodeView + ?Sized>(nodes: &N, children: &[NodeId]) -> bool {
+    for cid in children {
+        let Some(child) = nodes.get_node(*cid) else {
+            continue;
+        };
+        if is_selectable(child.role) {
+            if !child.actions.is_empty() {
+                return true;
+            }
+        } else if is_item_container(child.role) && first_actionable_item(nodes, &child.children) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Số mục chọn được (`ListItem`/`Button`, kể cả trong `List`/`Group` lồng) của cửa sổ.
+pub fn window_item_count<N: NodeView + ?Sized>(nodes: &N, window: usize) -> usize {
+    nodes
+        .window_at(window)
+        .map(|win| count_items(nodes, &win.children))
+        .unwrap_or(0)
+}
+
+/// Id mục chọn được thứ `index` của cửa sổ (thứ tự cây; `None` nếu quá cuối).
+pub fn window_item_id<N: NodeView + ?Sized>(
+    nodes: &N,
+    window: usize,
+    index: usize,
+) -> Option<NodeId> {
+    let win = nodes.window_at(window)?;
+    let mut i = index;
+    nth_item(nodes, &win.children, &mut i)
+}
+
+/// Điền số mục chọn được của từng cửa sổ vào `out`; trả số cửa sổ thực (≤ `out.len()`).
+pub fn fill_window_counts<N: NodeView + ?Sized>(nodes: &N, out: &mut [usize]) -> usize {
+    let n = nodes.window_count();
+    for (i, slot) in out.iter_mut().enumerate().take(n) {
+        *slot = window_item_count(nodes, i);
+    }
+    n
+}
+
+/// Cửa sổ hiển thị Editor: cửa sổ đầu có mục chọn kèm `actions` (Files — không dò tên), nếu
+/// không có thì cửa sổ đầu có mục chọn. `None` nếu cây không có mục chọn (Editor không có
+/// chỗ hiện tường minh, không vẽ đè cửa sổ khác).
+fn editor_target_window<N: NodeView + ?Sized>(nodes: &N, n: usize) -> Option<usize> {
+    for i in 0..n {
+        let Some(win) = nodes.window_at(i) else {
+            continue;
+        };
+        if first_actionable_item(nodes, &win.children) {
+            return Some(i);
+        }
+    }
+    (0..n).find(|i| window_item_count(nodes, *i) > 0)
 }
 
 /// Status bar dưới cùng (chạy full bề ngang trừ lề).
@@ -633,11 +1062,22 @@ fn status_rect(width: usize, height: usize) -> Rect {
     )
 }
 
-/// Dirty-rect **hẹp** khi focus đổi `from -> to`: hai panel liên quan (caller chỉ flush
-/// đúng hai rect này thay vì toàn khung). Chỉ số ngoài 0..3 được rút gọn modulo panel.
-pub fn focus_change_rects(width: usize, height: usize, from: usize, to: usize) -> [Rect; 2] {
-    let panels = panel_rects(width, height);
-    [panels[from % PANEL_COUNT], panels[to % PANEL_COUNT]]
+/// Dirty-rect **hẹp** khi focus đổi `from -> to` trong **`n`** cửa sổ: hai panel liên quan
+/// (caller chỉ flush đúng hai rect này thay vì toàn khung). Chỉ số ngoài `0..n` rút gọn modulo.
+pub fn focus_change_rects(
+    n: usize,
+    width: usize,
+    height: usize,
+    from: usize,
+    to: usize,
+) -> [Rect; 2] {
+    if n == 0 {
+        let empty = Rect::new(0, 0, 0, 0);
+        return [empty, empty];
+    }
+    let a = window_rect(n, from % n, width, height).unwrap_or(Rect::new(0, 0, 0, 0));
+    let b = window_rect(n, to % n, width, height).unwrap_or(Rect::new(0, 0, 0, 0));
+    [a, b]
 }
 
 fn rect_union(a: Rect, b: Rect) -> Rect {
@@ -655,41 +1095,6 @@ fn rect_union(a: Rect, b: Rect) -> Rect {
         a.right().max(b.right()) - x,
         a.bottom().max(b.bottom()) - y,
     )
-}
-
-/// Các cửa sổ của cây theo thứ tự mảng (panel 0/1/2 lần lượt là phần tử 0/1/2).
-fn window_panels(nodes: &[Node]) -> Vec<&Node> {
-    nodes.iter().filter(|n| n.role == Role::Window).collect()
-}
-
-/// Id các mục **chọn được** trong panel `panel`: con `ListItem`/`Button` trực tiếp của cửa
-/// sổ, hoặc con của `List` con của cửa sổ (đúng hình Files/Processes). Panel Terminal
-/// (con là nút `Terminal`) ⇒ rỗng — phím Enter ở đó đi tiếp xuống shell.
-fn panel_item_ids(nodes: &[Node], panel: usize) -> Vec<NodeId> {
-    let windows = window_panels(nodes);
-    let Some(win) = windows.get(panel) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for cid in &win.children {
-        let Some(child) = find(nodes, *cid) else {
-            continue;
-        };
-        match child.role {
-            Role::List => {
-                for gid in &child.children {
-                    if let Some(g) = find(nodes, *gid) {
-                        if g.role == Role::ListItem || g.role == Role::Button {
-                            out.push(g.id);
-                        }
-                    }
-                }
-            }
-            Role::ListItem | Role::Button => out.push(child.id),
-            _ => {}
-        }
-    }
-    out
 }
 
 /// Phím điều hướng/ca của desktop thuần hoá từ mọi nguồn phím (chuột/Alt/Ctrl rơi ra None).
@@ -795,16 +1200,17 @@ pub struct ConfirmState {
     pub index: usize,
 }
 
-/// Trạng thái desktop **thường trú** (`KT-830`): panel focus, mục chọn từng panel, dialog
-/// Confirm. Thuần dữ liệu (Copy, không cấp phát) để tiến trình thường trú giữ nguyên vòng
-/// đời — số mục từng panel do caller truyền vào [`DesktopState::on_key`] (từ cây thật
-/// hoặc hằng panel mẫu của rig), máy trạng thái tự bão hoà ở biên danh sách.
+/// Trạng thái desktop **thường trú** (`KT-830`, tổng quát `KT-883`): focus theo chỉ số cửa
+/// sổ trong cây, mục chọn từng cửa sổ, dialog Confirm. Thuần dữ liệu (Copy, không cấp phát)
+/// — số cửa sổ/mục do caller truyền vào [`DesktopState::on_key`] (từ cây thật); máy trạng thái
+/// bão hoà ở biên và **không hard-code 3**: focus vòng `0..counts.len()`, mảng chọn tối đa
+/// [`MAX_WINDOWS`] (cửa sổ ngoài trần vẫn được renderer vẽ nhưng không giữ selection).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DesktopState {
-    /// Panel đang focus (0..3).
+    /// Cửa sổ đang focus (0..số cửa sổ trong cây).
     pub focus: usize,
-    /// Mục chọn hiện tại của từng panel (chỉ số vào danh sách chọn được).
-    pub selected: [usize; PANEL_COUNT],
+    /// Mục chọn hiện tại của từng cửa sổ (chỉ số vào danh sách chọn được của cửa sổ đó).
+    pub selected: [usize; MAX_WINDOWS],
     /// Dialog Confirm đang nổi, nếu có (modal: phím khác Enter/Esc bị nuốt).
     pub confirm: Option<ConfirmState>,
     /// **`KT-840`** — vị trí con trỏ (pixel `(x, y)`) khi có thiết bị trỏ; `None` = không vẽ
@@ -813,29 +1219,32 @@ pub struct DesktopState {
 }
 
 impl DesktopState {
-    /// Focus ở Terminal, chưa chọn gì, không dialog.
+    /// Focus ở cửa sổ đầu, chưa chọn gì, không dialog.
     pub const fn new() -> Self {
         Self {
-            focus: PANEL_TERMINAL,
-            selected: [0; PANEL_COUNT],
+            focus: 0,
+            selected: [0; MAX_WINDOWS],
             confirm: None,
             pointer: None,
         }
     }
 
-    /// Thi hành một phím; `counts[p]` = số mục chọn được của panel `p` hiện tại.
-    /// Trả `None` khi phím không đổi trạng thái (đã ở biên, Esc không dialog, panel rỗng,
+    /// Thi hành một phím; `counts[p]` = số mục chọn được của cửa sổ `p` hiện tại, độ dài mảng
+    /// là số cửa sổ `Window` trong cây (không giới hạn 3).
+    /// Trả `None` khi phím không đổi trạng thái (đã ở biên, Esc không dialog, cửa sổ rỗng,
     /// hoặc dialog modal nuốt phím khác) — caller quyết định có chuyển phím xuống shell
     /// hay không dựa trên [`UiKey`] + ngữ cảnh của chính nó.
-    pub fn on_key(&mut self, key: UiKey, counts: [usize; PANEL_COUNT]) -> Option<UiAction> {
-        if self.focus >= PANEL_COUNT {
+    pub fn on_key(&mut self, key: UiKey, counts: &[usize]) -> Option<UiAction> {
+        let n = counts.len().min(MAX_WINDOWS);
+        if n == 0 || self.focus >= n {
             self.focus = 0;
         }
-        for slot in self.selected.iter_mut().zip(counts.iter()) {
-            if *slot.1 == 0 {
-                *slot.0 = 0;
-            } else if *slot.0 >= *slot.1 {
-                *slot.0 = *slot.1 - 1;
+        for (i, slot) in self.selected.iter_mut().enumerate() {
+            let c = if i < n { counts[i] } else { 0 };
+            if c == 0 {
+                *slot = 0;
+            } else if *slot >= c {
+                *slot = c - 1;
             }
         }
         if let Some(c) = self.confirm {
@@ -857,18 +1266,22 @@ impl DesktopState {
                 _ => None,
             };
         }
+        let panel = self.focus;
+        let count = counts.get(panel).copied().unwrap_or(0);
+        if n == 0 {
+            return None;
+        }
         match key {
             UiKey::Tab => {
                 let from = self.focus;
-                self.focus = (from + 1) % PANEL_COUNT;
+                self.focus = (from + 1) % n;
                 Some(UiAction::FocusChanged {
                     from,
                     to: self.focus,
                 })
             }
             UiKey::Up => {
-                let panel = self.focus;
-                if counts[panel] == 0 || self.selected[panel] == 0 {
+                if count == 0 || self.selected[panel] == 0 {
                     None
                 } else {
                     self.selected[panel] -= 1;
@@ -879,8 +1292,7 @@ impl DesktopState {
                 }
             }
             UiKey::Down => {
-                let panel = self.focus;
-                if counts[panel] == 0 || self.selected[panel] + 1 >= counts[panel] {
+                if count == 0 || self.selected[panel] + 1 >= count {
                     None
                 } else {
                     self.selected[panel] += 1;
@@ -891,8 +1303,7 @@ impl DesktopState {
                 }
             }
             UiKey::Enter => {
-                let panel = self.focus;
-                if counts[panel] == 0 {
+                if count == 0 {
                     None
                 } else {
                     let index = self.selected[panel];
@@ -908,13 +1319,14 @@ impl DesktopState {
 }
 
 /// Vẽ dialog Confirm căn giữa khung (360×112, thu nhỏ theo khung nhỏ hơn): viền focus,
-/// nhãn mục bị hỏi tra từ cây, chân phím Enter/Esc.
-fn draw_confirm(
+/// nhãn **cửa sổ + mục** bị hỏi tra từ cây (không hard-code tên panel), chân phím Enter/Esc.
+/// Dùng chung cho đường cấp phát và 0-heap (0 cấp phát).
+fn draw_confirm<N: NodeView + ?Sized>(
     fb: &mut [u8],
     width: usize,
     height: usize,
     stride: usize,
-    nodes: &[Node],
+    nodes: &N,
     confirm: ConfirmState,
 ) -> Result<Rect, RenderError> {
     let dw = (360u32).min((width as u32).saturating_sub(32));
@@ -939,15 +1351,14 @@ fn draw_confirm(
         COLOR_FG_TOP,
         COLOR_WIN,
     );
-    let item_label = panel_item_ids(nodes, confirm.panel)
-        .get(confirm.index)
-        .and_then(|id| find(nodes, *id))
-        .and_then(|n| n.label.clone())
-        .unwrap_or_else(|| String::from("item"));
-    let body = clip(
-        &format!("{}: {}", panel_name(confirm.panel), item_label),
-        inner_w,
-    );
+    let mut body = ClipBuf::new(inner_w);
+    body.push(window_label(nodes, confirm.panel).unwrap_or("Unknown"));
+    body.push(": ");
+    let item_label = window_item_id(nodes, confirm.panel, confirm.index)
+        .and_then(|id| nodes.get_node(id))
+        .and_then(|n| n.label.as_deref())
+        .unwrap_or("item");
+    body.push(item_label);
     try_text(
         fb,
         width,
@@ -955,7 +1366,7 @@ fn draw_confirm(
         stride,
         x as usize + PAD,
         y as usize + 8 + 24,
-        &body,
+        body.as_str(),
         COLOR_FG_MID,
         COLOR_WIN,
     );
@@ -1053,15 +1464,13 @@ fn draw_editor(
     Ok(0)
 }
 
-/// Vẽ **desktop đa panel** (`KT-830`): nền + thanh tiêu đề + ba panel Terminal/Files/
-/// Processes (cửa sổ thứ 0/1/2 của cây; panel trống vẫn vẽ khung + tên) + status bar;
-/// dialog Confirm nổi trên cùng khi [`DesktopState`] có. Panel focus có viền vàng, mục
-/// chọn của từng panel nổi nền. Cây không cửa sổ ⇒ vẫn vẽ khung panel + status bar và
-/// trả `windows=0` tường minh (không màn hình trống lặng).
-///
-/// **`KT-842`** — `editor = Some` ⇒ panel Files vẽ **Editor** (tiêu đề `Edit`, nội dung text
-/// cuộn tới dòng cuối, status bar `edit <tệp> <dirty?> <trạng thái>`) thay danh sách tệp;
-/// cùng pixel với [`render_desktop_static`] (host test so từng byte).
+/// **`KT-883`** — desktop **generic theo Role/Action**, bỏ hard-code 3 panel: mọi
+/// `Role::Window` trong cây (thứ tự/z-order theo nguồn nút) được vẽ vào [`window_rect`] của
+/// nó; cửa sổ thứ 4/N hiện tự động, cây không Window ⇒ 0 panel (không placeholder tên cứng).
+/// Mỗi nút con vẽ theo `Role` cố định (`Window/List/ListItem/Button/TextField/Label/Group/
+/// Terminal/Unknown`); TextField nhận [`FieldView`] (focus/preedit/cursor/selection).
+/// `editor = Some` ⇒ Editor vẽ trong cửa sổ đầu có mục `actions` (Files — không dò tên).
+/// Cùng pixel với [`render_desktop_static_view`] (host test so từng byte).
 #[allow(clippy::too_many_arguments)]
 pub fn render_desktop(
     fb: &mut [u8],
@@ -1072,6 +1481,22 @@ pub fn render_desktop(
     title: &str,
     state: &DesktopState,
     editor: Option<&EditorPane<'_>>,
+) -> Result<DesktopStats, RenderError> {
+    render_desktop_view(fb, width, height, stride, nodes, title, state, editor, None)
+}
+
+/// **`KT-883`** — bản có trạng thái `TextField` (protocol input) cho đường cấp phát.
+#[allow(clippy::too_many_arguments)]
+pub fn render_desktop_view(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    nodes: &[Node],
+    title: &str,
+    state: &DesktopState,
+    editor: Option<&EditorPane<'_>>,
+    field: Option<&FieldView<'_>>,
 ) -> Result<DesktopStats, RenderError> {
     check_geometry(fb.len(), width, height, stride)?;
     fill_rect(
@@ -1095,8 +1520,8 @@ pub fn render_desktop(
     );
     let dirty = Rect::new(0, 0, width as u32, TITLE_H as u32);
 
-    let rects = panel_rects(width, height);
-    let windows = window_panels(nodes);
+    let n = window_count(nodes);
+    let editor_win = editor.and_then(|_| editor_target_window(nodes, n));
     let mut stats = DesktopStats {
         windows: 0,
         panels: 0,
@@ -1104,62 +1529,42 @@ pub fn render_desktop(
         dirty,
         confirm: state.confirm.is_some(),
     };
-    for (panel, rect) in rects.iter().enumerate() {
+    for panel in 0..n {
+        let Some(rect) = window_rect(n, panel, width, height) else {
+            continue;
+        };
+        let Some(win) = nodes.window_at(panel) else {
+            continue;
+        };
         let focused = state.focus == panel;
-        let selected = panel_item_ids(nodes, panel)
-            .get(state.selected[panel.min(PANEL_COUNT - 1)])
-            .copied();
-        match windows.get(panel) {
-            Some(win) => {
-                if panel == PANEL_FILES {
-                    if let Some(pane) = editor {
-                        stats.nodes_seen +=
-                            draw_editor(fb, width, height, stride, *rect, focused, pane)?;
-                        stats.windows += 1;
-                    } else {
-                        stats.nodes_seen += draw_window(
-                            fb, width, height, stride, nodes, win, *rect, focused, selected,
-                        )?;
-                        stats.windows += 1;
-                    }
-                } else {
-                    stats.nodes_seen += draw_window(
-                        fb, width, height, stride, nodes, win, *rect, focused, selected,
-                    )?;
-                    stats.windows += 1;
-                }
+        let selected = window_item_id(
+            nodes,
+            panel,
+            state.selected.get(panel).copied().unwrap_or(0),
+        );
+        if editor_win == Some(panel) {
+            if let Some(pane) = editor {
+                stats.nodes_seen += draw_editor(fb, width, height, stride, rect, focused, pane)?;
+            } else {
+                stats.nodes_seen += draw_window(
+                    fb, width, height, stride, nodes, win, rect, focused, selected, field,
+                )?;
             }
-            None => {
-                // Panel trống: khung + tên panel (vẫn là bề mặt tường minh, không trống lặng).
-                fill_rect(fb, width, height, stride, *rect, COLOR_WIN)?;
-                let (color, thick) = if focused {
-                    (COLOR_FOCUS, 2)
-                } else {
-                    (COLOR_EDGE, 1)
-                };
-                draw_border(fb, width, height, stride, *rect, color, thick)?;
-                try_text(
-                    fb,
-                    width,
-                    height,
-                    stride,
-                    rect.x as usize + PAD,
-                    rect.y as usize + 4,
-                    panel_name(panel),
-                    COLOR_FG_MID,
-                    COLOR_WIN,
-                );
-            }
+        } else {
+            stats.nodes_seen += draw_window(
+                fb, width, height, stride, nodes, win, rect, focused, selected, field,
+            )?;
         }
+        stats.windows += 1;
         stats.panels += 1;
-        stats.dirty = rect_union(stats.dirty, *rect);
+        stats.dirty = rect_union(stats.dirty, rect);
     }
 
-    // Status bar: focus + panel + mục chọn + trạng thái Confirm (hoặc trạng thái Editor).
+    // Status bar: focus + nhãn cửa sổ + mục chọn + trạng thái Confirm (hoặc Editor).
     let srect = status_rect(width, height);
     fill_rect(fb, width, height, stride, srect, COLOR_STATUS_BG)?;
     let status_w = (srect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
-    let status = status_line(state, status_w, editor);
+    let status = status_line(nodes, state, status_w, editor);
     try_text(
         fb,
         width,
@@ -1197,8 +1602,16 @@ pub fn render_desktop(
 pub trait NodeView {
     /// Nút theo id (con của cửa sổ / mục danh sách).
     fn get_node(&self, id: NodeId) -> Option<&Node>;
-    /// Cửa sổ thứ `index` theo thứ tự `NodeId` tăng (đúng thứ tự ảnh chụp cây).
+    /// Cửa sổ thứ `index` theo thứ tự nguồn/z-order (không giới hạn 3).
     fn window_at(&self, index: usize) -> Option<&Node>;
+    /// Số cửa sổ (`Role::Window`) hiện có — mặc định đếm tới khi `window_at` hết.
+    fn window_count(&self) -> usize {
+        let mut n = 0usize;
+        while self.window_at(n).is_some() {
+            n += 1;
+        }
+        n
+    }
 }
 
 impl NodeView for [Node] {
@@ -1268,8 +1681,14 @@ impl core::fmt::Write for ClipBuf {
 
 /// Nội dung status bar (0 cấp phát) — dùng chung cho `render_desktop` và
 /// `render_desktop_static` để hai đường vẽ khớp **từng byte**. Ở mode Editor (`KT-842`):
-/// `edit <tệp><* nếu dirty> <trạng thái>`; bình thường: `focus=… <panel> sel=… [confirm=open]`.
-fn status_line(state: &DesktopState, cols: usize, editor: Option<&EditorPane<'_>>) -> ClipBuf {
+/// `edit <tệp><* nếu dirty> <trạng thái>`; bình thường: `focus=… <nhãn cửa sổ từ cây> sel=…
+/// [confirm=open]` (không hard-code tên panel).
+fn status_line<N: NodeView + ?Sized>(
+    nodes: &N,
+    state: &DesktopState,
+    cols: usize,
+    editor: Option<&EditorPane<'_>>,
+) -> ClipBuf {
     let mut out = ClipBuf::new(cols);
     if let Some(pane) = editor {
         let _ = core::fmt::write(
@@ -1282,13 +1701,15 @@ fn status_line(state: &DesktopState, cols: usize, editor: Option<&EditorPane<'_>
             ),
         );
     } else {
+        let label = window_label(nodes, state.focus).unwrap_or("Unknown");
+        let sel = state.selected.get(state.focus).copied().unwrap_or(0);
         let _ = core::fmt::write(
             &mut out,
             format_args!(
                 "focus={} {} sel={}{}",
                 state.focus,
-                panel_name(state.focus),
-                state.selected[state.focus.min(PANEL_COUNT - 1)],
+                label,
+                sel,
                 if state.confirm.is_some() {
                     " confirm=open"
                 } else {
@@ -1370,45 +1791,8 @@ fn for_each_wrapped(text: &str, cols: usize, max_lines: usize, mut f: impl FnMut
     }
 }
 
-/// Mục chọn được thứ `index` của panel — bản **0 cấp phát** của `panel_item_ids(..).get(index)`.
-fn static_panel_item<N: NodeView + ?Sized>(
-    nodes: &N,
-    panel: usize,
-    index: usize,
-) -> Option<NodeId> {
-    let win = nodes.window_at(panel)?;
-    let mut count = 0usize;
-    for cid in &win.children {
-        let Some(child) = nodes.get_node(*cid) else {
-            continue;
-        };
-        match child.role {
-            Role::List => {
-                for gid in &child.children {
-                    let Some(g) = nodes.get_node(*gid) else {
-                        continue;
-                    };
-                    if g.role == Role::ListItem || g.role == Role::Button {
-                        if count == index {
-                            return Some(g.id);
-                        }
-                        count += 1;
-                    }
-                }
-            }
-            Role::ListItem | Role::Button => {
-                if count == index {
-                    return Some(child.id);
-                }
-                count += 1;
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Bản 0-heap của `draw_node`.
+/// Bản 0-heap của [`draw_node`]: cùng style/đo theo Role; `TextField` dùng chung
+/// [`draw_text_field`], `List`/`Group` đệ quy con thụt một glyph.
 #[allow(clippy::too_many_arguments)]
 fn static_draw_node<N: NodeView + ?Sized>(
     fb: &mut [u8],
@@ -1422,6 +1806,7 @@ fn static_draw_node<N: NodeView + ?Sized>(
     text_w: usize,
     bottom: usize,
     selected: Option<NodeId>,
+    field: Option<&FieldView<'_>>,
 ) -> usize {
     let clipped = y + GLYPH16_H > bottom;
     match node.role {
@@ -1448,15 +1833,20 @@ fn static_draw_node<N: NodeView + ?Sized>(
             });
             yy
         }
-        Role::List => {
+        Role::List | Role::Group => {
             if clipped {
                 return y;
             }
             let mut head = ClipBuf::new(text_w);
-            let _ = core::fmt::write(
-                &mut head,
-                format_args!("[] {}", node.label.as_deref().unwrap_or("")),
-            );
+            let label = node.label.as_deref().unwrap_or("");
+            if node.role == Role::List {
+                head.push("[] ");
+                head.push(label);
+            } else {
+                head.push("{");
+                head.push(label);
+                head.push("}");
+            }
             try_text(
                 fb,
                 width,
@@ -1484,6 +1874,7 @@ fn static_draw_node<N: NodeView + ?Sized>(
                         child_w,
                         bottom,
                         selected,
+                        field,
                     );
                 }
             }
@@ -1514,13 +1905,36 @@ fn static_draw_node<N: NodeView + ?Sized>(
             }
             y + GLYPH16_H
         }
-        Role::Label | Role::TextField | Role::Button | Role::Group | Role::Unknown(_) => {
+        Role::TextField => {
+            draw_text_field(fb, width, height, stride, node, x, y, text_w, bottom, field)
+        }
+        Role::Button => {
+            if !clipped {
+                let mut text = ClipBuf::new(text_w);
+                text.push("[");
+                text.push(node.label.as_deref().unwrap_or(""));
+                text.push("]");
+                try_text(
+                    fb,
+                    width,
+                    height,
+                    stride,
+                    x,
+                    y,
+                    text.as_str(),
+                    COLOR_FG_TOP,
+                    COLOR_EDGE,
+                );
+            }
+            y + GLYPH16_H
+        }
+        Role::Label | Role::Unknown(_) => {
             if !clipped {
                 let mut text = ClipBuf::new(text_w);
                 text.push(node.label.as_deref().unwrap_or(""));
                 if !value_empty(&node.value) {
                     text.push(": ");
-                    with_value(&node.value, |val| text.push(val));
+                    with_value(&node.value, |v| text.push(v));
                 }
                 try_text(
                     fb,
@@ -1551,6 +1965,7 @@ fn static_draw_window<N: NodeView + ?Sized>(
     rect: Rect,
     focused: bool,
     selected: Option<NodeId>,
+    field: Option<&FieldView<'_>>,
 ) -> Result<usize, RenderError> {
     let (x, y, w, h) = (
         rect.x as usize,
@@ -1600,6 +2015,7 @@ fn static_draw_window<N: NodeView + ?Sized>(
             text_w,
             bottom,
             selected,
+            field,
         );
     }
     Ok(seen)
@@ -1674,72 +2090,6 @@ fn static_draw_editor(
     Ok(0)
 }
 
-/// Bản 0-heap của `draw_confirm` (cùng kích thước 360×112 căn giữa, cùng chuỗi).
-fn static_draw_confirm<N: NodeView + ?Sized>(
-    fb: &mut [u8],
-    width: usize,
-    height: usize,
-    stride: usize,
-    nodes: &N,
-    confirm: ConfirmState,
-) -> Result<Rect, RenderError> {
-    let dw = (360u32).min((width as u32).saturating_sub(32));
-    let dh = (112u32).min((height as u32).saturating_sub(32));
-    if dw == 0 || dh == 0 {
-        return Ok(Rect::new(0, 0, 0, 0));
-    }
-    let x = ((width as u32) - dw) / 2;
-    let y = ((height as u32) - dh) / 2;
-    let rect = Rect::new(x, y, dw, dh);
-    fill_rect(fb, width, height, stride, rect, COLOR_WIN)?;
-    draw_border(fb, width, height, stride, rect, COLOR_FOCUS, 2)?;
-    let inner_w = (dw as usize).saturating_sub(PAD * 2) / GLYPH16_W;
-    try_text(
-        fb,
-        width,
-        height,
-        stride,
-        x as usize + PAD,
-        y as usize + 8,
-        "Confirm",
-        COLOR_FG_TOP,
-        COLOR_WIN,
-    );
-    let mut body = ClipBuf::new(inner_w);
-    body.push(panel_name(confirm.panel));
-    body.push(": ");
-    match static_panel_item(nodes, confirm.panel, confirm.index)
-        .and_then(|id| nodes.get_node(id))
-        .and_then(|n| n.label.as_deref())
-    {
-        Some(label) => body.push(label),
-        None => body.push("item"),
-    }
-    try_text(
-        fb,
-        width,
-        height,
-        stride,
-        x as usize + PAD,
-        y as usize + 8 + 24,
-        body.as_str(),
-        COLOR_FG_MID,
-        COLOR_WIN,
-    );
-    try_text(
-        fb,
-        width,
-        height,
-        stride,
-        x as usize + PAD,
-        y as usize + 8 + 48,
-        "Enter=OK Esc=Cancel",
-        COLOR_FG_TERM,
-        COLOR_WIN,
-    );
-    Ok(rect)
-}
-
 /// Vẽ con trỏ chuột (`KT-840`): chữ thập 9×9 màu focus tại `(px, py)` (kẹp trong khung).
 fn draw_pointer(
     fb: &mut [u8],
@@ -1781,7 +2131,8 @@ fn draw_pointer(
 /// **`KT-840`** — `render_desktop` **không cấp phát** + nguồn nút mượn [`NodeView`] cho guest
 /// (`termsrv_desktop`). Cùng hình học/pixel với [`render_desktop`] khi `state.pointer == None`;
 /// có `pointer` thì vẽ thêm chữ thập focus sau dialog Confirm. Trả cùng [`DesktopStats`].
-/// **`KT-842`** — `editor = Some` vẽ Editor trong panel Files (cùng pixel với `render_desktop`).
+/// **`KT-842`** — `editor = Some` vẽ Editor trong cửa sổ Files (cùng pixel với `render_desktop`).
+/// **`KT-883`** — mọi cửa sổ theo cây; `render_desktop_static_view` nhận thêm [`FieldView`].
 #[allow(clippy::too_many_arguments)]
 pub fn render_desktop_static<N: NodeView + ?Sized>(
     fb: &mut [u8],
@@ -1792,6 +2143,23 @@ pub fn render_desktop_static<N: NodeView + ?Sized>(
     title: &str,
     state: &DesktopState,
     editor: Option<&EditorPane<'_>>,
+) -> Result<DesktopStats, RenderError> {
+    render_desktop_static_view(fb, width, height, stride, nodes, title, state, editor, None)
+}
+
+/// **`KT-883`** — bản 0-heap có trạng thái `TextField` (protocol input: focus/preedit/cursor/
+/// selection); cùng công thức layout [`window_rect`] cho N cửa sổ, cùng style theo Role.
+#[allow(clippy::too_many_arguments)]
+pub fn render_desktop_static_view<N: NodeView + ?Sized>(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    nodes: &N,
+    title: &str,
+    state: &DesktopState,
+    editor: Option<&EditorPane<'_>>,
+    field: Option<&FieldView<'_>>,
 ) -> Result<DesktopStats, RenderError> {
     check_geometry(fb.len(), width, height, stride)?;
     fill_rect(
@@ -1815,7 +2183,8 @@ pub fn render_desktop_static<N: NodeView + ?Sized>(
     );
     let dirty = Rect::new(0, 0, width as u32, TITLE_H as u32);
 
-    let rects = panel_rects(width, height);
+    let n = nodes.window_count();
+    let editor_win = editor.and_then(|_| editor_target_window(nodes, n));
     let mut stats = DesktopStats {
         windows: 0,
         panels: 0,
@@ -1823,58 +2192,42 @@ pub fn render_desktop_static<N: NodeView + ?Sized>(
         dirty,
         confirm: state.confirm.is_some(),
     };
-    for (panel, rect) in rects.iter().enumerate() {
+    for panel in 0..n {
+        let Some(rect) = window_rect(n, panel, width, height) else {
+            continue;
+        };
+        let Some(win) = nodes.window_at(panel) else {
+            continue;
+        };
         let focused = state.focus == panel;
-        let selected = static_panel_item(nodes, panel, state.selected[panel.min(PANEL_COUNT - 1)]);
-        match nodes.window_at(panel) {
-            Some(win) => {
-                if panel == PANEL_FILES {
-                    if let Some(pane) = editor {
-                        stats.nodes_seen +=
-                            static_draw_editor(fb, width, height, stride, *rect, focused, pane)?;
-                        stats.windows += 1;
-                    } else {
-                        stats.nodes_seen += static_draw_window(
-                            fb, width, height, stride, nodes, win, *rect, focused, selected,
-                        )?;
-                        stats.windows += 1;
-                    }
-                } else {
-                    stats.nodes_seen += static_draw_window(
-                        fb, width, height, stride, nodes, win, *rect, focused, selected,
-                    )?;
-                    stats.windows += 1;
-                }
+        let selected = window_item_id(
+            nodes,
+            panel,
+            state.selected.get(panel).copied().unwrap_or(0),
+        );
+        if editor_win == Some(panel) {
+            if let Some(pane) = editor {
+                stats.nodes_seen +=
+                    static_draw_editor(fb, width, height, stride, rect, focused, pane)?;
+            } else {
+                stats.nodes_seen += static_draw_window(
+                    fb, width, height, stride, nodes, win, rect, focused, selected, field,
+                )?;
             }
-            None => {
-                fill_rect(fb, width, height, stride, *rect, COLOR_WIN)?;
-                let (color, thick) = if focused {
-                    (COLOR_FOCUS, 2)
-                } else {
-                    (COLOR_EDGE, 1)
-                };
-                draw_border(fb, width, height, stride, *rect, color, thick)?;
-                try_text(
-                    fb,
-                    width,
-                    height,
-                    stride,
-                    rect.x as usize + PAD,
-                    rect.y as usize + 4,
-                    panel_name(panel),
-                    COLOR_FG_MID,
-                    COLOR_WIN,
-                );
-            }
+        } else {
+            stats.nodes_seen += static_draw_window(
+                fb, width, height, stride, nodes, win, rect, focused, selected, field,
+            )?;
         }
+        stats.windows += 1;
         stats.panels += 1;
-        stats.dirty = rect_union(stats.dirty, *rect);
+        stats.dirty = rect_union(stats.dirty, rect);
     }
 
     let srect = status_rect(width, height);
     fill_rect(fb, width, height, stride, srect, COLOR_STATUS_BG)?;
     let status_w = (srect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
-    let status = status_line(state, status_w, editor);
+    let status = status_line(nodes, state, status_w, editor);
     try_text(
         fb,
         width,
@@ -1889,7 +2242,7 @@ pub fn render_desktop_static<N: NodeView + ?Sized>(
     stats.dirty = rect_union(stats.dirty, srect);
 
     if let Some(c) = state.confirm {
-        let crect = static_draw_confirm(fb, width, height, stride, nodes, c)?;
+        let crect = draw_confirm(fb, width, height, stride, nodes, c)?;
         stats.dirty = rect_union(stats.dirty, crect);
     }
     draw_pointer(fb, width, height, stride, state.pointer);
@@ -1901,14 +2254,14 @@ pub fn render_desktop_static<N: NodeView + ?Sized>(
 pub enum UiHit {
     /// Click vào một panel (đổi focus).
     Panel {
-        /// Chỉ số panel 0..3.
+        /// Chỉ số cửa sổ trong cây (0..N, không giới hạn 3).
         panel: usize,
     },
     /// Click vào một mục chọn được của panel (chọn mục — có thể kèm đổi focus).
     Item {
-        /// Chỉ số panel 0..3.
+        /// Chỉ số cửa sổ trong cây (0..N).
         panel: usize,
-        /// Chỉ số mục theo thứ tự `panel_item_ids`.
+        /// Chỉ số mục theo thứ tự cây (`window_item_id`).
         index: usize,
     },
     /// Click nửa trái dialog Confirm = chấp nhận (nghĩa phím Enter).
@@ -1967,15 +2320,19 @@ pub fn hit_test<N: NodeView + ?Sized>(
         // Modal: click ngoài dialog bị nuốt.
         return None;
     }
-    let rects = panel_rects(width, height);
-    for (panel, rect) in rects.iter().enumerate() {
+    let n = nodes.window_count();
+    let editor_win = editor.and_then(|_| editor_target_window(nodes, n));
+    for panel in 0..n {
+        let Some(rect) = window_rect(n, panel, width, height) else {
+            continue;
+        };
         if px < rect.x || py < rect.y || px >= rect.right() || py >= rect.bottom() {
             continue;
         }
-        if panel == PANEL_FILES && editor.is_some() {
+        if editor_win == Some(panel) {
             return Some(UiHit::Panel { panel });
         }
-        if let Some(hit) = hit_panel(nodes, panel, *rect, py) {
+        if let Some(hit) = hit_panel(nodes, panel, rect, py) {
             return Some(hit);
         }
         return Some(UiHit::Panel { panel });
@@ -1983,53 +2340,62 @@ pub fn hit_test<N: NodeView + ?Sized>(
     None
 }
 
-/// Hàng mục trong panel chứa `py` (nếu có) — phần còn lại là click vào panel.
-fn hit_panel<N: NodeView + ?Sized>(nodes: &N, panel: usize, rect: Rect, py: u32) -> Option<UiHit> {
-    let win = nodes.window_at(panel)?;
-    let text_w = (rect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
-    let bottom = rect.y as usize + rect.height as usize - 4;
-    let mut yy = rect.y as usize + HEADER;
-    let mut index = 0usize;
-    for cid in &win.children {
+/// Duyệt con của một cửa sổ/container theo **cùng** luật đo với `static_draw_node`:
+/// `TextField` chiếm [`FIELD_ADVANCE`], `Group`/`List` đệ quy con thụt một glyph, `ListItem`/
+/// `Button` là mục chọn được (đếm `index`). Trả hit (nếu `py` trúng mục) + `yy` cuối.
+#[allow(clippy::too_many_arguments)]
+fn hit_walk<N: NodeView + ?Sized>(
+    nodes: &N,
+    children: &[NodeId],
+    text_w: usize,
+    mut yy: usize,
+    bottom: usize,
+    py: u32,
+    panel: usize,
+    index: &mut usize,
+) -> (Option<UiHit>, usize) {
+    for cid in children {
         let Some(child) = nodes.get_node(*cid) else {
             continue;
         };
         match child.role {
-            Role::List => {
+            Role::List | Role::Group => {
                 if yy + GLYPH16_H > bottom {
                     continue;
                 }
                 yy += GLYPH16_H;
                 let child_w = text_w.saturating_sub(1);
-                for gid in &child.children {
-                    let Some(g) = nodes.get_node(*gid) else {
-                        continue;
-                    };
-                    match g.role {
-                        Role::ListItem | Role::Button => {
-                            let visible = yy + GLYPH16_H <= bottom;
-                            if visible && (py as usize) >= yy && (py as usize) < yy + GLYPH16_H {
-                                return Some(UiHit::Item { panel, index });
-                            }
-                            index += 1;
-                            yy += GLYPH16_H;
-                        }
-                        Role::Terminal => {
-                            yy += terminal_advance(&g.value, child_w, yy, bottom);
-                        }
-                        _ => {
-                            yy += GLYPH16_H;
-                        }
-                    }
+                let (hit, next) = hit_walk(
+                    nodes,
+                    &child.children,
+                    child_w,
+                    yy,
+                    bottom,
+                    py,
+                    panel,
+                    index,
+                );
+                yy = next;
+                if hit.is_some() {
+                    return (hit, yy);
                 }
             }
             Role::ListItem | Role::Button => {
                 let visible = yy + GLYPH16_H <= bottom;
                 if visible && (py as usize) >= yy && (py as usize) < yy + GLYPH16_H {
-                    return Some(UiHit::Item { panel, index });
+                    return (
+                        Some(UiHit::Item {
+                            panel,
+                            index: *index,
+                        }),
+                        yy + GLYPH16_H,
+                    );
                 }
-                index += 1;
+                *index += 1;
                 yy += GLYPH16_H;
+            }
+            Role::TextField => {
+                yy += FIELD_ADVANCE;
             }
             Role::Terminal => {
                 yy += terminal_advance(&child.value, text_w, yy, bottom);
@@ -2039,5 +2405,25 @@ fn hit_panel<N: NodeView + ?Sized>(nodes: &N, panel: usize, rect: Rect, py: u32)
             }
         }
     }
-    None
+    (None, yy)
+}
+
+/// Hàng mục trong panel chứa `py` (nếu có) — phần còn lại là click vào panel.
+fn hit_panel<N: NodeView + ?Sized>(nodes: &N, panel: usize, rect: Rect, py: u32) -> Option<UiHit> {
+    let win = nodes.window_at(panel)?;
+    let text_w = (rect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
+    let bottom = (rect.y as usize + rect.height as usize).saturating_sub(4);
+    let yy = rect.y as usize + HEADER;
+    let mut index = 0usize;
+    hit_walk(
+        nodes,
+        &win.children,
+        text_w,
+        yy,
+        bottom,
+        py,
+        panel,
+        &mut index,
+    )
+    .0
 }

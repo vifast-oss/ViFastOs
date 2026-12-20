@@ -1,0 +1,5 @@
+# kt884-ws: hello client=4 actor=Remote
+# kt884-ws: snapshot seq=8 windows=4 processes_window=5 items=3
+PROCITEM i=0 pid=49 state=4
+PROCITEM i=1 pid=51 state=1
+PROCITEM i=2 pid=53 state=0

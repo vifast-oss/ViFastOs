@@ -472,30 +472,64 @@ impl Desktop {
         self.gw.file_count()
     }
 
-    pub(super) fn panel_counts(&self) -> [usize; PANEL_COUNT] {
-        // Terminal 0 (shell input), Files = dynamic, Processes = dynamic (KT-884: mục thật
-        // từ `PS_REPLY` qua `GuestDesktop::process_count`, ≤ 8 ô — không fixture).
-        [0, self.file_count(), self.gw.process_count()]
+    /// **`KT-883`** — số mục chọn được của từng cửa sổ **từ cây** (generic N cửa sổ: Files/
+    /// Processes/Text…) + số cửa sổ dùng cho máy trạng thái (kẹp `MAX_WINDOWS`); Terminal là
+    /// cửa sổ 0 theo cây (shell input), không hard-code tên panel.
+    pub(super) fn window_counts(&self) -> ([usize; MAX_WINDOWS], usize) {
+        let mut counts = [0usize; MAX_WINDOWS];
+        let nodes = TreeNodes(self.gw.tree());
+        let n = fill_window_counts(&nodes, &mut counts).min(MAX_WINDOWS);
+        (counts, n)
+    }
+
+    /// Chỉ số cửa sổ Files trong cây (theo `files_window_id`, không hard-code 1).
+    pub(super) fn files_panel(&self) -> Option<usize> {
+        let id = self.gw.gw.backend().files_window_id();
+        self.gw
+            .tree()
+            .iter()
+            .filter(|n| n.role == vifast_ui_proto::Role::Window)
+            .position(|n| n.id == id)
+    }
+
+    /// Nhãn cửa sổ thứ `panel` từ cây (log marker; fallback `"Unknown"`).
+    pub(super) fn panel_label(&self, panel: usize) -> &str {
+        self.gw
+            .tree()
+            .iter()
+            .filter(|n| n.role == vifast_ui_proto::Role::Window)
+            .nth(panel)
+            .and_then(|n| n.label.as_deref())
+            .unwrap_or("Unknown")
     }
 
     fn panel_index_for_node(&self, node: Option<u32>) -> (usize, usize) {
+        let files = self.files_panel().unwrap_or(0);
         if let Some(n) = node {
             if let Some(i) = self.gw.file_index(n) {
-                return (PANEL_FILES, i);
+                return (files, i);
             }
         }
         let count = self.gw.file_count();
         let sel = if count == 0 {
             0
         } else {
-            self.ui.selected[PANEL_FILES].min(count - 1)
+            self.ui
+                .selected
+                .get(files)
+                .copied()
+                .unwrap_or(0)
+                .min(count - 1)
         };
-        (PANEL_FILES, sel)
+        (files, sel)
     }
 
     pub(super) fn sync_selection_from_gateway(&mut self) {
+        let Some(files) = self.files_panel() else {
+            return;
+        };
         let count = self.gw.file_count();
-        let mut next = self.ui.selected[PANEL_FILES];
+        let mut next = self.ui.selected.get(files).copied().unwrap_or(0);
         if count == 0 {
             next = 0;
         } else if let Some(sel) = self.gw.selected_file_node() {
@@ -507,7 +541,9 @@ impl Desktop {
         } else if next >= count {
             next = count - 1;
         }
-        self.ui.selected[PANEL_FILES] = next;
+        if let Some(slot) = self.ui.selected.get_mut(files) {
+            *slot = next;
+        }
         if self.native_sel_printed != next {
             if self.serial_line_open {
                 self.native_sel_pending = Some(next);
@@ -524,7 +560,9 @@ impl Desktop {
             if self.ui.confirm.is_none() {
                 let (panel, index) = self.panel_index_for_node(p.node);
                 self.ui.confirm = Some(ConfirmState { panel, index });
-                self.ui.focus = PANEL_FILES;
+                if let Some(files) = self.files_panel() {
+                    self.ui.focus = files;
+                }
                 self.confirm_from_gateway = true;
             }
         } else if self.confirm_from_gateway {

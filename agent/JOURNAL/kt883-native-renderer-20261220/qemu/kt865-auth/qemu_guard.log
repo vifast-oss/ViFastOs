@@ -1,0 +1,3 @@
+# qemu_guard: pid=5437 date_utc=2026-12-20T04:34:52Z
+# boot_start seq=1 pid=5619 pgid=5619 isolated=1 timeout_ds=900 log=/tmp/kt883-auth/positive.log
+# boot_start seq=2 pid=12234 pgid=12234 isolated=1 timeout_ds=600 log=/tmp/kt883-auth/negative.log

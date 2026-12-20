@@ -1,0 +1,4 @@
+sendkey tab ok
+sendkey ret ok
+sendkey esc ok
+sendkey down ok

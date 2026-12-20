@@ -1,0 +1,30 @@
+# kt865-auth.sh: image=/Users/mps/dvchd/wt-kt883/target-task/kt883/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 sha256_16=5ca392a123c7cbc4
+TAP version 13
+# kt865-auth.sh: positive QEMU pid=55049 pgid=55049 hostfwd=61171
+not ok 1 boot-positive-ready-rng (desktop=1 + rng bytes=2048 ok=1 + UIGW ready + shell>)
+# driver: RESULT 1 fail timeout chờ serial pair mint (alt-p)
+# kt865-auth.sh: driver rc=1
+not ok 2 driver-1 [RESULT 1 fail timeout chờ serial pair mint (alt-p)]
+not ok 3 driver-2 [không có RESULT (rc=1)]
+not ok 4 driver-3 [không có RESULT (rc=1)]
+not ok 5 driver-4 [không có RESULT (rc=1)]
+not ok 6 driver-5 [không có RESULT (rc=1)]
+not ok 7 driver-6 [không có RESULT (rc=1)]
+# kt865-auth.sh: tokens_local_lines=0
+ok 8 audit-log-crc-chain-clean (records=1 seqs=1..1 chain_bad=0 crc_bad=0 torn=0)
+not ok 9 audit-mint-revoke-expire-present [records=1 seqs=1..1 chain_bad=0 crc_bad=0 torn=0
+problem: thiếu summary 'pair mint agent:2 profile=agent'
+problem: thiếu summary 'pair revoke 1 target=agent:2'
+problem: thiếu summary 'token_revoke target=agent:2'
+problem: thiếu summary 'pair mint remote:3 profile=remote-ro'
+problem: thiếu summary 'token_expire target=remote:3']
+not ok 10 audit-no-token-secret (tokens_local_lines=0)
+ok 11 positive-no-panic
+# kt865-auth.sh: negative QEMU pid=72172 pgid=72172 hostfwd=61195
+ok 12 negative-no-rng-boot-ready (rng: nodev, desktop=1, shell>)
+ok 13 negative-pair-fail-closed-no-token (reason=no-entropy, 0 mint, 0 vf1_)
+ok 14 negative-audit-pair-denied [records=1 seqs=1..1 chain_bad=0 crc_bad=0 torn=0]
+ok 15 negative-no-panic
+# kt865-auth.sh: logdir=/tmp/kt883-auth
+1..15
+# kt865-auth.sh: 9/15 phép kiểm ĐỎ

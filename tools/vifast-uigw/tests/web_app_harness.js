@@ -5,7 +5,8 @@
 // `Local` tự xin `RequestWrite` khi lease trống; Remote/lease người khác giữ thì không),
 // G/H (System/Processes/Ứng dụng vẽ generic), I/J (KT-822: File Manager guest — Mở thư mục/tệp,
 // Lên (..), tạo thư mục/tệp, đổi tên, lưu qua node ngữ nghĩa; Rejected::App hiện lỗi) và
-// L (KT-860: cửa sổ/ứng dụng mới tự hiện; mọi Role + action generic điều khiển được).
+// L (KT-860: cửa sổ/ứng dụng mới tự hiện; mọi Role + action generic điều khiển được),
+// N (KT-883: cây fixture dùng chung Web/Native `test/fixtures/kt883-tree.tsv`).
 'use strict';
 
 const fs = require('fs');
@@ -1194,6 +1195,88 @@ function caseM() {
   );
 }
 
+// **`KT-883`** — cây **dùng chung** Web/Native: đọc `test/fixtures/kt883-tree.tsv` (cùng tệp
+// `user/gpusrv/tests/render.rs` đọc) — 4 Window + mọi Role + action generic, không bảng riêng.
+function parseTreeFixture() {
+  const raw = fs.readFileSync(
+    require('path').join(__dirname, '../../../test/fixtures/kt883-tree.tsv'),
+    'utf8',
+  );
+  const nodes = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line || line.startsWith('#')) continue;
+    const cols = line.split('\t');
+    assert.strictEqual(cols.length, 10, `fixture chung sai cột: ${line}`);
+    const [idS, parentS, roleS, labelS, valueKind, valueS, versionS, stateS, actionsS, childrenS] = cols;
+    let value = { kind: 'None' };
+    if (valueKind === 'text') value = { kind: 'Text', value: valueS };
+    else if (valueKind === 'int') value = { kind: 'Int', value: Number(valueS) };
+    const role = roleS.startsWith('Unknown(')
+      ? { Unknown: Number(roleS.slice('Unknown('.length, -1)) }
+      : roleS;
+    nodes.push({
+      id: Number(idS),
+      parent: parentS === '-' ? null : Number(parentS),
+      role,
+      label: labelS === '-' ? null : labelS,
+      value,
+      actions: actionsS === '-' ? [] : actionsS.split(','),
+      state: Number(stateS),
+      children: childrenS === '-' ? [] : childrenS.split(',').map(Number),
+      version: Number(versionS),
+    });
+  }
+  return nodes;
+}
+
+function caseN() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  const nodes = parseTreeFixture();
+  deliverEvent(h, ws, { kind: 'Snapshot', seq: 21, root: 1, nodes });
+
+  // Web vẽ Terminal chính vào #term-out (không lặp lại trong #windows); các Window còn lại
+  // trong #windows theo Role. Cùng cây fixture với native.
+  assert.ok(h.text('term-out').includes('shell>'), 'fixture chung: Terminal chính phải vào #term-out');
+  for (const label of ['Files', 'Processes', 'Ghi chú']) {
+    assert.ok(findWindowSection(h, label), `fixture chung: Web thiếu cửa sổ ${label}`);
+  }
+  const files = findWindowSection(h, 'Files');
+  assert.ok(files.textContent.includes('hello.txt') && files.textContent.includes('notes.txt'));
+  const proc = findWindowSection(h, 'Processes');
+  for (const needle of ['Tiến trình', 'shell', 'Nhóm', 'bên trong', 'Phát']) {
+    assert.ok(proc.textContent.includes(needle), `fixture chung: Processes thiếu ${needle}`);
+  }
+  const notes = findWindowSection(h, 'Ghi chú');
+  for (const needle of ['title', 'Xin chào', 'bí ẩn', 'giá trị lạ', 'con của lạ']) {
+    assert.ok(notes.textContent.includes(needle), `fixture chung: Ghi chú thiếu ${needle}`);
+  }
+
+  // TextField node 32 (từ fixture chung): generic SetValue.
+  const input = findInputValue(notes, 'nháp');
+  assert.ok(input, 'fixture chung: TextField "note" phải render <input>');
+  input.value = 'từ web';
+  let before = ws.sent.length;
+  input.onchange();
+  let frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.kind, 'SetValue');
+  assert.strictEqual(frames[0].action.node, 32);
+  assert.strictEqual(frames[0].action.value.value, 'từ web');
+
+  // Button node 27 nằm trong Group node 25: generic Invoke.
+  const launch = findButton(proc, 'Phát');
+  assert.ok(launch, 'fixture chung: Button trong Group phải render nút');
+  before = ws.sent.length;
+  launch.onclick();
+  frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.node, 27);
+  assert.strictEqual(frames[0].action.name, 'launch');
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
@@ -1208,6 +1291,7 @@ const cases = [
   ['K', caseK],
   ['L', caseL],
   ['M', caseM],
+  ['N', caseN],
 ];
 
 (async () => {
@@ -1225,5 +1309,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J K L M');
+  console.log('webapp-ok A B C D E F G H I J K L M N');
 })();
