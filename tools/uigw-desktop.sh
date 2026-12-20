@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # **KT-859** (`ADR-877-04`, `D2-387`) — launcher sản phẩm `ui desktop` theo đường **guest-direct**:
 # QEMU `product-desktop` (GPU + bàn phím + blk + net + RNG) + host **tĩnh** `vifast-uigw static`.
-# Trình duyệt nối thẳng WS của guest qua hostfwd loopback (`ws://127.0.0.1:<ws-port>/ws?role=…`)
-# — guest `ws_guest` là authority duy nhất (Gateway/Policy/Audit/Lease/Confirm).
+# Trình duyệt nối thẳng WS của guest qua hostfwd loopback (`ws://127.0.0.1:<ws-port>/ws`, không
+# query) — guest `ws_guest` là authority duy nhất (Gateway/Policy/Audit/Lease/Confirm).
+# **KT-865b**: token do Local pairing trong guest cấp (native `Alt+P` Agent, `Alt+O` Remote-ro,
+# `Alt+T` Remote-ro ngắn hạn, `Alt+R` thu hồi) và người dùng nhập vào Web; Web gửi token qua
+# `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>` (không URL/query/storage).
 #
 # Host tĩnh chỉ phục vụ `/`, `/app.js`, `/proto.js`, `/config.js` (endpoint do launcher cấp):
 # **không** `/ws`, **không** giữ cây/lease/snapshot, **không** nối serial/console, **không** chạy
@@ -12,7 +15,7 @@
 #
 # Dùng:
 #   ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|none] [--web-port 8787]
-#                           [--ws-port <p>] [--web-role remote|agent] [--web-id <n>]
+#                           [--ws-port <p>]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,14 +28,13 @@ usage() {
 uigw-desktop — KT-859: QEMU product-desktop + host tĩnh; Web nối WS guest-direct (loopback).
 
   ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|none] [--web-port 8787]
-                          [--ws-port <p>] [--web-role remote|agent] [--web-id <n>]
+                          [--ws-port <p>]
 
   --disk <path>        đĩa raw bền (mặc định ./os-desktop.img; seed hello.txt nếu mới)
   --display <type>     display QEMU: gtk|sdl|vnc|none (mặc định: gtk nếu có, else none)
   --web-port <p>       cổng host tĩnh Web UI (mặc định 8787; chỉ loopback)
   --ws-port <p>        cổng hostfwd 127.0.0.1 → guest:8080 (mặc định tự chọn cổng trống)
-  --web-role <role>    vai WS guest của Web: remote|agent (mặc định agent; KHÔNG nhận local)
-  --web-id <n>         id actor WS guest (mặc định 2; >0)
+  (token nhập trong Web; Local cấp bằng Alt+P/Alt+O/Alt+T trên bàn phím native của QEMU)
   --build              ép build lại image/host tool
   --no-seed            không seed đĩa mới
   -h|--help
@@ -67,8 +69,6 @@ DISK="$OS_SRC/os-desktop.img"
 DISPLAY=""
 WEB_PORT=8787
 WS_PORT=""
-WEB_ROLE="agent"
-WEB_ID=2
 FORCE_BUILD=0
 NO_SEED=0
 
@@ -78,8 +78,6 @@ while [ $# -gt 0 ]; do
     --display) [ $# -ge 2 ] || die "--display cần <type>"; DISPLAY="$2"; shift 2 ;;
     --web-port) [ $# -ge 2 ] || die "--web-port cần <p>"; WEB_PORT="$2"; shift 2 ;;
     --ws-port) [ $# -ge 2 ] || die "--ws-port cần <p>"; WS_PORT="$2"; shift 2 ;;
-    --web-role) [ $# -ge 2 ] || die "--web-role cần remote|agent"; WEB_ROLE="$2"; shift 2 ;;
-    --web-id) [ $# -ge 2 ] || die "--web-id cần <n>"; WEB_ID="$2"; shift 2 ;;
     --build) FORCE_BUILD=1; shift ;;
     --no-seed) NO_SEED=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -94,14 +92,6 @@ case "$WS_PORT" in
   *[!0-9]*) die "--ws-port phải là số 1..65535" ;;
 esac
 [ "$WS_PORT" -ge 1 ] && [ "$WS_PORT" -le 65535 ] || die "--ws-port phải là số 1..65535"
-case "$WEB_ROLE" in
-  remote|agent) ;;
-  local) die "--web-role local bị cấm: Web không bao giờ là Local" ;;
-  *) die "--web-role phải là remote|agent (nhận: '$WEB_ROLE')" ;;
-esac
-case "$WEB_ID" in ''|*[!0-9]*) die "--web-id phải là số dương" ;; esac
-[ "$WEB_ID" -ge 1 ] || die "--web-id phải là số dương"
-
 QEMU="$(find_qemu)"
 [ -n "$QEMU" ] || die "không có qemu-system-riscv64"
 SBI="$(find_opensbi || true)"
@@ -115,7 +105,7 @@ FSUTIL="$TD/release/vifast-fsutil"
 # `desktop-*.sh`), không phải `tools/vifast-uigw/target` (đường cũ trước khi vào workspace).
 UIGW_BIN="$TD/debug/vifast-uigw"
 BIND="127.0.0.1:${WEB_PORT}"
-WS_URL="ws://127.0.0.1:${WS_PORT}/ws?role=${WEB_ROLE}&id=${WEB_ID}"
+WS_URL="ws://127.0.0.1:${WS_PORT}/ws"
 
 # Build image + fsutil + uigw host tool.
 if [ "$FORCE_BUILD" = 1 ] || [ ! -f "$IMAGE" ]; then
@@ -216,7 +206,7 @@ done
 [ "$ready" = 1 ] || die "host tĩnh không lên sau ~15 s (xem $STATIC_LOG)"
 
 echo "uigw-desktop: web http://${BIND}/" >&2
-echo "uigw-desktop: guest ws ${WS_URL} (hostfwd 127.0.0.1:${WS_PORT} → guest:8080)" >&2
+echo "uigw-desktop: guest ws ${WS_URL} (hostfwd 127.0.0.1:${WS_PORT} → guest:8080; token qua subprotocol)" >&2
 echo "uigw-desktop: host tĩnh (không state/relay; endpoint qua /config.js)" >&2
 echo "uigw-desktop: disk $DISK" >&2
 echo "uigw-desktop: logs $LOGDIR" >&2

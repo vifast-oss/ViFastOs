@@ -109,6 +109,27 @@ impl Desktop {
         );
     }
 
+    /// **`KT-865b`** — áp các yêu cầu `Resize` mà WS trực tiếp đã `Ack` (hàng đợi cố định trong
+    /// `DesktopBackend`). Trên đường relay cũ, `drain_ring_desktop` làm việc này sau khi ring
+    /// serial có frame; WS trực tiếp không đi qua ring nên phải gọi cùng logic tại đây: authority
+    /// `termsrv` (`srv.resize`), `finish_resize` phản chiếu `Label "size"` + Upsert tới WS/serial,
+    /// rồi in marker `term resize` qua `flush_gateway_out` (hoãn nếu dòng shell đang mở).
+    fn after_ws_feed(&mut self, srv: &mut TermSrv) {
+        while let Some((cols, rows)) = self.gw.take_pending_resize() {
+            let status = srv.resize(cols, rows);
+            let _ = self.gw.finish_resize(cols, rows, status);
+            let word = srv.get_size();
+            if self.resize_markers.capacity() == 0 {
+                self.resize_markers.reserve(32);
+            }
+            self.resize_markers
+                .push((cols, rows, status, size_cols(word), size_rows(word)));
+        }
+        self.sync_selection_from_gateway();
+        self.sync_confirm_from_gateway();
+        self.flush_gateway_out();
+    }
+
     /// Đọc HTTP Upgrade (≤1 s, 64 B/lời `recv`) rồi giao `GuestDesktop::ws_handshake` (101/403).
     fn ws_handshake_slot(&mut self, slot: usize, handle: u32) {
         let deadline = ws_now_ns().saturating_add(WS_HANDSHAKE_DEADLINE_NS);
@@ -328,6 +349,14 @@ impl Desktop {
                             match ws_recv_chunk(handle, &mut chunk, deadline) {
                                 Some(n) if n > 0 => {
                                     self.gw.ws_feed(slot as u8, &chunk[..n]);
+                                    // **`KT-865b`** — WS trực tiếp đi thẳng `ws_feed` (không qua
+                                    // ring serial): phải chạy cùng hậu xử lý như `drain_ring_desktop`
+                                    // sau khi ring đổi — áp `Resize` đã `Ack` (authority `srv.resize`,
+                                    // `finish_resize` phát Upsert), đồng bộ selection/Confirm native
+                                    // (mở modal `Confirm` cho `NeedsConfirmation` từ WS) và flush
+                                    // marker/khung ra serial. Thiếu bước này, Resize treo không đổi
+                                    // size và Esc/Enter native không thấy modal confirm của WS.
+                                    self.after_ws_feed(srv);
                                     if self.gw.ws_state(slot as u8) != WsState::Open {
                                         break;
                                     }

@@ -40,6 +40,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../bin/lib/os-root.sh
 . "$HERE/../../bin/lib/os-root.sh"
 os_root_init "$HERE"
+# shellcheck source=lib/ws_token.sh
+. "$HERE/lib/ws_token.sh"
 V2_ROOT="$OS_SRC"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 TARGET="riscv64gc-unknown-none-elf"
@@ -55,6 +57,7 @@ SHOT="$LOGDIR/processes.ppm"
 PPM_LOG="$LOGDIR/desktop-ppm.log"
 SOCK="${TMPDIR:-/tmp}/kt884-proc-$$.sock"
 HOSTPORT=""
+WS_TOKEN=""
 TIMEOUT_DS=300
 CHECKS=0
 FAILS=0
@@ -224,6 +227,7 @@ ws_snapshot() { # <outfile>
     local out="$1" close_before close_after i
     close_before="$(LC_ALL=C grep -a -c 'ws close .* clients=0' "$LOG" 2>/dev/null || true)"
     "$NODE" "$HERE/lib/kt884_proc_snapshot.js" --url-base "ws://127.0.0.1:${HOSTPORT}" \
+        --token "$WS_TOKEN" \
         --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" --timeout-ms 8000 >"$out" 2>"$out.err"
     local rc=$?
     [ "$rc" = 0 ] || return 1
@@ -291,7 +295,7 @@ main() {
         -drive "file=$DISK,if=none,id=d0,format=raw" -device virtio-blk-pci,drive=d0 \
         -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${HOSTPORT}-:8080" \
         -device virtio-net-pci,netdev=n0 \
-        -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+        -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none \
         -monitor "unix:$SOCK,server=on,wait=off" ||
         die "QEMU không khởi động được (xem $LOG)"
     QEMU_PID="$QG_LAST_PID"
@@ -339,6 +343,8 @@ PYEOF
     fi
 
     # ---- 3) Web WS Snapshot: Window Processes + đúng 3 ListItem pid/state thật -----------
+    # **KT-865b** — token Agent thật từ Local pairing (Alt+P) gửi qua subprotocol WS.
+    WS_TOKEN="$(ws_mint_token "$SOCK" "$LOG" agent 8000)" || die "không mint được token Agent qua Local (Alt+P; xem $LOG)"
     local snap1="$LOGDIR/snap1.txt" ws1=0 snap_pids=""
     if ws_wait_snapshot "$snap1" 3 &&
         LC_ALL=C grep -aqE '^PROCITEM i=2 pid=[0-9]+ state=[0-9]+$' "$snap1"; then
@@ -384,6 +390,7 @@ PYEOF
     local watch="$LOGDIR/watch.txt" wtry=0 wchanges=0 wdistinct=0 wpidstable=""
     while [ "$wtry" -lt 3 ] && [ "$wchanges" = 0 ]; do
         "$NODE" "$HERE/lib/kt884_proc_snapshot.js" --url-base "ws://127.0.0.1:${HOSTPORT}" \
+            --token "$WS_TOKEN" \
             --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" --timeout-ms 8000 \
             --watch-ms 12000 >"$watch" 2>"$watch.err" &
         local wpid=$!

@@ -18,7 +18,9 @@
 #      `Attach{last_seq}` nhận delta (không Snapshot), cùng cây/seq; lease tab A giữ nguyên.
 #   5. confirm-local-only: Agent `delete` ⇒ NeedsConfirmation; Agent `Confirm` ⇒ Forbidden; không
 #      Remove, tệp còn, không ConfirmRequest tới Web.
-#   6. ws-role-local-403: `/ws?role=local` bị 403 trước upgrade (không Accept).
+#   6. legacy-query-and-no-token-403: query (`/ws?role=local`, `/ws?role=agent&id=2` kể cả
+#      có token, `/ws?token=`), thiếu token, scheme sai ⇒ 403 trước upgrade (không Accept);
+#      token Agent do Local cấp (Alt+P) đi qua `Sec-WebSocket-Protocol` (không query).
 #   7. launcher-product-scan: `tools/uigw-desktop.sh` không chứa `hub`, `--desktop-relay`,
 #      `--serial`, `LiveGuestWorkspace` (chuẩn bị KT-881).
 #   8. image-no-static-web-embedded: ảnh không nhúng HTML/JS web tĩnh (giữ như guest-ws-direct).
@@ -35,6 +37,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../bin/lib/os-root.sh
 . "$HERE/../../bin/lib/os-root.sh"
 os_root_init "$HERE"
+# shellcheck source=lib/ws_token.sh
+. "$HERE/lib/ws_token.sh"
 V2_ROOT="$OS_SRC"
 REPO_ROOT="$OS_ROOT"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -222,7 +226,7 @@ dd if=/dev/zero of="$DISK" bs=1024 count=4096 >/dev/null 2>&1 || die "không t�
 
 # Host tĩnh trước (chỉ file tĩnh + config; không /ws, không state/relay/serial).
 "$UIGW_BIN" static --bind "127.0.0.1:$WEBPORT" \
-    --ws-url "ws://127.0.0.1:$HOSTPORT/ws?role=agent&id=2" >>"$STATIC_LOG" 2>&1 &
+    --ws-url "ws://127.0.0.1:$HOSTPORT/ws" >>"$STATIC_LOG" 2>&1 &
 STATIC_PID=$!
 i=0
 while [ "$i" -lt 100 ]; do
@@ -279,11 +283,15 @@ else
     echo "# guest-direct-web.sh: boot chưa đủ marker (xem $BOOT_LOG)"
 fi
 
-# --- driver Node: host tĩnh + 2 tab WS guest-direct + reconnect + Confirm + role=local ---------
+# --- driver Node: host tĩnh + 2 tab WS guest-direct (token) + reconnect + Confirm + legacy 403 -
 DRIVER_TIMEOUT=150
+TOKEN="$(ws_mint_token "$SOCK" "$BOOT_LOG" agent 8000)" ||
+    die "không mint được token Agent qua Local pairing (Alt+P; xem $BOOT_LOG)"
+echo "# guest-direct-web.sh: token Agent(2) mint qua Local (độ dài ${#TOKEN} B; không in token)"
 "$NODE" "$HERE/lib/desktop_guest_web.js" \
     --static-url "http://127.0.0.1:$WEBPORT" \
     --static-pid "$STATIC_PID" \
+    --token "$TOKEN" \
     --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" \
     >"$DRIVER_OUT" 2>"$DRIVER_ERR" &
 DRIVER_PID=$!
@@ -327,7 +335,7 @@ driver_check 2 "two-tabs-same-tree-same-seq"
 driver_check 3 "static-host-off-ws-direct-still-alive"
 driver_check 4 "reconnect-delta-no-lease-drift"
 driver_check 5 "confirm-local-only"
-driver_check 6 "ws-role-local-403"
+driver_check 6 "legacy-query-and-no-token-403"
 
 # --- 7: launcher sản phẩm không chứa đường dev/relay ------------------------------------------
 FORBID="$(LC_ALL=C grep -a -n -E -- 'hub|--desktop-relay|--serial|LiveGuestWorkspace' "$V2_ROOT/tools/uigw-desktop.sh" 2>/dev/null || true)"

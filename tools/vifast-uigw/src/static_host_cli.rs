@@ -8,12 +8,12 @@
 //! Trình duyệt nối thẳng `ws://127.0.0.1:<hostfwd>/ws…` tới guest (`ws_guest`) — guest là
 //! authority duy nhất.
 //!
-//! Bất biến (loopback + role):
+//! Bất biến (loopback + **`KT-865b`**):
 //! * `--bind` chỉ nhận địa chỉ loopback; bind non-loopback ⇒ từ chối trước khi phục vụ.
-//! * `--ws-url` chỉ nhận `ws(|s)://127.0.0.1|localhost|[::1]:<port>/ws?role=remote|agent&id=N`
-//!   (N > 0). `role=local`, role lạ, thiếu id, query lạ, host non-loopback, userinfo/token
-//!   trong URL ⇒ từ chối ngay lúc khởi động (fail-closed). Ngoại lệ tạm `role/id` trên query
-//!   được ADR-877 §2.5/§6.3 ghi nhận cho tới `KT-865` (token thay `?role=`).
+//! * `--ws-url` chỉ nhận `ws(|s)://127.0.0.1|localhost|[::1]:<port>/ws` — **không query**
+//!   (mọi `?role=`/`?id=`/`?token=`/`?…` ⇒ từ chối ngay lúc khởi động), không host
+//!   non-loopback, không userinfo/token/fragment trong URL. Token do người dùng nhập vào Web
+//!   (bộ nhớ tab) và gửi qua `Sec-WebSocket-Protocol`, không nằm trong URL/cấu hình.
 
 use std::net::{TcpListener, TcpStream};
 use std::process::ExitCode;
@@ -26,8 +26,8 @@ const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
 const PROTO_JS: &[u8] = include_bytes!("../web/proto.js");
 const APP_JS: &[u8] = include_bytes!("../web/app.js");
 
-/// Kiểm `--ws-url` do launcher cung cấp: chỉ loopback, đúng `/ws`, query `role=remote|agent&id=N`
-/// (N > 0), cấm `role=local`/khoá lạ/userinfo. Trả `Err` kèm lý do để launcher fail-closed.
+/// Kiểm `--ws-url` do launcher cung cấp: chỉ loopback, đúng `/ws`, **không query/fragment**,
+/// cấm userinfo/token trong URL. Trả `Err` kèm lý do để launcher fail-closed (`KT-865b`).
 pub fn validate_ws_url(raw: &str) -> Result<(), String> {
     if raw.is_empty() {
         return Err(String::from("ws-url rỗng"));
@@ -66,40 +66,15 @@ pub fn validate_ws_url(raw: &str) -> Result<(), String> {
         .filter(|p| *p != 0)
         .ok_or_else(|| String::from("ws-url thiếu cổng 1..65535"))?;
     let _ = port;
-    let (path, query) = match path_and_query.split_once('?') {
-        Some((p, q)) => (p, Some(q)),
-        None => (path_and_query, None),
-    };
-    if path != "/ws" {
-        return Err(format!("ws-url phải trỏ tới /ws, nhận: {path}"));
-    }
-    let query = query.ok_or_else(|| String::from("ws-url thiếu query role/id"))?;
-    let mut role: Option<&str> = None;
-    let mut id: Option<&str> = None;
-    for pair in query.split('&') {
-        let (key, value) = pair
-            .split_once('=')
-            .ok_or_else(|| format!("ws-url query lạ: {pair}"))?;
-        match key {
-            "role" => role = Some(value),
-            "id" => id = Some(value),
-            other => return Err(format!("ws-url query lạ: {other}")),
-        }
-    }
-    let role = role.ok_or_else(|| String::from("ws-url thiếu role"))?;
-    if role == "local" {
+    if path_and_query.contains('?') || path_and_query.contains('#') {
         return Err(String::from(
-            "ws-url không được dùng role=local (Web không bao giờ là Local)",
+            "ws-url không nhận query/fragment (bỏ ?role=/?id=/?token=; token qua subprotocol)",
         ));
     }
-    if role != "remote" && role != "agent" {
-        return Err(format!("ws-url role không hợp lệ: {role}"));
+    if path_and_query != "/ws" {
+        return Err(format!("ws-url phải trỏ tới /ws, nhận: {path_and_query}"));
     }
-    let id = id.ok_or_else(|| String::from("ws-url thiếu id"))?;
-    match id.parse::<u32>() {
-        Ok(n) if n > 0 => Ok(()),
-        _ => Err(format!("ws-url id không hợp lệ: {id}")),
-    }
+    Ok(())
 }
 
 fn split_host_port(authority: &str) -> Result<(&str, &str), String> {
@@ -238,15 +213,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ws_url_loopback_remote_agent_hop_le() {
-        assert!(validate_ws_url("ws://127.0.0.1:18080/ws?role=agent&id=2").is_ok());
-        assert!(validate_ws_url("ws://127.0.0.1:18080/ws?role=remote&id=1").is_ok());
-        assert!(validate_ws_url("wss://localhost:18080/ws?role=agent&id=7").is_ok());
-        assert!(validate_ws_url("ws://[::1]:18080/ws?role=remote&id=1").is_ok());
+    fn ws_url_loopback_ws_khong_query_hop_le() {
+        assert!(validate_ws_url("ws://127.0.0.1:18080/ws").is_ok());
+        assert!(validate_ws_url("wss://localhost:18080/ws").is_ok());
+        assert!(validate_ws_url("ws://[::1]:18080/ws").is_ok());
     }
 
     #[test]
-    fn ws_url_tu_choi_local_va_khoa_la() {
+    fn ws_url_tu_choi_moi_query_ke_ca_role_token() {
         for bad in [
             "ws://127.0.0.1:18080/ws?role=local&id=1",
             "ws://127.0.0.1:18080/ws?role=local",
@@ -256,7 +230,13 @@ mod tests {
             "ws://127.0.0.1:18080/ws?role=agent&id=0",
             "ws://127.0.0.1:18080/ws?role=agent&id=abc",
             "ws://127.0.0.1:18080/ws?role=agent&id=1&token=x",
+            "ws://127.0.0.1:18080/ws?token=vf1_deadbeef",
+            "ws://127.0.0.1:18080/ws?x=1",
+            "ws://127.0.0.1:18080/ws?",
+            "ws://127.0.0.1:18080/ws#vf1_x",
             "ws://127.0.0.1:18080/other?role=agent&id=1",
+            "ws://127.0.0.1:18080/other",
+            "ws://127.0.0.1:18080/ws/",
         ] {
             assert!(validate_ws_url(bad).is_err(), "phải từ chối: {bad}");
         }
@@ -265,13 +245,14 @@ mod tests {
     #[test]
     fn ws_url_tu_choi_non_loopback_va_userinfo() {
         for bad in [
-            "ws://0.0.0.0:18080/ws?role=agent&id=2",
-            "ws://192.168.1.10:18080/ws?role=agent&id=2",
-            "ws://example.com:18080/ws?role=agent&id=2",
-            "ws://user:pass@127.0.0.1:18080/ws?role=agent&id=2",
-            "http://127.0.0.1:18080/ws?role=agent&id=2",
-            "ws://127.0.0.1/ws?role=agent&id=2",
-            "ws://127.0.0.1:18080/ws?role=agent&id=2\";alert(1)//",
+            "ws://0.0.0.0:18080/ws",
+            "ws://192.168.1.10:18080/ws",
+            "ws://example.com:18080/ws",
+            "ws://user:pass@127.0.0.1:18080/ws",
+            "ws://127.0.0.1:18080/ws?token=x",
+            "http://127.0.0.1:18080/ws",
+            "ws://127.0.0.1/ws",
+            "ws://127.0.0.1:18080/ws\";alert(1)//",
         ] {
             assert!(validate_ws_url(bad).is_err(), "phải từ chối: {bad}");
         }
@@ -279,9 +260,10 @@ mod tests {
 
     #[test]
     fn config_js_chua_ws_url_va_mode_guest_direct() {
-        let js = config_js("ws://127.0.0.1:18080/ws?role=agent&id=2");
+        let js = config_js("ws://127.0.0.1:18080/ws");
         assert!(js.contains("window.VIFAST_ENDPOINT"));
         assert!(js.contains("mode: 'guest-direct'"));
-        assert!(js.contains("ws://127.0.0.1:18080/ws?role=agent&id=2"));
+        assert!(js.contains("ws://127.0.0.1:18080/ws"));
+        assert!(!js.contains("role="));
     }
 }

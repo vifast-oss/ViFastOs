@@ -1,0 +1,19 @@
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt865b/tools/vifast-uigw)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.88s
+     Running tests/static_host.rs (target-task/kt865b/uigw-host/debug/build/vifast-uigw/9fb967d7bfb5f47b/out/static_host-9fb967d7bfb5f47b)
+
+running 3 tests
+test static_loopback_guard_khong_mo_cong_khac ... ok
+test static_tu_choi_ws_url_query_role_token_va_non_loopback ... ok
+test static_chi_phuc_vu_file_tinh_va_config_guest_direct ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests/web_app.rs (target-task/kt865b/uigw-host/debug/build/vifast-uigw/8fec11c65b44d364/out/web_app-8fec11c65b44d364)
+
+running 2 tests
+test web_index_co_a11y_toi_thieu ... ok
+test web_app_harness_node ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+

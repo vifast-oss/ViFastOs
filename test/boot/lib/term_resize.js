@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// **`KT-841b`** (`DM-04`) — driver cho `test/boot/term-resize.sh`: WebSocket thật tới relay
-// `vifast-uigw hub --desktop-relay`, codec `tools/vifast-uigw/web/proto.js` (cùng codec mà
+// **`KT-841b`** (`DM-04`) — driver cho `test/boot/term-resize.sh`: WebSocket thật **guest-direct**
+// (token qua `Sec-WebSocket-Protocol`), codec `tools/vifast-uigw/web/proto.js` (cùng codec mà
 // `web/app.js` dùng). Gửi đúng action mà nút Maximize terminal của Web UI gửi:
 // `{ kind: 'Resize', cols: 120, rows: 40 }` (và 80×24 khi thu nhỏ).
 //
@@ -14,8 +14,9 @@
 // Exit 0 khi mọi check 3..8 xanh; 1 khi có check đỏ.
 //
 // Dùng:
-//   node test/boot/lib/term_resize.js --url ws://127.0.0.1:PORT/ws --serial SERIAL_LOG \
+//   node test/boot/lib/term_resize.js --url ws://127.0.0.1:PORT/ws --token vf1_… --serial SERIAL_LOG \
 //     --proto tools/vifast-uigw/web/proto.js --qemu-pid PID
+// **KT-865b** — token qua `Sec-WebSocket-Protocol`; URL `/ws` không query/role.
 'use strict';
 
 const fs = require('fs');
@@ -25,7 +26,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function usage() {
   process.stderr.write(
-    'dùng: term_resize.js --url ws://HOST:PORT/ws --serial <serial-log> ' +
+    'dùng: term_resize.js --url ws://HOST:PORT/ws --token <vf1_…> --serial <serial-log> ' +
       '--proto <web/proto.js> --qemu-pid <pid>\n'
   );
   process.exit(2);
@@ -43,7 +44,11 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (!args.url || !args.serial || !args.proto || !args['qemu-pid']) usage();
+if (!args.url || !args.token || !args.serial || !args.proto || !args['qemu-pid']) usage();
+if (!/^wss?:\/\/[^/]+\/ws$/.test(args.url)) {
+  process.stderr.write('term_resize.js: --url phải là ws(s)://HOST:PORT/ws (không query/role)\n');
+  process.exit(2);
+}
 const P = require(path.resolve(args.proto));
 const QEMU_PID = Number(args['qemu-pid']);
 
@@ -188,7 +193,7 @@ function waitFor(pred, timeoutMs, what) {
 
 function connect(url) {
   return new Promise((resolve, reject) => {
-    const sock = new WebSocket(url);
+    const sock = new WebSocket(url, ['vifast-ui', 'vifast-token.' + args.token]);
     sock.binaryType = 'arraybuffer';
     ws = sock;
     const timer = setTimeout(() => reject(new Error('timeout mở WebSocket')), 8000);
@@ -270,10 +275,10 @@ function countMatches(re) {
 // ------------------------------------------------------------------ checks 2..7
 
 async function check2() {
-  // Relay replay Hello + Snapshot (cache) rồi Attach{None} ⇒ Snapshot tươi từ guest.
-  await waitFor(() => state.nodes.size > 0, 5000, 'Snapshot đầu tiên');
+  // Guest-direct (KT-865b): Attach{None} ⇒ Ack + Snapshot tươi (không còn cache Snapshot relay).
   const aid = sendAction({ kind: 'Session', op: { kind: 'Attach', last_seq: null } });
   await waitFor(() => state.actions.has(aid), 5000, `Ack Attach#${aid}`);
+  await waitFor(() => state.nodes.size > 0, 5000, 'Snapshot sau Attach');
   const term = terminalNode();
   if (!term) throw new Error('Snapshot thiếu node Role::Terminal');
   const size = sizeNode();

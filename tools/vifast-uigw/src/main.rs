@@ -64,7 +64,7 @@ fn usage() {
          [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n'] [--log tệp] [--audit-log tệp]\n  \
          vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]\n  \
          [--tree | --cmd \"ls\" | --follow <giây> | --resume-test | --fs-sync-test]\n  \
-         vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N\n  \
+         vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws\n  \
          (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)"
     );
 }

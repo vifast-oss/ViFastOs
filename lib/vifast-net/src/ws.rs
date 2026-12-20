@@ -366,19 +366,70 @@ pub fn accept_key(client_key: &str) -> Result<AcceptKey, HttpError> {
 }
 
 const SWITCHING_PROTOCOLS_HEAD: &[u8] = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ";
+const WS_PROTOCOL_HEAD: &[u8] = b"\r\nSec-WebSocket-Protocol: ";
+
+fn valid_protocol_token(protocol: &str) -> bool {
+    !protocol.is_empty()
+        && protocol.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
 
 /// Ghi `101 Switching Protocols` hoàn chỉnh vào `out`; trả số byte đã ghi.
+///
+/// **`KT-865b`** — `write_switching_protocols_with_protocol` cho server chọn/echo một
+/// subprotocol (vd. `vifast-ui`); `write_switching_protocols` giữ hành vi cũ (không header).
 pub fn write_switching_protocols(client_key: &str, out: &mut [u8]) -> Result<usize, HttpError> {
+    write_switching_protocols_with_protocol(client_key, None, out)
+}
+
+/// Ghi `101 Switching Protocols`, kèm `Sec-WebSocket-Protocol: <protocol>` nếu client đã xin
+/// (RFC 6455 §4.2.2: server chọn đúng một giá trị client đề xuất). Protocol phải là token
+/// ASCII hợp lệ (không CR/LF) — sai ⇒ [`HttpError::BadRequest`].
+pub fn write_switching_protocols_with_protocol(
+    client_key: &str,
+    protocol: Option<&str>,
+    out: &mut [u8],
+) -> Result<usize, HttpError> {
     let accept = accept_key(client_key)?;
-    let need = SWITCHING_PROTOCOLS_HEAD.len() + ACCEPT_KEY_LEN + 4;
+    let proto_len = match protocol {
+        Some(p) if valid_protocol_token(p) => WS_PROTOCOL_HEAD.len() + p.len(),
+        Some(_) => return Err(HttpError::BadRequest),
+        None => 0,
+    };
+    let need = SWITCHING_PROTOCOLS_HEAD.len() + ACCEPT_KEY_LEN + proto_len + 4;
     if out.len() < need {
         return Err(HttpError::OutputTooSmall);
     }
     let head = SWITCHING_PROTOCOLS_HEAD.len();
     out[..head].copy_from_slice(SWITCHING_PROTOCOLS_HEAD);
     out[head..head + ACCEPT_KEY_LEN].copy_from_slice(accept.as_bytes());
-    out[head + ACCEPT_KEY_LEN..need].copy_from_slice(b"\r\n\r\n");
-    Ok(need)
+    let mut at = head + ACCEPT_KEY_LEN;
+    if let Some(p) = protocol {
+        out[at..at + WS_PROTOCOL_HEAD.len()].copy_from_slice(WS_PROTOCOL_HEAD);
+        at += WS_PROTOCOL_HEAD.len();
+        out[at..at + p.len()].copy_from_slice(p.as_bytes());
+        at += p.len();
+    }
+    out[at..at + 4].copy_from_slice(b"\r\n\r\n");
+    Ok(at + 4)
 }
 
 // ================================================================ HTTP/1.1 Upgrade
@@ -407,9 +458,19 @@ pub struct HttpRequest<'a> {
     /// Phần sau `?` (rỗng nếu không có).
     pub query: &'a str,
     pub http_version: &'a str,
-    /// Giá trị `Sec-WebSocket-Key` (đã cắt OWS); trùng header ⇒ phần tử cuối thắng.
+    /// `true` ⇔ target có dấu `?` (kể cả query rỗng) — **`KT-865b`**: guest từ chối mọi query.
+    pub has_query: bool,
+    /// Giá trị `Sec-WebSocket-Key` (đã cắt OWS); trùng header ⇒ giữ giá trị đầu + cờ dưới.
     pub ws_key: Option<&'a str>,
     pub ws_version: Option<&'a str>,
+    /// **`KT-865b`** — header `Authorization` (đã cắt OWS) + cờ trùng.
+    pub authorization: Option<&'a str>,
+    /// **`KT-865b`** — header `Sec-WebSocket-Protocol` (giá trị thô, đã cắt OWS) + cờ trùng.
+    pub ws_protocol: Option<&'a str>,
+    pub duplicate_authorization: bool,
+    pub duplicate_ws_protocol: bool,
+    pub duplicate_ws_key: bool,
+    pub duplicate_ws_version: bool,
     pub upgrade_websocket: bool,
     pub connection_upgrade: bool,
 }
@@ -479,6 +540,7 @@ pub fn parse_http_request(buf: &[u8]) -> Result<HttpRequest<'_>, HttpError> {
     {
         return Err(HttpError::BadRequest);
     }
+    let has_query = target.contains('?');
     let (path, query) = match target.split_once('?') {
         Some((path, query)) => (path, query),
         None => (target, ""),
@@ -488,6 +550,12 @@ pub fn parse_http_request(buf: &[u8]) -> Result<HttpRequest<'_>, HttpError> {
     }
     let mut ws_key = None;
     let mut ws_version = None;
+    let mut authorization = None;
+    let mut ws_protocol = None;
+    let mut duplicate_authorization = false;
+    let mut duplicate_ws_protocol = false;
+    let mut duplicate_ws_key = false;
+    let mut duplicate_ws_version = false;
     let mut upgrade_websocket = false;
     let mut connection_upgrade = false;
     for line in lines {
@@ -498,9 +566,21 @@ pub fn parse_http_request(buf: &[u8]) -> Result<HttpRequest<'_>, HttpError> {
         let name = trim_ows(name);
         let value = trim_ows(value);
         if name.eq_ignore_ascii_case("sec-websocket-key") {
-            ws_key = Some(value);
+            if ws_key.replace(value).is_some() {
+                duplicate_ws_key = true;
+            }
         } else if name.eq_ignore_ascii_case("sec-websocket-version") {
-            ws_version = Some(value);
+            if ws_version.replace(value).is_some() {
+                duplicate_ws_version = true;
+            }
+        } else if name.eq_ignore_ascii_case("authorization") {
+            if authorization.replace(value).is_some() {
+                duplicate_authorization = true;
+            }
+        } else if name.eq_ignore_ascii_case("sec-websocket-protocol") {
+            if ws_protocol.replace(value).is_some() {
+                duplicate_ws_protocol = true;
+            }
         } else if name.eq_ignore_ascii_case("upgrade") {
             upgrade_websocket |= has_token(value, "websocket");
         } else if name.eq_ignore_ascii_case("connection") {
@@ -513,8 +593,15 @@ pub fn parse_http_request(buf: &[u8]) -> Result<HttpRequest<'_>, HttpError> {
         path,
         query,
         http_version,
+        has_query,
         ws_key,
         ws_version,
+        authorization,
+        ws_protocol,
+        duplicate_authorization,
+        duplicate_ws_protocol,
+        duplicate_ws_key,
+        duplicate_ws_version,
         upgrade_websocket,
         connection_upgrade,
     })

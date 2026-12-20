@@ -1,0 +1,36 @@
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt865b/user/uigw)
+    Finished `test` profile [optimized] target(s) in 1.45s
+     Running tests/kt865_ws_auth.rs (target-task/kt865b/user-host/debug/build/vifast-uigw-guest/3cef2d6c09205eff/out/kt865_ws_auth-3cef2d6c09205eff)
+
+running 7 tests
+test auth01_ws_token_hello_actor_tu_token_va_scope ... ok
+test auth02_ws_token_gia_va_query_bi_tu_choi ... ok
+test auth03_ws_token_het_han_va_thu_hoi_dong_ket_noi ... ok
+test auth04_chi_local_mint_va_token_khong_bao_gio_la_local ... ok
+test auth05_rng_thieu_fail_closed_va_audit_pair_denied ... ok
+test auth06_audit_mint_revoke_khong_lo_token ... ok
+test auth07_remote_readonly_token_scope ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/kt865b_ws_auth.rs (target-task/kt865b/user-host/debug/build/vifast-uigw-guest/068e36480800e242/out/kt865b_ws_auth-068e36480800e242)
+
+running 4 tests
+test ws04_token_gia_het_han_thu_hoi_va_agent1_reserve ... ok
+test ws02_query_moi_dang_va_legacy_role_bi_tu_choi ... ok
+test ws03_header_trung_xung_dot_la_bi_tu_choi_truoc_101 ... ok
+test ws01_bearer_va_subprotocol_101_echo_actor_tu_token ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ws_guest.rs (target-task/kt865b/user-host/debug/build/vifast-uigw-guest/729a1023d1e6613a/out/ws_guest-729a1023d1e6613a)
+
+running 5 tests
+test kt846b_encode_event_into_khop_encode_event ... ok
+test kt846b_khung_ping_pong_phan_manh_close_loi ... ok
+test kt846b_handshake_role_gate_va_accept ... ok
+test kt846b_toi_da_3_client_va_tai_dung_slot ... ok
+test kt846b_hai_client_routing_lease_close_local ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

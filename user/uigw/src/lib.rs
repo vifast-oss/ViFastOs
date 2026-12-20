@@ -50,7 +50,7 @@ pub use vifast_gateway_core::{
 pub use vifast_ui_proto::Actor;
 pub use ws_guest::{
     WsReject, WsState, WS_HANDSHAKE_MAX, WS_LISTEN_PORT, WS_MAX_CLIENTS, WS_MAX_MESSAGE, WS_RX_CAP,
-    WS_TX_CAP,
+    WS_SUBPROTOCOL_TOKEN_PREFIX, WS_SUBPROTOCOL_UI, WS_TX_CAP,
 };
 
 #[cfg(test)]

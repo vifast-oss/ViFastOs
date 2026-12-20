@@ -17,7 +17,7 @@
 #      số đó cần instrument code sản phẩm (xem JOURNAL KT-855, KT-845 lịch sử).
 #   4. **heap**: đọc nguyên văn `# [UIGW] ready heap=<used>/<cap>` (heap_stats()) trước idle và
 #      `# [UIGW] stats audit=… seq=… heap=<used>/<cap>` (nếu có) sau đợt action latency;
-#   5. **latency**: WS **trực tiếp trong guest** (`/ws?role=agent&id=2` qua hostfwd, không relay):
+#   5. **latency**: WS **trực tiếp trong guest** (`/ws`, token Agent qua subprotocol, hostfwd):
 #      `RequestWrite` → N lần `Invoke open` (ListItem thật trong Snapshot) → p50/p95/min/max của
 #      thời gian gửi→nhận `Ack` (ms, host `performance.now()`), `test/boot/lib/kt855_latency.js`.
 #
@@ -40,6 +40,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../bin/lib/os-root.sh
 . "$HERE/../../bin/lib/os-root.sh"
 os_root_init "$HERE"
+# shellcheck source=lib/ws_token.sh
+. "$HERE/lib/ws_token.sh"
 V2_ROOT="$OS_SRC"
 REPO_ROOT="$OS_ROOT"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -434,7 +436,11 @@ if ! kill -0 "$QEMU_PID" 2>/dev/null; then
     bad "QEMU không còn sống trước latency"
     LAT_RC=1
 else
+    TOKEN="$(ws_mint_token "$SOCK" "$SERIAL_LOG" agent 8000)" ||
+        { bad "không mint được token Agent qua Local pairing (Alt+P)"; LAT_RC=1; }
+    if [ "${LAT_RC:-1}" = 0 ]; then
     "$NODE" "$HERE/lib/kt855_latency.js" --url "ws://127.0.0.1:$HOSTPORT" \
+        --token "$TOKEN" \
         --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" --iters "$LATENCY_N" \
         >"$DRIVER_OUT" 2>"$DRIVER_ERR"
     LAT_RC=$?
@@ -442,6 +448,7 @@ else
     if [ "$LAT_RC" != 0 ]; then
         bad "latency driver FAIL rc=$LAT_RC (xem $DRIVER_ERR)"
         tail -10 "$DRIVER_ERR" | sed 's/^/# kt855 latency-err: /'
+    fi
     fi
 fi
 

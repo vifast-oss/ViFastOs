@@ -7,7 +7,7 @@
 // Vế đỏ-trước: trên mã cũ (commit `364ed7a0`) các API `ws_*` chưa tồn tại ⇒ test không biên
 // dịch (compile-red). Không `#[ignore]`, không nới kỳ vọng.
 
-use vifast_gateway_core::FsError;
+use vifast_gateway_core::{FsError, TokenProfile, TOKEN_DEFAULT_TTL_TICKS, TOKEN_ENTROPY_BYTES};
 use vifast_net::ws::{
     encode_frame, encode_frame_fin, encoded_frame_len, MaskPolicy, Opcode, StreamDecoder,
 };
@@ -58,12 +58,23 @@ const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
 
 fn handshake(path: &str) -> Vec<u8> {
-    format!(
+    handshake_ext(path, &[])
+}
+
+fn handshake_ext(path: &str, headers: &[(&str, &str)]) -> Vec<u8> {
+    let mut head = format!(
         "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n\
          Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: {KEY}\r\n\
-         Sec-WebSocket-Version: 13\r\n\r\n"
-    )
-    .into_bytes()
+         Sec-WebSocket-Version: 13\r\n"
+    );
+    for (k, v) in headers {
+        head.push_str(k);
+        head.push_str(": ");
+        head.push_str(v);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    head.into_bytes()
 }
 
 fn split_head(buf: &[u8]) -> (&[u8], &[u8]) {
@@ -137,9 +148,33 @@ fn send_env(d: &mut GuestDesktop, slot: u8, action_id: u64, action: Action) -> V
     drain_events(d, slot)
 }
 
-fn open_client(d: &mut GuestDesktop, path: &str) -> (u8, ClientId, Actor) {
+fn mint(d: &mut GuestDesktop, profile: TokenProfile, ttl: u64, seed: u8) -> (String, Actor) {
+    let mut bytes = [0u8; TOKEN_ENTROPY_BYTES];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = seed.wrapping_mul(29).wrapping_add(i as u8 + 1);
+    }
+    let grant = d
+        .pair_mint(profile, ttl, |out| {
+            *out = bytes;
+            true
+        })
+        .expect("Local mint token");
+    (grant.token, grant.actor)
+}
+
+/// Mở WS bằng token qua transport (`Bearer` hoặc subprotocol `vifast-ui, vifast-token.…`).
+fn open_with(d: &mut GuestDesktop, token: &str, web: bool) -> (u8, ClientId, Actor) {
     let slot = d.ws_alloc().expect("còn slot WS");
-    let req = handshake(path);
+    let (req, want_echo) = if web {
+        let proto = format!("vifast-ui, vifast-token.{token}");
+        (
+            handshake_ext("/ws", &[("Sec-WebSocket-Protocol", &proto)]),
+            true,
+        )
+    } else {
+        let auth = format!("Bearer {token}");
+        (handshake_ext("/ws", &[("Authorization", &auth)]), false)
+    };
     d.ws_handshake(slot, &req).expect("bắt tay hợp lệ");
     let out = drain_output(d, slot);
     let (head, frames) = split_head(&out);
@@ -151,6 +186,11 @@ fn open_client(d: &mut GuestDesktop, path: &str) -> (u8, ClientId, Actor) {
     assert!(
         head.contains(&format!("Sec-WebSocket-Accept: {ACCEPT}\r\n")),
         "thiếu Accept RFC 6455: {head:?}"
+    );
+    assert_eq!(
+        head.contains("Sec-WebSocket-Protocol: vifast-ui\r\n"),
+        want_echo,
+        "echo subprotocol sai: {head:?}"
     );
     let (events, _) = decode_output(frames);
     let hello = events
@@ -197,15 +237,16 @@ fn has_rejected(evs: &[Event], want: RejectReason) -> bool {
 fn kt846b_handshake_role_gate_va_accept() {
     let mut d = GuestDesktop::new();
     let bad = [
-        ("/ws?role=local", WsReject::BadRole),
-        ("/ws?role=local&id=1", WsReject::BadRole),
-        ("/ws?role=admin&id=3", WsReject::BadRole),
-        ("/ws", WsReject::BadRole),
-        ("/ws?role=remote", WsReject::BadId),
-        ("/ws?role=agent&id=abc", WsReject::BadId),
-        ("/ws?role=agent&id=0", WsReject::BadId),
-        ("/ws?role=remote&id=1&role=local", WsReject::BadRole),
+        ("/ws?role=local", WsReject::BadQuery),
+        ("/ws?role=local&id=1", WsReject::BadQuery),
+        ("/ws?role=admin&id=3", WsReject::BadQuery),
+        ("/ws", WsReject::BadAuth),
+        ("/ws?role=remote", WsReject::BadQuery),
+        ("/ws?role=agent&id=abc", WsReject::BadQuery),
+        ("/ws?role=agent&id=0", WsReject::BadQuery),
+        ("/ws?role=remote&id=1&role=local", WsReject::BadQuery),
         ("/ws?role=remote&id=1&extra=2", WsReject::BadQuery),
+        ("/ws?", WsReject::BadQuery),
         ("/other?role=remote&id=1", WsReject::BadPath),
     ];
     for (path, want) in bad {
@@ -234,11 +275,18 @@ fn kt846b_handshake_role_gate_va_accept() {
         assert_eq!(d.ws_state(slot), WsState::Free);
     }
 
-    // Giá trị hợp lệ: 101 + Accept + Hello đúng actor/id riêng.
-    let (slot_a, ca, aa) = open_client(&mut d, "/ws?role=remote&id=1");
-    assert_eq!(aa, Actor::Remote(1));
-    assert_eq!(d.ws_actor(slot_a), Some(Actor::Remote(1)));
-    let (slot_b, cb, ab) = open_client(&mut d, "/ws?role=agent&id=2");
+    // Giá trị hợp lệ (token): 101 + Accept + Hello đúng actor từ token/id riêng.
+    let (agent_tok, _) = mint(&mut d, TokenProfile::Agent, TOKEN_DEFAULT_TTL_TICKS, 1);
+    let (remote_tok, _) = mint(
+        &mut d,
+        TokenProfile::RemoteReadOnly,
+        TOKEN_DEFAULT_TTL_TICKS,
+        2,
+    );
+    let (slot_a, ca, aa) = open_with(&mut d, &remote_tok, true);
+    assert_eq!(aa, Actor::Remote(3));
+    assert_eq!(d.ws_actor(slot_a), Some(Actor::Remote(3)));
+    let (slot_b, cb, ab) = open_with(&mut d, &agent_tok, false);
     assert_eq!(ab, Actor::Agent(2));
     assert_ne!(ca, cb, "mỗi kết nối phải có ClientId riêng");
     assert_eq!(d.ws_client_id(slot_a), Some(ca));
@@ -263,8 +311,15 @@ fn kt846b_handshake_role_gate_va_accept() {
 #[test]
 fn kt846b_hai_client_routing_lease_close_local() {
     let mut d = GuestDesktop::new_with_files(Box::new(FixtureFiles));
-    let (slot_a, ca, _) = open_client(&mut d, "/ws?role=remote&id=1");
-    let (slot_b, cb, _) = open_client(&mut d, "/ws?role=agent&id=2");
+    let (agent_tok, _) = mint(&mut d, TokenProfile::Agent, TOKEN_DEFAULT_TTL_TICKS, 11);
+    let (remote_tok, _) = mint(
+        &mut d,
+        TokenProfile::RemoteReadOnly,
+        TOKEN_DEFAULT_TTL_TICKS,
+        12,
+    );
+    let (slot_a, ca, _) = open_with(&mut d, &remote_tok, true);
+    let (slot_b, cb, _) = open_with(&mut d, &agent_tok, false);
     let _ = ca;
     drain_output(&mut d, slot_a);
     drain_output(&mut d, slot_b);
@@ -282,7 +337,7 @@ fn kt846b_hai_client_routing_lease_close_local() {
     );
     assert!(
         has_rejected(&evs, RejectReason::Forbidden),
-        "Remote(1) RequestWrite phải Forbidden: {evs:?}"
+        "Remote(3) RequestWrite phải Forbidden: {evs:?}"
     );
     let file = d.find_file_index(0).expect("fixture phải có ListItem");
     let evs = send_env(
@@ -297,7 +352,7 @@ fn kt846b_hai_client_routing_lease_close_local() {
     );
     assert!(
         has_rejected(&evs, RejectReason::NoWriteLease),
-        "Remote(1) ghi khi không lease phải NoWriteLease: {evs:?}"
+        "Remote(3) ghi khi không lease phải NoWriteLease: {evs:?}"
     );
     assert!(
         drain_output(&mut d, slot_b).is_empty(),
@@ -380,8 +435,8 @@ fn kt846b_hai_client_routing_lease_close_local() {
         "A phải nhận Lease None khi owner đóng: {evs_a:?}"
     );
 
-    // Agent mới (id=2 lại, ClientId mới) giữ lease lại; Local native cướp lease bất cứ lúc nào.
-    let (slot_b2, cb2, ab2) = open_client(&mut d, "/ws?role=agent&id=2");
+    // Token Agent cũ mở kết nối mới (ClientId mới, cùng actor) giữ lease lại; Local native cướp lease.
+    let (slot_b2, cb2, ab2) = open_with(&mut d, &agent_tok, false);
     assert_eq!(ab2, Actor::Agent(2));
     assert_ne!(cb2, cb, "kết nối mới phải có ClientId mới");
     attach(&mut d, slot_b2, 300);
@@ -444,9 +499,20 @@ fn kt846b_hai_client_routing_lease_close_local() {
 #[test]
 fn kt846b_toi_da_3_client_va_tai_dung_slot() {
     let mut d = GuestDesktop::new();
+    let (agent_tok, _) = mint(&mut d, TokenProfile::Agent, TOKEN_DEFAULT_TTL_TICKS, 21);
+    let (remote_tok, _) = mint(
+        &mut d,
+        TokenProfile::RemoteReadOnly,
+        TOKEN_DEFAULT_TTL_TICKS,
+        22,
+    );
     let mut slots = Vec::new();
-    for (i, role) in ["remote", "agent", "remote"].iter().enumerate() {
-        let (slot, _, _) = open_client(&mut d, &format!("/ws?role={role}&id={}", i + 1));
+    for (tok, web) in [
+        (&remote_tok, true),
+        (&agent_tok, false),
+        (&remote_tok, true),
+    ] {
+        let (slot, _, _) = open_with(&mut d, tok, web);
         slots.push(slot);
     }
     assert_eq!(slots.len(), WS_MAX_CLIENTS);
@@ -465,7 +531,14 @@ fn kt846b_toi_da_3_client_va_tai_dung_slot() {
 #[test]
 fn kt846b_khung_ping_pong_phan_manh_close_loi() {
     let mut d = GuestDesktop::new();
-    let (slot, _, _) = open_client(&mut d, "/ws?role=agent&id=2");
+    let (agent_tok, _) = mint(&mut d, TokenProfile::Agent, TOKEN_DEFAULT_TTL_TICKS, 31);
+    let (remote_tok, _) = mint(
+        &mut d,
+        TokenProfile::RemoteReadOnly,
+        TOKEN_DEFAULT_TTL_TICKS,
+        32,
+    );
+    let (slot, _, _) = open_with(&mut d, &agent_tok, false);
     drain_output(&mut d, slot);
 
     // Ping ⇒ Pong cùng payload (server không mask).
@@ -506,7 +579,7 @@ fn kt846b_khung_ping_pong_phan_manh_close_loi() {
     d.ws_close(slot);
 
     // Mask thiếu (client frame không mask) ⇒ Close 1002.
-    let (slot, _, _) = open_client(&mut d, "/ws?role=remote&id=1");
+    let (slot, _, _) = open_with(&mut d, &remote_tok, true);
     drain_output(&mut d, slot);
     let mut unmasked = vec![0u8; encoded_frame_len(hb.len(), false)];
     let n = encode_frame(Opcode::Binary, &hb, None, &mut unmasked).expect("khung không mask");
@@ -523,7 +596,7 @@ fn kt846b_khung_ping_pong_phan_manh_close_loi() {
     d.ws_close(slot);
 
     // Khai báo payload > WS_MAX_MESSAGE ⇒ Close 1009 (chỉ cần header 16-bit length).
-    let (slot, _, _) = open_client(&mut d, "/ws?role=remote&id=2");
+    let (slot, _, _) = open_with(&mut d, &remote_tok, true);
     drain_output(&mut d, slot);
     let over = (WS_MAX_MESSAGE as u16) + 1;
     let hdr = [

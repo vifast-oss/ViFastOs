@@ -255,7 +255,7 @@ dd if=/dev/zero of="$DISK" bs=1024 count=4096 >/dev/null 2>&1 || die "không t�
 
 # Host tĩnh trước (chỉ file tĩnh + config; không /ws, không state/relay/serial).
 "$UIGW_BIN" static --bind "127.0.0.1:$WEBPORT" \
-    --ws-url "ws://127.0.0.1:$HOSTPORT/ws?role=agent&id=2" >>"$STATIC_LOG" 2>&1 &
+    --ws-url "ws://127.0.0.1:$HOSTPORT/ws" >>"$STATIC_LOG" 2>&1 &
 STATIC_PID=$!
 i=0
 while [ "$i" -lt 100 ]; do

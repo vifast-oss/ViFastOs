@@ -1,0 +1,150 @@
+   Compiling vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-idl)
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-ui-proto)
+   Compiling vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-net)
+   Compiling vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt865b/user/termsrv)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-gateway-core)
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt865b/user/uigw)
+    Finished `test` profile [optimized] target(s) in 6.59s
+     Running tests/kt865_ws_auth.rs (target-task/kt865b/host/debug/build/vifast-uigw-guest/3cef2d6c09205eff/out/kt865_ws_auth-3cef2d6c09205eff)
+
+running 7 tests
+test auth05_rng_thieu_fail_closed_va_audit_pair_denied ... ok
+test auth01_ws_token_hello_actor_tu_token_va_scope ... ok
+test auth03_ws_token_het_han_va_thu_hoi_dong_ket_noi ... ok
+test auth06_audit_mint_revoke_khong_lo_token ... ok
+test auth07_remote_readonly_token_scope ... ok
+test auth02_ws_token_gia_va_query_bi_tu_choi ... ok
+test auth04_chi_local_mint_va_token_khong_bao_gio_la_local ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt865b_ws_auth.rs (target-task/kt865b/host/debug/build/vifast-uigw-guest/068e36480800e242/out/kt865b_ws_auth-068e36480800e242)
+
+running 4 tests
+test ws02_query_moi_dang_va_legacy_role_bi_tu_choi ... ok
+test ws03_header_trung_xung_dot_la_bi_tu_choi_truoc_101 ... ok
+test ws01_bearer_va_subprotocol_101_echo_actor_tu_token ... ok
+test ws04_token_gia_het_han_thu_hoi_va_agent1_reserve ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ws_guest.rs (target-task/kt865b/host/debug/build/vifast-uigw-guest/729a1023d1e6613a/out/ws_guest-729a1023d1e6613a)
+
+running 5 tests
+test kt846b_encode_event_into_khop_encode_event ... ok
+test kt846b_handshake_role_gate_va_accept ... ok
+test kt846b_hai_client_routing_lease_close_local ... ok
+test kt846b_khung_ping_pong_phan_manh_close_loi ... ok
+test kt846b_toi_da_3_client_va_tai_dung_slot ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-ui-proto)
+   Compiling vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-virtio)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-gateway-core)
+   Compiling vifast-gateway-hosted v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-gateway-hosted)
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt865b/tools/vifast-uigw)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.91s
+     Running unittests src/lib.rs (target-task/kt865b/host/debug/build/vifast-uigw/ac4fd8b1b6b19c00/out/vifast_uigw-ac4fd8b1b6b19c00)
+
+running 14 tests
+test render::tests::wrap_bo_cr_va_xu_ly_crlf ... ok
+test render::tests::wrap_chuoi_rong_la_rong ... ok
+test render::tests::wrap_cols_0_kep_thanh_1_ky_tu_moi_dong ... ok
+test render::tests::wrap_giu_hanh_vi_thuong ... ok
+test render::tests::wrap_max_lines_0_la_rong ... ok
+test render_png::tests::wrap_bo_cr_va_xu_ly_crlf ... ok
+test render_png::tests::wrap_chuoi_rong_la_rong ... ok
+test render_png::tests::wrap_cols_0_kep_thanh_1_ky_tu_moi_dong ... ok
+test render_png::tests::wrap_giu_hanh_vi_thuong ... ok
+test render_png::tests::wrap_max_lines_0_la_rong ... ok
+test server::tests::parse_actor_trung_key_va_gia_tri_la_giu_nguyen_ngu_nghia ... ok
+test ws::tests::frame_round_trip_masked_and_medium_len ... ok
+test ws::tests::rfc6455_accept_key_vector ... ok
+test ws::tests::handshake_khong_nuot_khung_dau_cung_goi_tcp ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running unittests src/main.rs (target-task/kt865b/host/debug/build/vifast-uigw/604f739e7e59c915/out/vifast_uigw-604f739e7e59c915)
+
+running 11 tests
+test desktop_relay_cli::tests::heartbeat_cua_owner_lam_moi_dung_15s ... ok
+test desktop_relay_cli::tests::dong_ws_giu_lease_phat_release_ngay ... ok
+test desktop_relay_cli::tests::local_preempt_xoa_owner_ws ... ok
+test desktop_relay_cli::tests::parse_relay_actor_chi_nhan_remote_agent_va_cam_local ... ok
+test desktop_relay_cli::tests::watchdog_nha_lease_dung_ttl_du_ws_khac_heartbeat ... ok
+test desktop_relay_cli::tests::ws_bo_qua_query_role ... ok
+test hub_cli::tests::should_flush_theo_prompt_hoac_tran_thoi_gian ... ok
+test static_host_cli::tests::config_js_chua_ws_url_va_mode_guest_direct ... ok
+test static_host_cli::tests::ws_url_loopback_ws_khong_query_hop_le ... ok
+test static_host_cli::tests::ws_url_tu_choi_moi_query_ke_ca_role_token ... ok
+test static_host_cli::tests::ws_url_tu_choi_non_loopback_va_userinfo ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agent_follow.rs (target-task/kt865b/host/debug/build/vifast-uigw/deb295f5ab040784/out/agent_follow-deb295f5ab040784)
+
+running 1 test
+test agent_follow_prints_snapshot_event ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.61s
+
+     Running tests/bridge.rs (target-task/kt865b/host/debug/build/vifast-uigw/7a7437480f724b56/out/bridge-7a7437480f724b56)
+
+running 15 tests
+test frame_without_leading_nul_is_not_recovered ... ok
+test hex_scanner_survives_split_reads ... ok
+test back_to_back_frames_are_both_decoded ... ok
+test ls_count_distinguishes_empty_from_unfinished ... ok
+test ingest_rejects_invalid_snapshot_without_touching_tree ... ok
+test ls_entries_are_read_from_real_log_shape ... ok
+test parse_ps_table_reads_entries ... ok
+test ls_entries_ignore_unfinished_listing ... ok
+test parse_ps_table_stops_at_next_section ... ok
+test ps_snapshot_builds_root_and_list_items ... ok
+test corrupt_frame_is_counted_not_fatal ... ok
+test hex_frame_line_from_console_is_decoded ... ok
+test snapshot_from_guest_reaches_client_mirror ... ok
+test stats_line_is_machine_readable ... ok
+test text_and_frames_mixed_keep_both ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bridge_cli.rs (target-task/kt865b/host/debug/build/vifast-uigw/b1cd0c25932317af/out/bridge_cli-b1cd0c25932317af)
+
+running 6 tests
+test cli_replays_frame_from_log_file ... ok
+test cli_frames_counts_real_guest_frame ... ok
+test cli_ps_cmd_boots_handshake_then_reads_table ... ok
+test cli_ps_cmd_keeps_suspended_flag ... ok
+test cli_no_frame_exits_3_with_no_link ... ok
+test cli_log_file_gets_console_text ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running tests/e2e.rs (target-task/kt865b/host/debug/build/vifast-uigw/e1858c9f321dcc14/out/e2e-e1858c9f321dcc14)
+
+running 7 tests
+test web_index_khong_con_vai_local_tren_mang ... FAILED
+test web_index_co_viewport_va_media_responsive ... ok
+test http_serves_web_assets ... ok
+test js_decoder_matches_golden_v1 ... ok
+test agent_ws_client_destructive_confirm_flow ... ok
+test two_ws_clients_sync_and_reconnect_delta ... ok
+test hosted_tach_remote_agent_va_local_preempt ... ok
+
+failures:
+
+---- web_index_khong_con_vai_local_tren_mang stdout ----
+
+thread 'web_index_khong_con_vai_local_tren_mang' (415444537) panicked at tools/vifast-uigw/tests/e2e.rs:356:9:
+index.html thiếu vai remote&id=1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    web_index_khong_con_vai_local_tren_mang
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+error: test failed, to rerun pass `-p vifast-uigw --test e2e`

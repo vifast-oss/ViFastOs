@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **`KT-865`** — pairing **chỉ Local** (phím native): Alt+P mint token Agent (TTL mặc định
 //! 1 giờ), Alt+T mint token Remote read-only TTL ngắn (10 s), Alt+R thu hồi mọi token sống.
+//! **`KT-865b`** — Alt+O mint token Remote read-only TTL mặc định (1 giờ) cho vai Remote
+//! thường (spec §2.5: Local chọn loại actor + hạn; giữ nguyên Alt+P/T/R).
 //!
 //! Token lấy 32 B từ RNG guest (`termsrv_rng`/KT-882); vắng thiết bị ⇒ `fill` trả `false`
 //! ⇒ auth fail-closed (không token, audit `Rejected("pair_denied")`), không fallback yếu.
@@ -22,6 +24,10 @@ impl Desktop {
             }
             [0x1b, b't'] => {
                 self.pair_mint(TokenProfile::RemoteReadOnly, TOKEN_SHORT_TTL_TICKS);
+                true
+            }
+            [0x1b, b'o'] => {
+                self.pair_mint(TokenProfile::RemoteReadOnly, TOKEN_DEFAULT_TTL_TICKS);
                 true
             }
             [0x1b, b'r'] => {

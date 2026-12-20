@@ -5,7 +5,8 @@
 // Không sửa code sản phẩm; dùng codec `tools/vifast-uigw/web/proto.js`.
 //
 // Dùng (chỉ `kt855-baseline.sh` gọi):
-//   node test/boot/lib/kt855_latency.js --url ws://127.0.0.1:<port> --proto <proto.js> --iters 20
+//   node test/boot/lib/kt855_latency.js --url ws://127.0.0.1:<port> --token vf1_… --proto <proto.js> --iters 20
+// **KT-865b** — token qua `Sec-WebSocket-Protocol`; WS `/ws` không query/role.
 // In một dòng `# kt855-latency: ...` + `RESULT ok|fail ...`; exit 0/1.
 'use strict';
 
@@ -22,8 +23,8 @@ function parseArgs(argv) {
   return out;
 }
 const args = parseArgs(process.argv.slice(2));
-if (!args.url || !args.proto) {
-  process.stderr.write('cần --url và --proto\n');
+if (!args.url || !args.token || !args.proto) {
+  process.stderr.write('cần --url, --token và --proto\n');
   process.exit(2);
 }
 const P = require(require('path').resolve(args.proto));
@@ -34,7 +35,7 @@ const now = () => performance.now();
 
 class Client {
   constructor(url) {
-    this.sock = new WebSocket(url);
+    this.sock = new WebSocket(url, ['vifast-ui', 'vifast-token.' + args.token]);
     this.sock.binaryType = 'arraybuffer';
     this.events = []; // { ev, t }
     this.nodes = new Map();
@@ -136,7 +137,7 @@ function pct(sorted, p) {
 }
 
 async function main() {
-  const c = new Client(`${URL}/ws?role=agent&id=2`);
+  const c = new Client(`${URL}/ws`);
   const tOpen0 = now();
   await c.waitOpen(8000);
   const wsOpenMs = now() - tOpen0;

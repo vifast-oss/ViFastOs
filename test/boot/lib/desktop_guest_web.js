@@ -8,7 +8,7 @@
 //   * tắt host tĩnh sau khi tải trang ⇒ phiên WS trực tiếp vẫn sống (host không nằm trên luồng dữ liệu);
 //   * 1 tab đóng rồi nối lại `Attach{last_seq}` nhận delta (không Snapshot), lease không lệch;
 //   * Confirm vẫn chỉ Local: Agent gửi Confirm ⇒ Rejected Forbidden, không Remove, không ConfirmRequest tới Web;
-//   * `/ws?role=local` ⇒ 403 trước upgrade.
+//   * query legacy (`/ws?role=local`, `/ws?role=agent`), thiếu token ⇒ 403 trước upgrade.
 //
 // Không dùng relay `hub`/serial; chỉ fetch host tĩnh + WS thẳng guest qua hostfwd loopback.
 'use strict';
@@ -18,7 +18,7 @@ const path = require('path');
 
 function usage() {
   process.stderr.write(
-    'dùng: desktop_guest_web.js --static-url http://127.0.0.1:PORT --static-pid PID --proto <web/proto.js>\n'
+    'dùng: desktop_guest_web.js --static-url http://127.0.0.1:PORT --static-pid PID --token vf1_… --proto <web/proto.js>\n'
   );
 }
 function parseArgs(argv) {
@@ -39,7 +39,7 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (!args['static-url'] || !args['static-pid'] || !args.proto) {
+if (!args['static-url'] || !args['static-pid'] || !args.token || !args.proto) {
   usage();
   process.exit(2);
 }
@@ -104,7 +104,7 @@ function connectWs(url, timeoutMs) {
   return new Promise((resolve, reject) => {
     let sock;
     try {
-      sock = new WebSocket(url);
+      sock = new WebSocket(url, ['vifast-ui', 'vifast-token.' + args.token]);
     } catch (e) {
       reject(e);
       return;
@@ -209,7 +209,8 @@ function findFileNode(c, label) {
   return null;
 }
 
-function rawHandshake(host, port, pathName) {
+function rawHandshake(host, port, pathName, headers) {
+  headers = headers || [];
   return new Promise((resolve) => {
     let buf = '';
     let done = false;
@@ -226,11 +227,12 @@ function rawHandshake(host, port, pathName) {
     const sock = net.createConnection({ host, port });
     const timer = setTimeout(finish, 3000);
     sock.on('connect', () => {
-      sock.write(
+      let req =
         `GET ${pathName} HTTP/1.1\r\nHost: ${host}:${port}\r\nUpgrade: websocket\r\n` +
-          'Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
-          'Sec-WebSocket-Version: 13\r\n\r\n'
-      );
+        'Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+        'Sec-WebSocket-Version: 13\r\n';
+      for (const h of headers) req += h + '\r\n';
+      sock.write(req + '\r\n');
     });
     sock.on('data', (d) => {
       buf += d.toString('latin1');
@@ -272,13 +274,15 @@ async function check1() {
   if (config.status !== 200) throw new Error(`GET /config.js status=${config.status}`);
   if (!config.text.includes("mode: 'guest-direct'")) throw new Error('config.js thiếu mode guest-direct');
   const cfg = parseConfig(config.text);
-  if (!/^ws:\/\/127\.0\.0\.1:\d+\/ws\?role=agent&id=2$/.test(cfg.wsUrl)) {
-    throw new Error(`wsUrl phải là loopback guest WS: ${cfg.wsUrl}`);
+  if (!/^ws:\/\/127\.0\.0\.1:\d+\/ws$/.test(cfg.wsUrl)) {
+    throw new Error(`wsUrl phải là loopback guest WS /ws không query: ${cfg.wsUrl}`);
   }
-  if (cfg.wsUrl.includes('role=local')) throw new Error('wsUrl không được có role=local');
+  if (cfg.wsUrl.includes('?') || cfg.wsUrl.includes('role=') || cfg.wsUrl.includes('token')) {
+    throw new Error('wsUrl không được có query/role/token (token qua subprotocol khi nối)');
+  }
   state.cfg = cfg;
 
-  for (const p of ['/ws?role=agent&id=2', '/audit', '/health']) {
+  for (const p of ['/ws', '/ws?role=agent&id=2', '/audit', '/health']) {
     const r = await httpText(STATIC + p);
     if (r.status !== 404) throw new Error(`host tĩnh GET ${p} phải 404, nhận ${r.status}`);
   }
@@ -500,13 +504,24 @@ async function check5() {
 async function check6() {
   if (!state.cfg) throw new Error('chưa có config');
   const u = new URL(state.cfg.wsUrl);
-  const head = await rawHandshake(u.hostname, Number(u.port), '/ws?role=local&id=1');
-  const line = head.split('\r\n')[0] || '';
-  if (!line.includes('403')) throw new Error(`role=local phải 403 trước upgrade, nhận: ${line}`);
-  if (/Sec-WebSocket-Accept/i.test(head) || /101/.test(line)) {
-    throw new Error(`role=local không được Accept: ${head}`);
+  const cases = [
+    ['/ws?role=local&id=1', [], 'legacy ?role=local'],
+    ['/ws?role=agent&id=2', [], 'legacy ?role=agent'],
+    ['/ws?role=agent&id=2', ['Authorization: Bearer ' + args.token], 'query kể cả có token'],
+    ['/ws?token=' + args.token, [], 'token trong query'],
+    ['/ws', [], 'thiếu token'],
+    ['/ws', ['Authorization: Basic dXNlcjpwYXNz'], 'scheme lạ'],
+  ];
+  for (const [p, headers, what] of cases) {
+    const head = await rawHandshake(u.hostname, Number(u.port), p, headers);
+    const line = head.split('\r\n')[0] || '';
+    if (!line.includes('403')) throw new Error(`${what}: phải 403 trước upgrade, nhận: ${line}`);
+    if (/Sec-WebSocket-Accept/i.test(head) || /101/.test(line)) {
+      throw new Error(`${what}: không được Accept: ${head}`);
+    }
+    await sleep(140);
   }
-  return `WS guest /ws?role=local ⇒ ${line} (không Accept; Local chỉ native trong guest)`;
+  return `${cases.length} ca query/legacy/thiếu-token/scheme-sai ⇒ 403 không Accept (Local/token chỉ native+subprotocol)`;
 }
 
 async function main() {

@@ -1,0 +1,24 @@
+   Compiling vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt865b/lib/vifast-net)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.08s
+     Running tests/ws.rs (target-task/kt865b/host-net/debug/build/vifast-net/ec0be7e0c816e2a4/out/ws-ec0be7e0c816e2a4)
+
+running 16 tests
+test decoder_mask_policy_is_enforced ... ok
+test decoder_push_respects_buffer_capacity ... ok
+test decoder_rejects_oversize_with_close_1009_and_bad_lengths_with_1002 ... ok
+test decoder_rejects_protocol_violations_with_1002 ... ok
+test control_frames_roundtrip_and_close_payload ... ok
+test frame_error_close_code_table ... ok
+test accept_key_rfc6455_vector_and_key_validation ... ok
+test base64_vectors_and_output_bounds ... ok
+test decoder_multiple_frames_in_one_push_and_byte_split_tcp ... ok
+test http_upgrade_parse_and_101_response ... ok
+test message_state_fragmentation_and_utf8_across_frames ... ok
+test take_buffered_giu_khung_do_qua_nhieu_luot_doc ... ok
+test http_upgrade_rejects_missing_or_bad_fields ... ok
+test sha1_vectors_and_streaming_equivalence ... ok
+test codec_source_khong_dung_alloc_hay_unsafe ... ok
+test frame_roundtrip_lengths_and_mask ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

@@ -1,0 +1,23 @@
+TAP version 13
+# desktop-actor-roles.sh: relay hub lần 1 chưa lên (xem /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/actor-roles/hub.err) — thử lại
+# desktop-actor-roles.sh: relay hub sẵn sàng sau 2 lần thử (retry=1)
+# desktop-actor-roles.sh: serial tcp:127.0.0.1:61319; relay-log http://127.0.0.1:61321/; guest-ws ws://127.0.0.1:61323/ws (token); log /Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/actor-roles
+# desktop-actor-roles.sh: relay flag --serial-log; ảnh /Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64; uigw /Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared/debug/vifast-uigw
+ok 1 - boot-desktop-ready
+# check 1: # product term: desktop gpu=open input=open; # term: desktop=1; # [UIGW] ready heap=12424/65536
+# desktop-actor-roles.sh: token Agent(2)+Remote(3) mint qua Local (độ dài 68/68 B; không in token)
+# driver: RESULT 2 ok 12 đường cấm (query/legacy/thiếu token/token giả/trùng/xung đột/path lạ) ⇒ 403 trước upgrade (không Accept); Bearer Agent & subprotocol Remote ⇒ 101 + Accept RFC (echo vifast-ui)
+# driver: RESULT 3 ok 2 WS client đồng thời: A client=5 actor=Remote(3) (subprotocol); B client=6 actor=Agent(2) (Bearer); Attach ⇒ Ack+Snapshot
+# driver: RESULT 4 ok Agent(2) giữ lease (seq 10); phím Tab/Down native ⇒ Lease actor=Local (seq 11); serial lease holder=local; Agent RequestWrite#2103 ⇒ NoWriteLease
+# driver: RESULT 6 ok Remote(3) RequestWrite#1104 ⇒ Forbidden (scope read-only từ token); Agent(2) RequestWrite#2104 ⇒ NoWriteLease (Local đang giữ lease) — actor/scope tách đúng theo token
+ok 2 - http-auth-gate-403-and-101-accept
+# check 2: 12 đường cấm (query/legacy/thiếu token/token giả/trùng/xung đột/path lạ) ⇒ 403 trước upgrade (không Accept); Bearer Agent & subprotocol Remote ⇒ 101 + Accept RFC (echo vifast-ui)
+ok 3 - two-ws-clients-remote-agent-concurrent
+# check 3: 2 WS client đồng thời: A client=5 actor=Remote(3) (subprotocol); B client=6 actor=Agent(2) (Bearer); Attach ⇒ Ack+Snapshot
+ok 4 - local-native-preempts-lease
+# check 4: Agent(2) giữ lease (seq 10); phím Tab/Down native ⇒ Lease actor=Local (seq 11); serial lease holder=local; Agent RequestWrite#2103 ⇒ NoWriteLease
+ok 5 - serial-ws-hello-actor-and-reject-markers
+# check 5: serial có ws hello actor=agent id=2 / actor=remote id=3 và ws reject reason=bad-query/bad-auth (actor từ token)
+ok 6 - actor-scope-from-token-remote-forbidden-agent-nolease
+# check 6: Remote(3) RequestWrite#1104 ⇒ Forbidden (scope read-only từ token); Agent(2) RequestWrite#2104 ⇒ NoWriteLease (Local đang giữ lease) — actor/scope tách đúng theo token
+# desktop-actor-roles.sh: checks=6 fails=0 driver_rc=0 log=/Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/actor-roles

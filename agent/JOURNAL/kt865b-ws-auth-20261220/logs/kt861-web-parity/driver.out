@@ -1,0 +1,20 @@
+# token Agent(2) mint qua Local (68 B; không in token)
+# static host: http://127.0.0.1:61254 -> ws://127.0.0.1:61252/ws (host tĩnh không có /ws, không state/relay)
+RESULT 1 ok host tĩnh: / + /config.js (ws=ws://127.0.0.1:61252/ws) + /app.js + /proto.js; /ws,/audit,/health ⇒ 404; không relay
+# terminal node id=3 actions=[set_value] value="ViFast desktop # shell: up cmds=help/echo/ps/wait/kill/ls/cd/pwd/cat/write/time/uptime/dat"
+RESULT 2 ok 2 Web client Agent(2) client=3/4 Attach ⇒ cùng cây/seq=8; Window Terminal/Files/Processes; Files=hello.txt,notes.txt,z-alpha.txt; Processes=3 ListItem pid/state (pid=49 state=4; pid=51 state=1; pid=53 state=0); Terminal thật (id=3)
+RESULT 3 ok Lease Agent(2) chủ client=3 tới cả 2; A Invoke open notes.txt (node=8) ⇒ Ack chỉ tới A + Upsert value="real-notes-content" (đọc fs.vidl thật) trên A(seq=11) và B(seq=11); 2 client cùng cây/seq=13
+RESULT 4 ok shell ps (phím ảo monitor 'ps') n=3 pid=[49 51 53] = WS Window Processes pid=[49 51 53]; 3 ListItem pid=… state=<0..=10>; 2 client cùng cây/seq=13
+RESULT 5 ok 4 lượt 'ps' (native) ⇒ state TCB đổi thật: A nhận 2 PROCCHANGE, B nhận 2; nhãn đổi (pid=51 state=1, pid=51 state=5); pid giữ [49 51 53]; cùng cây/seq=16
+RESULT 6 ok native 'echo parity-ok'+ret ⇒ shell thật; WS Upsert Terminal (node=3) tới A seq=18 & B seq=18; cùng cây/seq=18; terminal tail="3746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100 shell> # shell: echo parity-ok shell> "
+RESULT 7 ok Agent Invoke delete hello.txt (node=7) ⇒ Rejected(NeedsConfirmation) ticket=1; marker confirm=pending; không ConfirmRequest tới 2 Web client; không Remove; hello.txt còn
+RESULT 8 ok Agent Confirm(ticket=1, approve=true) ⇒ Rejected(Forbidden); ticket còn mở; không confirm=approved; hello.txt còn
+RESULT 9 ok native Esc (Local) ⇒ marker confirm=rejected ticket=1; A nhận Rejected(Denied) action=9; hello.txt còn; cùng cây/seq=20
+# focusToTerminal: tab -> Processes
+# focusToTerminal: tab -> Terminal
+RESULT 10 ok A delete hello.txt lần 2 ⇒ ticket=2 (khác t1=1); marker pending; native Enter (Local) ⇒ marker confirm=approved; A nhận Ack(seq=25) + Remove hello=7 (A/B), hello.txt biến mất khỏi cây; notes.txt còn; cùng cây/seq=25
+# focusToTerminal: tab -> Processes
+# focusToTerminal: tab -> Terminal
+RESULT 11 ok B cũ client=4 đóng tại S=25; A nhận Upsert Terminal reconn-ok (seq=27); B2 client=5 Attach{last_seq=25} ⇒ Ack(seq=28) + delta Upsert Terminal (seq=27), KHÔNG Snapshot; cùng cây/seq=28; lease A (client=3) giữ nguyên, A open notes.txt ⇒ Ack + Upsert tới B2 (seq=31)
+RESULT 12 ok host tĩnh đã tắt; WS A/B2 vẫn mở; A Invoke open notes.txt ⇒ Ack + Upsert tới cả 2 (cùng cây/seq=34) — host không nằm trên luồng dữ liệu (không relay)
+# kt861-web-parity: OK failures=0

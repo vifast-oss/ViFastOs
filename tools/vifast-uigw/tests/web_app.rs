@@ -179,16 +179,25 @@ fn web_index_co_a11y_toi_thieu() {
         html.contains("aria-label=\"Maximize terminal\""),
         "nút Maximize terminal thiếu aria-label"
     );
-    // **KT-859** — đường sản phẩm guest-direct: host tĩnh cấp endpoint qua `/config.js`
+    // **KT-859/KT-865b** — đường sản phẩm guest-direct: host tĩnh cấp endpoint qua `/config.js`
     // (`window.VIFAST_ENDPOINT`); Web không tự dựng URL từ `location.host` khi có cấu hình,
-    // ẩn select vai dev, và không có `?role=local`.
+    // **không** select role/query (bỏ hẳn `?role=`), token nhập ở #token chỉ trong bộ nhớ tab,
+    // gửi qua `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>`.
     assert!(
         html.contains("<script src=\"/config.js\"></script>"),
         "index.html phải nạp /config.js (endpoint guest-direct do host tĩnh cấp)"
     );
     assert!(
-        html.contains("id=\"role-row\""),
-        "index.html thiếu #role-row để ẩn select vai ở guest-direct"
+        html.contains("id=\"token-row\"") && html.contains("id=\"token\""),
+        "index.html thiếu #token/#token-row cho nhập token"
+    );
+    assert!(
+        html.contains("id=\"btn-connect\""),
+        "index.html thiếu nút #btn-connect"
+    );
+    assert!(
+        !html.contains("id=\"role\"") && !html.contains("?role="),
+        "index.html không còn selector role/query"
     );
     assert!(
         app_js.contains("window.VIFAST_ENDPOINT") && app_js.contains("ep.wsUrl"),
@@ -198,6 +207,26 @@ fn web_index_co_a11y_toi_thieu() {
         app_js.contains("guest-direct"),
         "app.js phải ghi rõ nhánh guest-direct"
     );
+    assert!(
+        app_js.contains("vifast-ui") && app_js.contains("vifast-token."),
+        "app.js phải gửi token qua subprotocol vifast-ui/vifast-token"
+    );
+    assert!(
+        app_js.contains("/ws`") && !app_js.contains("?role="),
+        "app.js phải nối /ws không query/role"
+    );
+    for ban in [
+        "localStorage",
+        "sessionStorage",
+        "history.pushState",
+        "history.replaceState",
+        "location.hash",
+    ] {
+        assert!(
+            !app_js.contains(ban) && !html.contains(ban),
+            "Web không được lưu/đưa token vào {ban}"
+        );
+    }
     assert!(
         !app_js.contains("role=local") && !html.contains("value=\"local"),
         "Web không được có role=local (Local chỉ native trong guest)"

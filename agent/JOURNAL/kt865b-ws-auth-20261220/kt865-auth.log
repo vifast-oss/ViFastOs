@@ -1,0 +1,30 @@
+# kt865-auth.sh: image=/Users/mps/dvchd/wt-kt865b/target-task/kt865b/shared/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 sha256_16=bd514c6216b381f9
+TAP version 13
+# kt865-auth.sh: positive QEMU pid=19422 pgid=19422 hostfwd=60671
+ok 1 boot-positive-ready-rng (desktop=1 + rng bytes=2048 ok=1 + UIGW ready + shell>)
+# driver: RESULT 1 ok id=1 actor=agent:2 ttl=36000 len=68
+# driver: RESULT 2 ok Hello=Agent(2) Attach=Ack RequestWrite=Lease+lease holder=agent
+# driver: RESULT 3 ok fake/token+query/token+role=local ⇒ 403, không 101
+# driver: RESULT 4 ok revoke ok=1 đóng WS (ws-close) + token cũ 403
+# driver: RESULT 5 ok Hello=Remote(3) RequestWrite=Forbidden; hết hạn đóng WS (ws-close); token cũ 403
+# driver: RESULT 6 ok token xuất hiện đúng 1 lần/dòng [LOCAL] cho 2 token; 0 hit [UIGW]/term
+# kt865-auth.sh: driver rc=0
+ok 2 driver-1 id=1 actor=agent:2 ttl=36000 len=68
+ok 3 driver-2 Hello=Agent(2) Attach=Ack RequestWrite=Lease+lease holder=agent
+ok 4 driver-3 fake/token+query/token+role=local ⇒ 403, không 101
+ok 5 driver-4 revoke ok=1 đóng WS (ws-close) + token cũ 403
+ok 6 driver-5 Hello=Remote(3) RequestWrite=Forbidden; hết hạn đóng WS (ws-close); token cũ 403
+ok 7 driver-6 token xuất hiện đúng 1 lần/dòng [LOCAL] cho 2 token; 0 hit [UIGW]/term
+# kt865-auth.sh: tokens_local_lines=2
+ok 8 audit-log-crc-chain-clean (records=8 seqs=1..8 chain_bad=0 crc_bad=0 torn=0)
+ok 9 audit-mint-revoke-expire-present [records=8 seqs=1..8 chain_bad=0 crc_bad=0 torn=0]
+ok 10 audit-no-token-secret (tokens_local_lines=2; 0 vf1_/plaintext/hash)
+ok 11 positive-no-panic
+# kt865-auth.sh: negative QEMU pid=20163 pgid=20163 hostfwd=60689
+ok 12 negative-no-rng-boot-ready (rng: nodev, desktop=1, shell>)
+ok 13 negative-pair-fail-closed-no-token (reason=no-entropy, 0 mint, 0 vf1_)
+ok 14 negative-audit-pair-denied [records=1 seqs=1..1 chain_bad=0 crc_bad=0 torn=0]
+ok 15 negative-no-panic
+# kt865-auth.sh: logdir=/Users/mps/dvchd/wt-kt865b/agent/JOURNAL/kt865b-ws-auth-20261220/logs/kt865-auth
+1..15
+# kt865-auth.sh: 15/15 phép kiểm xanh

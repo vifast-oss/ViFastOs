@@ -1,0 +1,12 @@
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt865b/user/uigw)
+    Finished `test` profile [optimized] target(s) in 0.55s
+     Running tests/kt865b_ws_auth.rs (target-task/kt865b/user-host/debug/build/vifast-uigw-guest/068e36480800e242/out/kt865b_ws_auth-068e36480800e242)
+
+running 4 tests
+test ws01_bearer_va_subprotocol_101_echo_actor_tu_token ... ok
+test ws02_query_moi_dang_va_legacy_role_bi_tu_choi ... ok
+test ws03_header_trung_xung_dot_la_bi_tu_choi_truoc_101 ... ok
+test ws04_token_gia_het_han_thu_hoi_va_agent1_reserve ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

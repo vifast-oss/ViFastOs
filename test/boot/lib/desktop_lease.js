@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // **KT-845** (`DM-05`) — driver cho `test/boot/desktop-lease-timeout.sh`.
 //
-// Kịch bản (WebSocket thật tới relay `vifast-uigw hub --desktop-relay` + serial log):
+// Kịch bản (WebSocket thật **guest-direct**, token qua `Sec-WebSocket-Protocol` + serial log):
 //   * A (`Remote`/`Agent` qua WS như mọi client) lấy writer lease.
 //   * A **ngừng gửi mọi envelope** nhưng **không đóng WS**; B vẫn gửi `Heartbeat` mỗi giây.
 //     TTL guest là 15 s (150 tick × 100 ms): A phải mất lease trong 15–18 s **dù B heartbeat**,
@@ -15,9 +15,10 @@
 // In `RESULT <n> ok|fail <chi tiết>` cho check 2..5 (check 1 boot do bash in).
 //
 // Dùng:
-//   node test/boot/lib/desktop_lease.js --url ws://127.0.0.1:PORT/ws --serial SERIAL_LOG \
+//   node test/boot/lib/desktop_lease.js --url ws://127.0.0.1:PORT/ws --token vf1_… --serial SERIAL_LOG \
 //     --proto tools/vifast-uigw/web/proto.js
-// (chế độ helper nội bộ: `node desktop_lease.js helper <url> <proto>`)
+// (chế độ helper nội bộ: `node desktop_lease.js helper <url> <token> <proto>`)
+// **KT-865b** — token qua `Sec-WebSocket-Protocol`; URL `/ws` không query/role.
 'use strict';
 
 const fs = require('fs');
@@ -40,12 +41,12 @@ function parseArgs(argv) {
 }
 
 // ------------------------------------------------------------------ helper mode (kill test)
-async function helperMain(url, proto) {
+async function helperMain(url, token, proto) {
   const P = require(path.resolve(proto));
   const events = [];
   let sock;
   try {
-    sock = new WebSocket(url);
+    sock = new WebSocket(url, ['vifast-ui', 'vifast-token.' + token]);
   } catch (e) {
     process.stderr.write('helper: WS error ' + e.message + '\n');
     process.exit(1);
@@ -119,8 +120,12 @@ async function helperMain(url, proto) {
 // ------------------------------------------------------------------ main driver
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (!args.url || !args.serial || !args.proto) {
-    process.stderr.write('desktop_lease.js: cần --url --serial --proto\n');
+  if (!args.url || !args.token || !args.serial || !args.proto) {
+    process.stderr.write('desktop_lease.js: cần --url --token --serial --proto\n');
+    process.exit(2);
+  }
+  if (!/^wss?:\/\/[^/]+\/ws$/.test(args.url)) {
+    process.stderr.write('desktop_lease.js: --url phải là ws(s)://HOST:PORT/ws (không query/role)\n');
     process.exit(2);
   }
   const P = require(path.resolve(args.proto));
@@ -140,7 +145,7 @@ async function main() {
       const conn = tag + ':' + ++connSeq;
       let sock;
       try {
-        sock = new WebSocket(args.url);
+        sock = new WebSocket(args.url, ['vifast-ui', 'vifast-token.' + args.token]);
       } catch (e) {
         reject(e);
         return;
@@ -330,7 +335,7 @@ async function main() {
     // chờ Lease None (nếu có) rồi spawn helper giữ lease
     await sleep(150);
     const markH = events.length;
-    const child = spawn(process.execPath, [__filename, 'helper', args.url, args.proto], {
+    const child = spawn(process.execPath, [__filename, 'helper', args.url, args.token, args.proto], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -411,7 +416,7 @@ async function main() {
 }
 
 if (process.argv[2] === 'helper') {
-  helperMain(process.argv[3], process.argv[4]).catch((e) => {
+  helperMain(process.argv[3], process.argv[4], process.argv[5]).catch((e) => {
     process.stderr.write('helper: ' + (e && e.stack ? e.stack : e) + '\n');
     process.exit(1);
   });

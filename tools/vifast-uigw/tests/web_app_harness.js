@@ -16,6 +16,7 @@ const protoPath = process.argv[2];
 const appPath = process.argv[3];
 const protoSrc = fs.readFileSync(protoPath, 'utf8');
 const appSrc = fs.readFileSync(appPath, 'utf8');
+const FAKE_TOKEN = 'vf1_' + 'a'.repeat(64);
 
 function FakeElement(tag) {
   this.tagName = String(tag).toUpperCase();
@@ -98,9 +99,8 @@ function makeHarness(opts) {
   const elements = new Map();
   const getEl = (id) => {
     if (!elements.has(id)) {
-      const tag = id === 'role' ? 'select' : id.startsWith('btn') ? 'button' : 'div';
+      const tag = id === 'token' ? 'input' : id.startsWith('btn') ? 'button' : 'div';
       const el = new FakeElement(tag);
-      if (id === 'role') el.value = 'remote&id=1';
       elements.set(id, el);
     }
     return elements.get(id);
@@ -145,8 +145,9 @@ function makeHarness(opts) {
 
   const sockets = [];
   class FakeWebSocket {
-    constructor(url) {
+    constructor(url, protocols) {
       this.url = url;
+      this.protocols = protocols || [];
       this.readyState = 0;
       this.binaryType = '';
       this.sent = [];
@@ -226,6 +227,10 @@ function makeHarness(opts) {
     throw new Error('proto.js không gán window.VifastProto');
   }
   vm.runInContext(appSrc, sandbox, { filename: appPath });
+  // **KT-865b** — app không auto-connect khi chưa có token: nạp token giả rồi bấm Kết nối.
+  const tokEl = getEl('token');
+  tokEl.value = opts.token === undefined ? FAKE_TOKEN : opts.token;
+  getEl('btn-connect').onclick();
 
   return {
     sandbox,
@@ -579,7 +584,8 @@ async function caseE() {
 }
 
 function caseF() {
-  // KT-821: `Hello` báo vai `Local` + lease trống ⇒ tự gửi `RequestWrite` đúng một lần.
+  // **KT-865b** — Web không bao giờ là Local và không tự xin quyền ghi: Hello Local (nếu bị
+  // giả) cũng không sinh RequestWrite; Remote/Agent cũng không.
   const h = makeHarness();
   const ws = h.ws;
   ws.open();
@@ -592,40 +598,40 @@ function caseF() {
   let frames = frameList(ws, before);
   assert.strictEqual(
     reqWrites(frames),
-    1,
-    `Hello Local + lease trống phải tự gửi đúng 1 RequestWrite, nhận ${JSON.stringify(frames.map((f) => f.action))}`,
+    0,
+    `Hello Local không được tự xin RequestWrite (Web không có Local), nhận ${JSON.stringify(frames.map((f) => f.action))}`,
   );
-  assert.strictEqual(frames.length, 1, 'không được gửi kèm hành động khác khi tự xin lease');
+  assert.strictEqual(frames.length, 0, 'Hello không được kèm hành động khác');
 
-  // Lease về tay chính mình rồi trả trống: không lặp vô hạn (một lần mỗi kết nối).
+  // Lease về tay mình rồi trả trống: vẫn không tự xin.
   before = ws.sent.length;
-  deliverEvent(h, ws, { kind: 'Lease', seq: 2, holder: { client: 7, actor: { kind: 'Local' } } });
+  deliverEvent(h, ws, { kind: 'Lease', seq: 2, holder: { client: 7, actor: { kind: 'Agent', id: 2 } } });
   deliverEvent(h, ws, { kind: 'Lease', seq: 3, holder: null });
   frames = frameList(ws, before);
-  assert.strictEqual(reqWrites(frames), 0, 'không được lặp RequestWrite sau khi lease về tay mình/nhả');
+  assert.strictEqual(reqWrites(frames), 0, 'không được tự RequestWrite khi lease trống');
 
-  // Vai Remote: không tự xin quyền ghi.
+  // Vai Remote/Agent: không tự xin quyền ghi.
   const hr = makeHarness();
   const wsr = hr.ws;
   wsr.open();
   before = wsr.sent.length;
-  deliverEvent(hr, wsr, { kind: 'Hello', client: 8, actor: { kind: 'Remote', id: 2 } });
+  deliverEvent(hr, wsr, { kind: 'Hello', client: 8, actor: { kind: 'Remote', id: 3 } });
   frames = frameList(wsr, before);
   assert.strictEqual(reqWrites(frames), 0, 'Remote không được tự xin quyền ghi');
 
-  // Đã biết lease do client khác giữ: Local không tự cướp.
+  // Đã biết lease do client khác giữ: Local giả không tự cướp.
   const hk = makeHarness();
   const wsk = hk.ws;
   wsk.open();
   deliverEvent(hk, wsk, {
     kind: 'Lease',
     seq: 1,
-    holder: { client: 99, actor: { kind: 'Remote', id: 2 } },
+    holder: { client: 99, actor: { kind: 'Remote', id: 3 } },
   });
   before = wsk.sent.length;
   deliverEvent(hk, wsk, { kind: 'Hello', client: 9, actor: { kind: 'Local' } });
   frames = frameList(wsk, before);
-  assert.strictEqual(reqWrites(frames), 0, 'lease đang có client khác giữ thì Local không tự cướp');
+  assert.strictEqual(reqWrites(frames), 0, 'Local giả không được tự xin/cướp lease');
 }
 
 // **KT-823** — cửa sổ `System`: Label uname/uptime/date/RAM/Disk hiện đủ và 4 nút
@@ -1103,13 +1109,20 @@ function caseL() {
 // `Attach{last_seq}` nhận delta, không tự xin lease cho `Local`, và dev fallback vẫn dùng
 // `location.host` khi không có cấu hình.
 function caseM() {
-  const ep = { mode: 'guest-direct', wsUrl: 'ws://127.0.0.1:18080/ws?role=agent&id=2' };
+  const ep = { mode: 'guest-direct', wsUrl: 'ws://127.0.0.1:18080/ws' };
   const tab1 = makeHarness({ endpoint: ep });
   const s1 = tab1.ws;
   assert.strictEqual(s1.url, ep.wsUrl, 'guest-direct: phải nối WS guest do launcher cấp');
   assert.ok(!s1.url.includes('localhost:8080'), 'không được dựng WS từ location.host của host tĩnh');
-  assert.ok(!s1.url.includes('role=local'), 'không được dùng ?role=local');
-  assert.strictEqual(tab1.el('role-row').style.display, 'none', 'guest-direct phải ẩn select vai dev');
+  assert.ok(!s1.url.includes('?') && !s1.url.includes('role='), 'WS URL không được chứa query/role');
+  assert.strictEqual(
+    JSON.stringify(s1.protocols),
+    JSON.stringify(['vifast-ui', 'vifast-token.' + FAKE_TOKEN]),
+    'token phải đi qua Sec-WebSocket-Protocol, không URL',
+  );
+  assert.ok(!s1.url.includes(FAKE_TOKEN), 'token không được nằm trong URL');
+  assert.ok(tab1.el('token-row'), 'index có token-row (không còn select vai)');
+  assert.strictEqual(tab1.elements.has('role'), false, 'app không dùng #role (đã bỏ select vai)');
   s1.open();
 
   const tab2 = makeHarness({ endpoint: ep });
@@ -1161,6 +1174,11 @@ function caseM() {
   const s2b = tab2.sockets[tab2.sockets.length - 1];
   assert.notStrictEqual(s2b, s2);
   assert.strictEqual(s2b.url, ep.wsUrl, 'reconnect phải dùng lại endpoint guest-direct');
+  assert.strictEqual(
+    JSON.stringify(s2b.protocols),
+    JSON.stringify(['vifast-ui', 'vifast-token.' + FAKE_TOKEN]),
+    'reconnect phải gửi lại token qua subprotocol (từ bộ nhớ tab)',
+  );
   s2b.open();
   const attach = tab2.P.decodeEnvelope(s2b.sent[0]);
   assert.strictEqual(attach.action.kind, 'Session');
@@ -1185,13 +1203,23 @@ function caseM() {
     'guest-direct không tự xin lease cho Local',
   );
 
-  // Dev/legacy fallback: không có `window.VIFAST_ENDPOINT` ⇒ vẫn dựng URL từ location.host + #role.
+  // Dev fallback: không có `window.VIFAST_ENDPOINT` ⇒ vẫn `ws://location.host/ws` (không query),
+  // token vẫn qua subprotocol.
   const legacy = makeHarness();
   assert.strictEqual(
     legacy.ws.url,
-    'ws://localhost:8080/ws?role=remote&id=1',
-    'dev/legacy fallback phải dùng location.host + vai đã chọn (không local)',
+    'ws://localhost:8080/ws',
+    'dev fallback dùng location.host + /ws không query/role',
   );
+  assert.strictEqual(
+    JSON.stringify(legacy.ws.protocols),
+    JSON.stringify(['vifast-ui', 'vifast-token.' + FAKE_TOKEN]),
+    'dev fallback cũng gửi token qua subprotocol',
+  );
+  // Không nối khi chưa có token (không tạo socket).
+  const blank = makeHarness({ token: '' });
+  assert.strictEqual(blank.ws, undefined, 'chưa có token thì không mở WS');
+  assert.ok(blank.text('status').includes('nhập token'), 'trạng thái phải nhắc nhập token');
 }
 
 const cases = [

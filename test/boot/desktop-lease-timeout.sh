@@ -43,6 +43,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../bin/lib/os-root.sh
 . "$HERE/../../bin/lib/os-root.sh"
 os_root_init "$HERE"
+# shellcheck source=lib/ws_token.sh
+. "$HERE/lib/ws_token.sh"
 V2_ROOT="$OS_SRC"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 TARGET="riscv64gc-unknown-none-elf"
@@ -66,6 +68,7 @@ DRIVER_ERR="$LOGDIR/driver.err"
 DRIVER_TIMEOUT="${KT845_DRIVER_TIMEOUT:-120}"
 SERIAL_PORT=""
 HTTP_PORT=""
+HOSTPORT=""
 CHECKS=0
 FAILS=0
 QEMU=""
@@ -297,6 +300,7 @@ boot() {
     seed_disk "$DISK" || die "seed đĩa bằng vifast-fsutil FAIL"
     SERIAL_PORT="$(pick_port)" || die "không cấp được cổng serial"
     HTTP_PORT="$(pick_port)" || die "không cấp được cổng HTTP"
+    HOSTPORT="$(pick_port)" || die "không cấp được cổng hostfwd guest WS"
     # shellcheck source=/dev/null
     . "$HERE/qemu_guard.sh"
     qg_init || die "qemu_guard: không khởi tạo được"
@@ -307,7 +311,8 @@ boot() {
         -kernel "$IMAGE" -cpu rv64 -m 128M -smp 1 -no-reboot \
         -drive "file=$DISK,if=none,id=d0,format=raw" \
         -device virtio-blk-pci,drive=d0 \
-        -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${HOSTPORT}-:8080" \
+        -device virtio-net-pci,netdev=n0 \
         -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none \
         -serial "tcp:127.0.0.1:${SERIAL_PORT},server=on,wait=on" \
         -monitor "unix:$SOCK,server=on,wait=off" ||
@@ -318,7 +323,7 @@ boot() {
     log_flag="$(hub_log_flag)"
     start_hub "$log_flag" || die "relay hub không nối được serial tcp:127.0.0.1:$SERIAL_PORT (xem $HUB_ERR)"
     wait_hub || die "relay hub không lên (xem $HUB_ERR / $HUB_OUT)"
-    echo "# desktop-lease-timeout.sh: serial tcp:127.0.0.1:$SERIAL_PORT; web http://127.0.0.1:$HTTP_PORT/; log $LOGDIR"
+    echo "# desktop-lease-timeout.sh: serial tcp:127.0.0.1:$SERIAL_PORT; relay http://127.0.0.1:$HTTP_PORT/ (log serial); guest-ws ws://127.0.0.1:$HOSTPORT/ws (token); log $LOGDIR"
     echo "# desktop-lease-timeout.sh: relay flag $log_flag; ảnh $IMAGE; uigw $UIGW_BIN"
 }
 
@@ -375,9 +380,13 @@ PY
         return 1
     fi
 
-    # ---- checks 2..5: driver Node (2 WS client + helper SIGKILL + serial log) -----------
+    # ---- checks 2..5: driver Node (2 WS client + token subprotocol + helper SIGKILL) ---
+    local TOKEN
+    TOKEN="$(ws_mint_token "$SOCK" "$SERIAL_LOG" agent 8000)" || die "không mint được token Agent qua Local pairing (Alt+P; xem $SERIAL_LOG)"
+    echo "# desktop-lease-timeout.sh: token Agent mint qua Local (độ dài ${#TOKEN} B; không in token)"
     "$NODE" "$HERE/lib/desktop_lease.js" \
-        --url "ws://127.0.0.1:${HTTP_PORT}/ws?role=agent&id=1" \
+        --url "ws://127.0.0.1:${HOSTPORT}/ws" \
+        --token "$TOKEN" \
         --serial "$SERIAL_LOG" \
         --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" \
         >"$DRIVER_OUT" 2>"$DRIVER_ERR" &

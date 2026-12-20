@@ -1,0 +1,6 @@
+# kt855: boot_marker name=desktop_gpu_input_open elapsed_ms=361 line=# product term: desktop gpu=open input=open
+# kt855: boot_marker name=term_desktop_1 elapsed_ms=762 line=# term: desktop=1 ioas_gpu=-1 ioas_kbd=-1 tablet=0
+# kt855: boot_marker name=uigw_ready_heap elapsed_ms=762 line=# [UIGW] ready heap=12424/65536
+# kt855: boot_marker name=ws_listen_8080 elapsed_ms=762 line=# [UIGW] ws listen port=8080 ok=1
+# kt855: boot_marker name=shell_prompt elapsed_ms=895 line=shell>
+# kt855: boot_ready elapsed_ms=895

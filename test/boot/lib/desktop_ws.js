@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// **`KT-831` A4** — driver cho `test/boot/desktop-sync.sh`: WebSocket (relay
-// `vifast-uigw hub --desktop-relay`) + monitor HMP (`sendkey`) + serial log.
+// **`KT-831` A4 / `KT-865b`** — driver cho `test/boot/desktop-sync.sh`: WebSocket **guest-direct**
+// (token qua `Sec-WebSocket-Protocol`, `/ws` không query) + monitor HMP (`sendkey`) + serial log.
 //
 // Không tự mã hoá protocol: dùng `tools/vifast-uigw/web/proto.js` (`encodeEnvelope`,
 // `decodeEvent`). Helper này **chỉ** kiểm những gì quan sát được từ WS, serial `# …` và
@@ -14,8 +14,9 @@
 // Exit 0 khi mọi check 2..15 xanh; 1 khi có check đỏ.
 //
 // Dùng:
-//   node test/boot/lib/desktop_ws.js --url "ws://127.0.0.1:PORT/ws?role=agent&id=1" --serial SERIAL_LOG \
+//   node test/boot/lib/desktop_ws.js --url "ws://127.0.0.1:PORT/ws" --token vf1_… --serial SERIAL_LOG \
 //     --monitor MONITOR_SOCK --proto tools/vifast-uigw/web/proto.js --qemu-pid PID
+// **KT-865b** — token qua `Sec-WebSocket-Protocol: vifast-ui, vifast-token.<token>`; URL `/ws` không query.
 'use strict';
 
 const fs = require('fs');
@@ -24,7 +25,7 @@ const path = require('path');
 
 function usage() {
   process.stderr.write(
-    'dùng: desktop_ws.js --url "ws://HOST:PORT/ws?role=agent&id=1" --serial <serial-log> --monitor <hmp-sock> ' +
+    'dùng: desktop_ws.js --url "ws://HOST:PORT/ws" --token <vf1_…> --serial <serial-log> --monitor <hmp-sock> ' +
       '--proto <web/proto.js> --qemu-pid <pid>\n'
   );
 }
@@ -51,8 +52,12 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (!args.url || !args.serial || !args.monitor || !args.proto || !args['qemu-pid']) {
+if (!args.url || !args.token || !args.serial || !args.monitor || !args.proto || !args['qemu-pid']) {
   usage();
+  process.exit(2);
+}
+if (!/^wss?:\/\/[^/]+\/ws$/.test(args.url)) {
+  process.stderr.write('desktop_ws.js: --url phải là ws(s)://HOST:PORT/ws (không query/role)\n');
   process.exit(2);
 }
 const P = require(path.resolve(args.proto));
@@ -258,7 +263,7 @@ function connect(timeoutMs) {
     const conn = ++connSeq;
     let sock;
     try {
-      sock = new WebSocket(args.url);
+      sock = new WebSocket(args.url, ['vifast-ui', 'vifast-token.' + args.token]);
     } catch (e) {
       reject(e);
       return;
@@ -499,20 +504,13 @@ function snapshotHasFixture(snap) {
 // Check 1 (boot sẵn sàng) do `desktop-sync.sh` in; helper bắt đầu từ check 2.
 
 async function check2() {
-  if (!ws) throw new Error('chưa nối được WS tới relay');
-  const hello = await waitEvent({ kind: 'Hello' }, { since: 0, timeoutMs: 4000, what: 'Hello replay' });
+  if (!ws) throw new Error('chưa nối được WS tới guest');
+  const hello = await waitEvent({ kind: 'Hello' }, { since: 0, timeoutMs: 4000, what: 'Hello từ token' });
   if (!hello.ev.actor || hello.ev.actor.kind !== 'Agent') {
-    throw new Error('Hello replay không phải Actor::Agent: ' + JSON.stringify(hello.ev.actor));
+    throw new Error('Hello không phải Actor::Agent (từ token): ' + JSON.stringify(hello.ev.actor));
   }
-  // Snapshot cache của relay (guest push lúc boot) phải tới **không cần** gửi gì.
-  const replay = await waitEvent(
-    { kind: 'Snapshot' },
-    { since: 0, timeoutMs: 3000, what: 'Snapshot cache relay sau khi nối WS' }
-  );
-  if (!snapshotHasFixture(replay.ev)) {
-    throw new Error('Snapshot cache relay thiếu panel Terminal/Files hoặc hello.txt/notes.txt/z-alpha.txt (Files thật?)');
-  }
-  // Gửi tiếp Attach { last_seq: None } → guest trả Snapshot tươi.
+  // Guest-direct (KT-865b): không còn cache Snapshot relay; gửi Attach { last_seq: None }
+  // ⇒ guest trả Ack + Snapshot tươi.
   const mark = events.length;
   const aid = sendAction({ kind: 'Session', op: { kind: 'Attach', last_seq: null } });
   await waitEvent({ kind: 'Ack', action_id: aid }, { since: mark, timeoutMs: 5000, what: 'Ack Attach' });
@@ -530,9 +528,8 @@ async function check2() {
   ctx.helloId = fresh.ev.nodes.find((n) => n.role === 'ListItem' && n.label === 'hello.txt').id;
   ctx.notesId = fresh.ev.nodes.find((n) => n.role === 'ListItem' && n.label === 'notes.txt').id;
   return (
-    `Hello client=${hello.ev.client} actor=Agent; cache Snapshot seq=${replay.ev.seq} ` +
-    `${replay.ev.nodes.length} nút; Attach(None) → Snapshot seq=${fresh.ev.seq} ` +
-    `${fresh.ev.nodes.length} nút (hello=${ctx.helloId} notes=${ctx.notesId})`
+    `Hello client=${hello.ev.client} actor=Agent (token); Attach(None) → Snapshot seq=${fresh.ev.seq} ` +
+    `${fresh.ev.nodes.length} nút (hello=${ctx.helloId} notes=${ctx.notesId}); WS guest-direct không relay`
   );
 }
 
@@ -915,19 +912,7 @@ async function check14() {
   await sleep(250);
   const markOpen = events.length;
   await connect(6000);
-  try {
-    await waitEvent({ kind: 'Hello' }, { since: markOpen, timeoutMs: 3000, what: 'Hello replay sau reconnect' });
-  } catch (e) {
-    diag('check 14: không thấy Hello replay: ' + e.message);
-  }
-  try {
-    await waitEvent(
-      { kind: 'Snapshot' },
-      { since: markOpen, timeoutMs: 1500, what: 'Snapshot cache relay sau reconnect' }
-    );
-  } catch (e) {
-    diag('check 14: relay không replay Snapshot cache: ' + e.message);
-  }
+  await waitEvent({ kind: 'Hello' }, { since: markOpen, timeoutMs: 3000, what: 'Hello sau reconnect' });
   await sleep(100);
   const mark = events.length;
   const aidB = sendAction({ kind: 'Session', op: { kind: 'Attach', last_seq: S } });
@@ -1048,7 +1033,7 @@ async function main() {
   try {
     await connect(6000);
   } catch (e) {
-    diag('không nối được WS relay: ' + e.message);
+    diag('không nối được WS guest: ' + e.message);
   }
   await runCheck(2, check2);
   await runCheck(3, check3);

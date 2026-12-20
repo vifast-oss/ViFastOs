@@ -1,0 +1,5 @@
+RESULT 2 ok B gửi 13 Heartbeat, nhận 13 Ack tới 14 s; A vẫn giữ lease (đúng TTL)
+RESULT 3 ok Lease None sau 15331 ms (TTL 15 s, cửa sổ 14.5–18 s); B RequestWrite → Ack + Lease seq=12 holder=Agent
+RESULT 4 ok SIGKILL helper giữ lease → Lease None sau 666 ms; B RequestWrite lại thành công
+RESULT 5 ok stats cuối audit=7 seq=15 heap=26032/65536 (<60000, cap=65536); marker lease agent=2 none=3; không PANIC
+# driver: xong 4/4 check (2..5); event log=40

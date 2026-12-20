@@ -4,7 +4,8 @@
 // `Processes` (nguồn: `PS_REPLY` thật trong guest; Web là renderer generic trên cùng cây).
 //
 // Dùng:
-//   node kt884_proc_snapshot.js --url-base ws://127.0.0.1:PORT --proto tools/vifast-uigw/web/proto.js
+//   node kt884_proc_snapshot.js --url-base ws://127.0.0.1:PORT --token vf1_… --proto tools/vifast-uigw/web/proto.js
+// **KT-865b** — token qua `Sec-WebSocket-Protocol`; WS `/ws` không query/role.
 //
 // Ra stdout: `PROCITEM i=<i> <label>` cho từng `ListItem` con của Window Processes + dòng chẩn
 // đoán `# kt884-ws: …`. Với `--watch-ms <ms>`: giữ kết nối, in `PROCCHANGE seq=… <label>` cho
@@ -17,7 +18,7 @@ const path = require('path');
 
 function usage() {
   process.stderr.write(
-    'dùng: kt884_proc_snapshot.js --url-base ws://HOST:PORT --proto <web/proto.js> [--timeout-ms N]\n'
+    'dùng: kt884_proc_snapshot.js --url-base ws://HOST:PORT --token vf1_… --proto <web/proto.js> [--timeout-ms N]\n'
   );
 }
 
@@ -39,7 +40,7 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (!args['url-base'] || !args.proto) {
+if (!args['url-base'] || !args.token || !args.proto) {
   usage();
   process.exit(2);
 }
@@ -75,7 +76,7 @@ function applyEvent(state, ev) {
 }
 
 async function main() {
-  const url = URL_BASE + '/ws?role=remote&id=1';
+  const url = URL_BASE + '/ws';
   const c = {
     events: [],
     state: { seq: 0, root: 0, nodes: new Map() },
@@ -84,7 +85,7 @@ async function main() {
   await new Promise((resolve, reject) => {
     let sock;
     try {
-      sock = new WebSocket(url);
+      sock = new WebSocket(url, ['vifast-ui', 'vifast-token.' + args.token]);
     } catch (e) {
       reject(e);
       return;
