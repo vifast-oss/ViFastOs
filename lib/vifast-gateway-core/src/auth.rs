@@ -369,6 +369,7 @@ fn actor_display(actor: Actor) -> String {
         Actor::Local => String::from("local"),
         Actor::Remote(id) => format!("remote:{id}"),
         Actor::Agent(id) => format!("agent:{id}"),
+        Actor::App(id) => format!("app:{id}"),
     }
 }
 

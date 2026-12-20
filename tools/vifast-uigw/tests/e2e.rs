@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Kiểm thử E2E thật qua TCP/WebSocket (2 client đồng bộ, Agent + xác nhận Local, HTTP tài nguyên,
-//! và khớp 16 vector vàng `golden/v1.txt` bằng `node` chạy `web/proto.js`).
+//! và khớp 19 vector vàng `golden/v1.txt` bằng `node` chạy `web/proto.js`).
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -212,8 +212,9 @@ fn agent_ws_client_destructive_confirm_flow() {
     assert!(srv.audit_len() >= 3, "phải ghi đầy đủ audit log");
 }
 
-/// Kiểm hợp đồng chéo ngôn ngữ: `web/proto.js` (Node.js) giải mã và mã hoá lại khớp 100 % cả 16
-/// vector vàng trong `lib/vifast-ui-proto/golden/v1.txt`.
+/// Kiểm hợp đồng chéo ngôn ngữ: `web/proto.js` (Node.js) giải mã và mã hoá lại khớp 100 % cả 19
+/// vector vàng trong `lib/vifast-ui-proto/golden/v1.txt` (**KT-870** thêm 3 vector `ev-app-*`
+/// cho `Actor::App` tag 3 append-only; 16 vector cũ giữ nguyên byte).
 #[test]
 fn js_decoder_matches_golden_v1() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -257,8 +258,8 @@ console.log(`js-golden-ok count=${count}`);
         "node golden check lỗi: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("js-golden-ok count=16"),
-        "kỳ vọng 16 vector vàng, thấy: {stdout}"
+        stdout.contains("js-golden-ok count=19"),
+        "kỳ vọng 19 vector vàng (16 cũ + 3 app KT-870), thấy: {stdout}"
     );
 }
 

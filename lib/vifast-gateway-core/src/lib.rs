@@ -15,6 +15,7 @@
 
 extern crate alloc;
 
+pub mod app;
 pub mod audit_head;
 pub mod audit_store;
 pub mod auth;
@@ -28,6 +29,7 @@ mod policy_gate;
 mod sha256;
 pub mod store;
 
+pub use app::{AppPatched, AppRegistered, APP_EVENT_QUEUE_MAX};
 pub use audit_head::{
     extract_head, parse_head_line, write_head_marker, AuditHead, HeadMarker, HEAD_MARKER_MAX,
     HEAD_MARKER_PREFIX,
@@ -52,3 +54,4 @@ pub use policy::{
     ActorScope, AuditEntry, AuditOutcome, AuditSink, AuditSinkError, Decision, Policy,
 };
 pub use store::{Mutation, TreeStore};
+pub use vifast_ui_proto::appbr::AppRejectCode;

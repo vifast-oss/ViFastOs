@@ -1,0 +1,25 @@
+# guest-direct-web.sh: build riscv64gc-unknown-none-elf release features=product-desktop (TD=/tmp/kt870-pd-target commit=eac98dcc8c432bc015166a054f7e2f29fa7d21e9 dirty=32)
+# guest-direct-web.sh: ảnh=/tmp/kt870-pd-target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 commit=eac98dcc8c432bc015166a054f7e2f29fa7d21e9 dirty=32 date_utc=2026-12-20T07:28:21Z 
+# guest-direct-web.sh: image_sha256_16=69feb5d89a924d0e uigw=/tmp/kt870-pd-target/debug/vifast-uigw
+# guest-direct-web.sh: hostfwd 127.0.0.1:62727 → guest:8080; host tĩnh http://127.0.0.1:62728/ (không relay)
+TAP version 13
+# guest-direct-web.sh: QEMU pid=7663 pgid=7663
+# guest-direct-web.sh: boot desktop + ws:8080 + shell> OK
+# guest-direct-web.sh: token Agent(2) mint qua Local (độ dài 68 B; không in token)
+ok 1 - static-config-guest-direct
+# check 1: host tĩnh: / + /config.js (ws=ws://127.0.0.1:62727/ws) + /app.js OK; /ws,/audit,/health ⇒ 404; không relay
+ok 2 - two-tabs-same-tree-same-seq
+# check 2: 2 tab WS guest-direct (client=3/4) cùng cây/seq=12; Lease Agent(2) tới cả 2; Upsert broadcast, Ack chỉ tới chủ
+ok 3 - static-host-off-ws-direct-still-alive
+# check 3: host tĩnh đã tắt; WS A/B vẫn sống, Invoke open ⇒ Upsert tới 2 tab (seq=16) — host không nằm trên luồng dữ liệu
+ok 4 - reconnect-delta-no-lease-drift
+# check 4: B cũ client=4 đóng; A Upsert trong lúc vắng (seq 16→19); B2 client=5 Attach{last_seq=16} ⇒ delta không Snapshot, cùng cây (seq=22); lease A giữ nguyên
+ok 5 - confirm-local-only
+# check 5: Agent delete ⇒ NeedsConfirmation ticket=1; Agent Confirm ⇒ Forbidden; không Remove, hello.txt còn, không ConfirmRequest tới Web
+ok 6 - legacy-query-and-no-token-403
+# check 6: 6 ca query/legacy/thiếu-token/scheme-sai ⇒ 403 không Accept (Local/token chỉ native+subprotocol)
+ok 7 - launcher-product-scan
+ok 8 - image-no-static-web-embedded
+# guest-direct-web.sh: log=/tmp/kt870-pd/web/ws-direct-web.log static=/tmp/kt870-pd/web/static.log driver=/tmp/kt870-pd/web/driver.out
+1..8
+# guest-direct-web.sh: 8/8 phép kiểm xanh

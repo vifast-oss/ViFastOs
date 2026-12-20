@@ -118,11 +118,16 @@ impl Node {
 }
 
 /// Ai gửi hành động — do gateway gán, không do client khai.
+///
+/// **`KT-870`** (theo `KT-869`, `D2-393`): `App(u32)` = id instance app ngoài (tăng đơn điệu,
+/// không tái dùng), **append-only** tag 3; app không phải client/không có đường WS
+/// (`parse_ws_actor`/Bearer không tạo ra `Actor::App`), chỉ dùng cho audit/lifecycle app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Actor {
     Local,
     Remote(u32),
     Agent(u32),
+    App(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -329,6 +334,10 @@ fn w_actor(w: &mut Writer, a: Actor) {
             w.u8(2);
             w.uv(u64::from(id));
         }
+        Actor::App(id) => {
+            w.u8(3);
+            w.uv(u64::from(id));
+        }
     }
 }
 
@@ -337,6 +346,7 @@ fn r_actor(r: &mut Reader<'_>) -> Result<Actor, DecodeError> {
         0 => Actor::Local,
         1 => Actor::Remote(r.u32v()?),
         2 => Actor::Agent(r.u32v()?),
+        3 => Actor::App(r.u32v()?),
         t => return Err(DecodeError::BadTag(t)),
     })
 }

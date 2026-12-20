@@ -206,6 +206,7 @@ impl Desktop {
                 let (kind, id) = match actor {
                     Some(Actor::Remote(i)) => ("remote", i),
                     Some(Actor::Agent(i)) => ("agent", i),
+                    Some(Actor::App(i)) => ("app", i),
                     Some(Actor::Local) => ("local", 0),
                     None => ("none", 0),
                 };

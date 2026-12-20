@@ -82,6 +82,10 @@ impl Writer {
         self.uv(s.len() as u64);
         self.buf.extend_from_slice(s.as_bytes());
     }
+    /// **`KT-870`** — nối byte thô (khung con có độ dài riêng, vd manifest app bridge).
+    pub fn extend(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+    }
     pub fn opt_str(&mut self, s: &Option<String>) {
         match s {
             None => self.u8(0),
@@ -185,6 +189,39 @@ impl<'a> Reader<'a> {
     }
     pub fn opt_uv(&mut self) -> Result<Option<u64>, DecodeError> {
         Ok(if self.bool()? { Some(self.uv()?) } else { None })
+    }
+
+    /// **`KT-870`** — chuỗi có trần riêng của người gọi (vd manifest app bridge): kiểm độ dài
+    /// **trước** khi cấp phát; vượt trần ⇒ `TooLong`.
+    pub fn str_bounded(&mut self, max: usize) -> Result<String, DecodeError> {
+        let n = self.uv()?;
+        if n > max as u64 {
+            return Err(DecodeError::TooLong);
+        }
+        let n = n as usize;
+        let end = self.pos.checked_add(n).ok_or(DecodeError::Overflow)?;
+        let bytes = self.buf.get(self.pos..end).ok_or(DecodeError::Truncated)?;
+        self.pos = end;
+        core::str::from_utf8(bytes)
+            .map(String::from)
+            .map_err(|_| DecodeError::BadUtf8)
+    }
+
+    /// **`KT-870`** — độ dài `Vec` có trần riêng (kiểm trước khi cấp phát).
+    pub fn vec_len_bounded(&mut self, max: usize) -> Result<usize, DecodeError> {
+        let n = self.uv()?;
+        if n > max as u64 {
+            return Err(DecodeError::TooLong);
+        }
+        Ok(n as usize)
+    }
+
+    /// **`KT-870`** — mượn `n` byte kế tiếp (khung con có trần riêng).
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
+        let end = self.pos.checked_add(n).ok_or(DecodeError::Overflow)?;
+        let bytes = self.buf.get(self.pos..end).ok_or(DecodeError::Truncated)?;
+        self.pos = end;
+        Ok(bytes)
     }
 }
 

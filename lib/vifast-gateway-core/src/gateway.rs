@@ -126,6 +126,8 @@ pub struct Gateway<B: AppBackend> {
     /// **`KT-865`** — token registry (chỉ hash; ephemeral theo boot). Mint/revoke chỉ Local;
     /// hết hạn được dọn trong [`Gateway::tick`] (`expire_tokens`).
     pub(crate) auth: AuthRegistry,
+    /// **`KT-870`** — registry app bridge (subtree/quota/lifecycle/event app; mặc định 1 app).
+    pub(crate) apps: crate::app::AppRegistry,
 }
 
 impl<B: AppBackend> Gateway<B> {
@@ -163,6 +165,7 @@ impl<B: AppBackend> Gateway<B> {
             last_resize: None,
             input: InputHub::default(),
             auth: AuthRegistry::new(),
+            apps: crate::app::AppRegistry::default(),
         }
     }
 
@@ -360,6 +363,9 @@ impl<B: AppBackend> Gateway<B> {
                 );
             }
         }
+        // **`KT-870`** — app quá 50 tick không heartbeat/patch ⇒ tự gỡ subtree; pending invoke
+        // của app còn sống quá 50 tick ⇒ Rejected + audit `app_action_timeout`.
+        self.expire_apps(&mut out);
         out
     }
 
@@ -550,6 +556,22 @@ impl<B: AppBackend> Gateway<B> {
         };
         if let Some(c) = self.clients.get_mut(&client) {
             c.last_heartbeat = self.now_tick;
+        }
+        // **`KT-870`** — `Actor::App` không phải client: chặn mọi Envelope (kể cả Attach/
+        // RequestWrite/Confirm/Invoke/SetValue) trước session/dedupe/lease/policy.
+        if matches!(actor, Actor::App(_)) {
+            let node = env.action.node();
+            self.reject(
+                client,
+                actor,
+                env.action_id,
+                node,
+                &summarize(&env.action),
+                RejectReason::Forbidden,
+                "app_forbidden",
+                &mut out,
+            );
+            return out;
         }
 
         // 0. **`KT-841b`** — `Action::Resize` (không mang NodeId): đường riêng để guest gọi
@@ -820,6 +842,19 @@ impl<B: AppBackend> Gateway<B> {
         if let Some(c) = self.clients.get_mut(&client) {
             c.last_heartbeat = self.now_tick;
         }
+        if matches!(actor, Actor::App(_)) {
+            let event = self.reject_event(
+                client,
+                actor,
+                action_id,
+                None,
+                "resize",
+                RejectReason::Forbidden,
+                "app_forbidden",
+            );
+            self.last_resize = Some((client, action_id, event.clone()));
+            return Some(event);
+        }
         let summary = "resize";
         let event = if !attached {
             self.reject_event(
@@ -1035,6 +1070,23 @@ impl<B: AppBackend> Gateway<B> {
                 out,
             );
             return;
+        }
+        // **`KT-870`** — `Invoke` trên node app: tạo pending + `AppEvent::Invoke` (chưa trả
+        // Ack/Rejected cho client tới khi app gửi `ActionDone`).
+        if let Action::Invoke { node, name, arg } = &env.action {
+            if self.intercept_app_invoke(
+                client,
+                actor,
+                env.action_id,
+                *node,
+                name,
+                arg,
+                summary,
+                confirmed_ticket,
+                out,
+            ) {
+                return;
+            }
         }
         match self.backend.handle(&env.action, actor, &mut self.tree) {
             Ok(_) => {

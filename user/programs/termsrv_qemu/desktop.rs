@@ -333,6 +333,8 @@ impl Desktop {
             Actor::Local => "local",
             Actor::Agent(_) => "agent",
             Actor::Remote(_) => "remote",
+            // **`KT-870`** — audit app bridge (marker `actor=app`).
+            Actor::App(_) => "app",
         }
     }
 
