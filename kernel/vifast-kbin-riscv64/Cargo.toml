@@ -114,6 +114,11 @@ product-desktop = ["product-general", "vifast-plat-riscv64/desktop"]
 # `app_fault.elf` (fault U-mode) để kiểm `fault_ep` báo đúng.
 app-rig = ["product-desktop"]
 app-rig-fault = ["app-rig"]
+# **`KT-872`** (`v0.1-17`) — app ngoài mẫu (`kt872_app.elf`, dùng SDK Elm + bridge thật) chạy
+# trong rig CNode riêng; `app-rig-kt872-fault` là biến thể fault sau Register+Patch (crash
+# isolation). Ảnh chỉ dựng cho harness `kt872-*.sh`; ảnh sản phẩm/khác 0 đổi byte.
+app-rig-kt872 = ["app-rig"]
+app-rig-kt872-fault = ["app-rig-kt872"]
 # **`KT-889`** — rig **đo engine ViFastKey** trong `termsrv_desktop.elf` (vendor `vfk-core` +
 # `vi-syllable` + `arrayvec`, probe `vfk_probe.rs`): chỉ ảnh build kèm `vfk-probe` bật (harness
 # ngoài T2 `test/boot/vfk-probe.sh`); `product-desktop` không bật ⇒ ELF/ảnh mặc định 0 byte đổi.

@@ -570,6 +570,9 @@ struct Desktop {
     proc_next_tick: u64,
     /// Đã gửi `PS_REQ_TERM` và đang chờ `PS_REPLY` trên [`PROC_REPLY_SLOT`].
     proc_pending: bool,
+    /// **`KT-872`** — transport app bridge thật (app process CNode riêng ↔ gateway `KT-870`)
+    /// qua 3 cap bridge ô 49/50/51 + `Frame` 4 KiB map tại `app_bridge::APP_BRIDGE_VA`.
+    app_bridge: app_bridge::AppBridge,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -623,6 +626,8 @@ fn open_tablet(
     })
 }
 
+#[cfg(desktop_gpu)]
+mod app_bridge;
 #[cfg(desktop_gpu)]
 mod app_selftest;
 #[cfg(desktop_gpu)]
@@ -777,6 +782,7 @@ fn rt_main() -> ! {
     // khi sink audit bền đã cài (trong `init`) ⇒ mọi bản ghi app_* đều `write+sync`.
     #[cfg(desktop_gpu)]
     if let Some(d) = desktop.as_mut() {
+        #[cfg(not(app_rig_kt872))]
         if app_selftest::bridge_present() {
             let _ = app_selftest::run(d);
         }

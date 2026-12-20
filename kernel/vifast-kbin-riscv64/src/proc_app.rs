@@ -43,9 +43,13 @@ use crate::proc_abi::{ep, SLOT_CSPACE, TCB_SLOT_SELF};
 use crate::proc_rt::Task;
 
 /// ELF app của rig: biến thể fault (`app-rig-fault`) hoặc app thường (`app-rig`).
-#[cfg(feature = "app-rig-fault")]
+#[cfg(feature = "app-rig-kt872-fault")]
+static APP_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kt872_fault.elf"));
+#[cfg(all(feature = "app-rig-kt872", not(feature = "app-rig-kt872-fault")))]
+static APP_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kt872_app.elf"));
+#[cfg(all(feature = "app-rig-fault", not(feature = "app-rig-kt872")))]
 static APP_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app_fault.elf"));
-#[cfg(not(feature = "app-rig-fault"))]
+#[cfg(all(not(feature = "app-rig-fault"), not(feature = "app-rig-kt872")))]
 static APP_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app_probe.elf"));
 
 /// Ô chương trình U-mode của app — **ô 11** (`[TK]`, bảng General 12 ô: 0..6 dịch vụ, 7..10
@@ -53,8 +57,10 @@ static APP_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app_probe.elf"
 pub const SLOT: usize = 11;
 /// Cỡ cnode riêng của app (cùng khuôn `termsrv`/`fsbridge`).
 const CNODE_SLOTS: usize = 64;
-/// Stack U-mode của app: 1 trang 4 KiB (app thử nghiệm nhỏ, không cấp phát).
-const STACK_PAGES: usize = 1;
+/// Stack U-mode của app: **6 trang 24 KiB** (`KT-872` — app mẫu dùng SDK Elm: `BTreeMap`/
+/// `Renderer`/codec `appbr` cần >1 trang; đo thực `app_probe` 1 trang tràn stack tại
+/// `0x400f_eef8`, đổi sang 24 KiB vẫn trong ngân sách trang loader, không cap mới).
+const STACK_PAGES: usize = 6;
 /// Ô `Frame` IPC buffer (loader map) trong cnode app.
 const IPC_FRAME_SLOT: usize = 49;
 /// Ô `Frame` 4 KiB dùng chung bridge.

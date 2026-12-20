@@ -95,6 +95,12 @@ impl ActorScope {
                 (Role::Button, String::from("reboot")),
                 (Role::Button, String::from("shutdown")),
                 (Role::Button, String::from("poweroff")),
+                // **`KT-872`** — app ngoài mẫu (`kt872_app.elf`) khai hai action **không phá
+                // huỷ** trong manifest (`go`, `sleep`); Agent/Web cần bấm được (DoD "Web/Agent
+                // bấm nút go → app xử lý → Patch"). Scope vẫn theo cặp `(Role, name)` toàn cục
+                // như mọi Button khác: chỉ đúng hai tên này được mở, tên lạ vẫn `Deny`.
+                (Role::Button, String::from("go")),
+                (Role::Button, String::from("sleep")),
             ],
             confirm_actions: default_destructive(),
             max_actions_per_window: 30,
@@ -633,6 +639,25 @@ mod tests {
         assert_eq!(
             p.evaluate(Actor::Agent(7), Role::ListItem, &invoke("delete")),
             Decision::NeedsConfirm
+        );
+    }
+
+    /// **`KT-872`** — Agent/Web bấm được nút app mẫu `go`/`sleep` (không phá huỷ, app khai
+    /// trong manifest); mọi tên Button khác ngoài scope vẫn `Deny` như trước.
+    #[test]
+    fn agent_bam_nut_app_mau_go_sleep_duoc_phep() {
+        let p = Policy::default();
+        for name in ["go", "sleep"] {
+            assert_eq!(
+                p.evaluate(Actor::Agent(7), Role::Button, &invoke(name)),
+                Decision::Allow,
+                "Agent phải bấm được nút app mẫu `{name}`"
+            );
+        }
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::Button, &invoke("quit")),
+            Decision::Deny,
+            "tên Button lạ vẫn ngoài scope Agent"
         );
     }
 

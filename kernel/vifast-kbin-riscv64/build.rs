@@ -24,6 +24,7 @@ use vifast_kbuild::identity;
 use vifast_kbuild::user::{self, Build, Link, Program, Rlib, Set};
 mod build_desktop;
 mod build_fsbridge;
+mod build_kt872;
 mod build_rng;
 
 /// Target của ảnh này (một chỗ duy nhất — trước KT-404 chuỗi này lặp 6 lần trong tệp).
@@ -297,6 +298,7 @@ fn main() {
         "TERM_SLOT_RED",
         "PRODUCT_DESKTOP",
         "VFK_PROBE",
+        "APP_RIG_KT872",
     ]);
 
     // Chỉ ảnh test/sản phẩm mới cần ELF user; ảnh tối giản (feature off) không sinh/không nhúng.
@@ -536,6 +538,9 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         compile::export_user_elf("spin.elf");
         compile::export_user_elf("app_probe.elf");
         compile::export_user_elf("app_fault.elf");
+        // **`KT-872`** — app ngoài mẫu (rlib Elm + runtime 64 KiB bump + 2 ELF) tách ở
+        // `build_kt872.rs` để giữ R1; gọi sau các chương trình cũ (rlib ghi đè cùng tên tệp).
+        build_kt872::build_if_kt872(dir, &init_ld, &programs_dir);
     }
     // **`KT-419e`** (`D2-273` PA (a)) — ảnh `ktest-irq`: **một** chương trình U-mode
     // `irq_mmio.elf` nhận Device `Untyped` phủ `UART0` từ rig kernel, tự `Retype(Frame, 12)` +
