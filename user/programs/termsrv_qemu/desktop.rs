@@ -635,13 +635,16 @@ impl Desktop {
         // **`KT-880`** — status bar hiển thị mode/preedit IME Terminal (Editor hiển thị preedit
         // ngay trong buffer; preedit không bao giờ vào cây/`seq`/audit).
         let ime_field = self.ime_field_kind();
+        #[cfg(not(app_rig_kt872))]
         let ime_preedit = if self.gw.editor_open() {
             ""
         } else {
             self.ime.service.preedit()
         };
+        #[cfg(app_rig_kt872)]
+        let ime_preedit = "";
         let ime_view = ImeView {
-            mode: self.ime.service.mode(),
+            mode: self.ime_mode_view(),
             field_kind: ime_field,
             preedit: ime_preedit,
         };

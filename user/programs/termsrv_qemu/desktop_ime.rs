@@ -10,14 +10,24 @@
 //! * Huỷ preedit (không commit) khi mất field/đổi cửa sổ/đóng Editor/tắt toggle/Ctrl/Alt/Esc/Tab.
 //! * Log chỉ số (`len`/`heap`), **không** nội dung phím/preedit; preedit Terminal hiển thị ở
 //!   status bar, preedit Editor nằm trong buffer (được thay bằng replace rồi commit/khôi phục).
+// **`KT-872`** — ảnh rig `app-rig-kt872*` (app mẫu + bridge) chạy với heap `termsrv` 64 KiB
+// sát trần: `ImeState` inline (~160 B) làm lệch free-list khiến lần relaunch thứ 2 không còn
+// khối 2304 B liền (đo trên merge KT-880+KT-872: alloc fail used=43088/65536). Ảnh rig đó
+// dùng stub ZST (Desktop giữ nguyên kích thước như nhánh KT-872) và không có IME; ảnh sản phẩm,
+// `app-rig` và harness `kt880-ime.sh` vẫn dùng IME thật. Nợ: đo/giảm heap để ảnh gộp có cả hai.
 use super::*;
 
+#[cfg(not(app_rig_kt872))]
 use alloc::string::String;
 
-use vifast_ui_proto::{FieldKind, ImeMode, KeyCode, KeyPhase};
+use vifast_ui_proto::{FieldKind, ImeMode};
+#[cfg(not(app_rig_kt872))]
+use vifast_ui_proto::{KeyCode, KeyPhase};
+#[cfg(not(app_rig_kt872))]
 use vifast_uigw_guest::ime::{ImeService, ViFastKeyEngine};
 
 /// Trạng thái IME native thường trú của `Desktop`.
+#[cfg(not(app_rig_kt872))]
 pub(super) struct ImeState {
     /// Service compose (engine ViFastKey vendored qua port `ImeEngine` của gateway-core).
     pub(super) service: ImeService<ViFastKeyEngine>,
@@ -27,6 +37,7 @@ pub(super) struct ImeState {
     pub(super) logged_preedit_len: usize,
 }
 
+#[cfg(not(app_rig_kt872))]
 impl ImeState {
     pub(super) fn new() -> Self {
         Self {
@@ -65,7 +76,18 @@ fn preedit_diff(old: &str, new: &str) -> (usize, usize) {
     }
 }
 
+#[cfg(not(app_rig_kt872))]
 impl Desktop {
+    /// Mode hiển thị ở status bar (view; stub `app-rig-kt872` trả `Off`).
+    pub(super) fn ime_mode_view(&self) -> ImeMode {
+        self.ime.service.mode()
+    }
+
+    /// Preedit hiển thị (rỗng khi không compose; stub trả rỗng).
+    pub(super) fn ime_preedit_view(&self) -> &str {
+        self.ime.service.preedit()
+    }
+
     /// Field kind hiện tại cho IME (modal Confirm ⇒ `None`; Editor mở ⇒ `Editor`; focus cửa sổ
     /// 0 ⇒ `Terminal`; còn lại ⇒ `None`).
     pub(super) fn ime_field_kind(&self) -> FieldKind {
@@ -220,6 +242,43 @@ impl Desktop {
         if !decision.pass {
             return true;
         }
+        false
+    }
+}
+
+// ---- stub cho ảnh `app-rig-kt872*` (ZST, 0 hành vi IME; xem ghi chú đầu tệp) ----
+#[cfg(app_rig_kt872)]
+pub(super) struct ImeState;
+
+#[cfg(app_rig_kt872)]
+impl ImeState {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+#[cfg(app_rig_kt872)]
+impl Desktop {
+    pub(super) fn ime_field_kind(&self) -> FieldKind {
+        FieldKind::None
+    }
+
+    pub(super) fn ime_mode_view(&self) -> ImeMode {
+        ImeMode::Off
+    }
+
+    pub(super) fn ime_preedit_view(&self) -> &'static str {
+        ""
+    }
+
+    pub(super) fn ime_cancel(&mut self) {}
+
+    pub(super) fn ime_handle_event(
+        &mut self,
+        _event: vifast_virtio::input::InputEvent,
+        _srv: &mut TermSrv,
+        _input_bytes: &mut u64,
+    ) -> bool {
         false
     }
 }
