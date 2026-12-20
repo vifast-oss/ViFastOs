@@ -510,6 +510,10 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             ("vifast_pcidrv", pcidrv.as_path()),
         ];
         let exec_sets: [&[(&str, &Path)]; 3] = [&shim, &rt_set, &probe_set];
+        // **`KT-886`** (`DM-20`) — `app_probe.elf` (ca đỏ-trước `spawn` lộ cap + app của rig
+        // `app-rig`) và `app_fault.elf` (biến thể `--cfg app_fault_mode`, ảnh `app-rig-fault`).
+        // Hai ELF **không** tự vào ảnh nào: chỉ `proc_app.rs` (feature `app-rig*`) nhúng.
+        let app_fault_args = ["--cfg", "app_fault_mode", "--check-cfg=cfg(app_fault_mode)"];
         let execs = [
             Program::new("hello.rs", "hello.elf", 0),
             Program::new("u1a.rs", "u1a.elf", 1).with(&rt_alloc),
@@ -517,6 +521,8 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             Program::new("pci_probe.rs", "pci_probe.elf", 2).with(&rt_alloc),
             // **`KT-826`** (`DM-13`) — `/spin.elf`: con sống vô hạn cho `spawn.sh` (`ps`/`kill`).
             Program::new("spin.rs", "spin.elf", 0),
+            Program::new("app_probe.rs", "app_probe.elf", 0),
+            Program::new("app_probe.rs", "app_fault.elf", 0).with(&app_fault_args),
         ];
         user::build(&spec(dir, &init_ld, &programs_dir, &exec_sets, &execs, &[]));
         // Runner host seed đĩa FS bằng `vifast-fsutil` — xuất ELF ra đường dẫn **xác định** dưới
@@ -524,6 +530,8 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         compile::export_user_elf("hello.elf");
         compile::export_user_elf("u1a.elf");
         compile::export_user_elf("spin.elf");
+        compile::export_user_elf("app_probe.elf");
+        compile::export_user_elf("app_fault.elf");
     }
     // **`KT-419e`** (`D2-273` PA (a)) — ảnh `ktest-irq`: **một** chương trình U-mode
     // `irq_mmio.elf` nhận Device `Untyped` phủ `UART0` từ rig kernel, tự `Retype(Frame, 12)` +
