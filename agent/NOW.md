@@ -43,6 +43,8 @@
   2983 s); `check` PASS. Journal:
   [`kt894-tlb-drain-20261221.md`](JOURNAL/kt894-tlb-drain-20261221.md) + log
   [`JOURNAL/kt894-tlb-drain-20261221/`](JOURNAL/kt894-tlb-drain-20261221/).
+  Nightly `--soak` hậu KT-894: **7/7** `@44e5f76c6` (164/372/501/503/9/6/10 s; inputs
+  `6031af112109cc4a`), evidence `JOURNAL/nightly/nightly-20261221-084555-44e5f76c6/`.
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa
@@ -58,8 +60,8 @@
   tên state; freelist KT-862; ảnh gộp IME + app
   chưa vừa heap 64 KiB; chưa có harness QEMU `kt873-*`; Password/URL/Number chưa có ô native; Web
   chưa `Surrounding`; serial log chứa token Local plaintext một lần cần bảo vệ/xoá.
-- **Bước kế tiếp (hậu phát hành)**: soak hậu `KT-894`; rà nợ `docs/guides/limits.md` §5; trả
-  `DEBT-1` (tên state Processes) và cân nhắc `DEBT-14` (`procsrv wait` mã cũ khi pid tái dùng);
+- **Bước kế tiếp (hậu phát hành)**: rà nợ `docs/guides/limits.md` §5; trả `DEBT-1` (tên state
+  Processes) và cân nhắc `DEBT-14` (`procsrv wait` mã cũ khi pid tái dùng);
   chưa soi đường drain IPI các nền khác; nếu mở guest ViScript phải có Demand Ticket riêng +
   no_std/WASI + số heap/trang + allowlist (xem báo cáo KT-876).
 

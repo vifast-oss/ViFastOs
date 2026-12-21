@@ -111,7 +111,8 @@ và lúc `handle_kinds` công bố `ACKED`, trap vào `with_machine` chờ BKL m
 bằng `IrqGuard` giữ `SIE = 0` suốt cửa sổ drain (không đổi thứ tự ack/không nới deadline); thêm
 hook ktest đỏ-trước TAP 65 (`ktest` 70/71 → 71/71, 9/9 ảnh); T2 pass1 **118/118** `@f8f2c9792`
 (product-smp 56/56 `timeouts=0`, spawn 93/93; inputs `6031af112109cc4a`), nightly --core **3/3**,
-check PASS — log [`kt894-tlb-drain-20261221/`](../../agent/JOURNAL/kt894-tlb-drain-20261221/) và
+nightly --soak **7/7** `@44e5f76c6` (164/372/501/503/9/6/10 s), check PASS — log
+[`kt894-tlb-drain-20261221/`](../../agent/JOURNAL/kt894-tlb-drain-20261221/) và
 [`kt894-tlb-drain-20261221.md`](../../agent/JOURNAL/kt894-tlb-drain-20261221.md).
 
 1. Ảnh gộp IME + app chưa vừa heap termsrv 64 KiB (stub IME ZST/self-test ở `app-rig-kt872*`;
