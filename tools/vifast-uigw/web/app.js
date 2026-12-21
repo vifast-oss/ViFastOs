@@ -34,7 +34,12 @@
   // **KT-880b** — ô TextField trong cây do **IME guest** compose, trình duyệt KHÔNG compose:
   // keydown thô → `Action::Input(RawKey)` → event Preedit/PreeditClear/Commit/Replace/PassThrough
   // → ghi giá trị node qua `SetValue`. Chrome ngoài cây (`#token`, `#term-in`, form…) không đổi.
-  let fieldFocus = { node: null, session: 0, mode: 0, preedit: '', restoring: false, rendering: false };
+  // **KT-903** — `caret` là vị trí con trỏ (UTF-16 code unit, giống `selectionStart`) trong giá trị
+  // TextField đang focus; `null` ⇒ cuối chuỗi (tương thích hành vi cũ). Không gửi `Surrounding`:
+  // gateway/engine vẫn không biết con trỏ giữa chuỗi, nhưng Web chèn/xoá đúng tại con trỏ.
+  let fieldFocus = {
+    node: null, session: 0, mode: 0, preedit: '', restoring: false, rendering: false, caret: null,
+  };
   const fieldDraft = new Map(); // nodeId → giá trị đã ghi lạc quan (chờ Upsert)
   // **KT-901** — action_id SetValue lạc quan gần nhất của từng TextField: Rejected chỉ bỏ draft
   // khi đúng action_id này (Rejected của action khác không được xoá bản nháp đang gõ).
@@ -522,12 +527,66 @@
     return n ? valueText(n.value) : '';
   }
 
+  // **KT-903** — con trỏ theo code point để không tách đôi surrogate; giá trị lưu là UTF-16.
+  function clampFieldCaret(value, pos) {
+    if (typeof pos !== 'number' || !Number.isFinite(pos)) return value.length;
+    return Math.max(0, Math.min(value.length, Math.floor(pos)));
+  }
+
+  function fieldCaretAt(nodeId) {
+    const value = fieldValueOf(nodeId);
+    if (fieldFocus.node !== nodeId || fieldFocus.caret === null) return value.length;
+    return clampFieldCaret(value, fieldFocus.caret);
+  }
+
+  function caretStepLeft(value, pos) {
+    if (pos <= 0) return 0;
+    const lo = value.charCodeAt(pos - 1);
+    if (lo >= 0xdc00 && lo <= 0xdfff && pos >= 2) {
+      const hi = value.charCodeAt(pos - 2);
+      if (hi >= 0xd800 && hi <= 0xdbff) return pos - 2;
+    }
+    return pos - 1;
+  }
+
+  function caretStepRight(value, pos) {
+    if (pos >= value.length) return value.length;
+    const hi = value.charCodeAt(pos);
+    if (hi >= 0xd800 && hi <= 0xdbff && pos + 1 < value.length) {
+      const lo = value.charCodeAt(pos + 1);
+      if (lo >= 0xdc00 && lo <= 0xdfff) return pos + 2;
+    }
+    return pos + 1;
+  }
+
+  function setInputCaret(input, pos) {
+    if (!input) return;
+    if (typeof input.setSelectionRange === 'function') {
+      try { input.setSelectionRange(pos, pos); return; } catch (err) { /* trình duyệt cũ/readOnly */ }
+    }
+    input.selectionStart = pos;
+    input.selectionEnd = pos;
+  }
+
+  function syncCaretFromInput(input, nodeId) {
+    if (!input || fieldFocus.node !== nodeId) return;
+    if (typeof input.selectionStart === 'number') {
+      fieldFocus.caret = clampFieldCaret(fieldValueOf(nodeId), input.selectionStart);
+    }
+  }
+
   function syncFieldDisplay() {
     if (fieldFocus.node === null) return;
     const pre = document.getElementById(`ui-preedit-${fieldFocus.node}`);
     if (pre) pre.textContent = fieldFocus.preedit;
     const input = document.getElementById(`ui-field-${fieldFocus.node}`);
-    if (input) input.value = fieldValueOf(fieldFocus.node);
+    if (input) {
+      const value = fieldValueOf(fieldFocus.node);
+      input.value = value;
+      const pos = clampFieldCaret(value, fieldFocus.caret);
+      fieldFocus.caret = pos;
+      setInputCaret(input, pos);
+    }
   }
 
   function restoreFieldFocus() {
@@ -558,9 +617,15 @@
   function applyFieldText(node, text) {
     if (!text) return;
     const cur = fieldValueOf(node);
+    const caret = fieldCaretAt(node);
     let next = cur;
+    let nextCaret = caret;
     if (text === '\u0008') {
-      next = Array.from(cur).slice(0, -1).join('');
+      if (caret > 0) {
+        const before = caretStepLeft(cur, caret);
+        next = cur.slice(0, before) + cur.slice(caret);
+        nextCaret = before;
+      }
     } else {
       let clean = '';
       for (const ch of Array.from(text)) {
@@ -568,9 +633,11 @@
         if (c >= 0x20 && c !== 0x7f) clean += ch;
       }
       if (!clean) return;
-      next = cur + clean;
+      next = cur.slice(0, caret) + clean + cur.slice(caret);
+      nextCaret = caret + clean.length;
     }
     if (next === cur) return;
+    if (fieldFocus.node === node) fieldFocus.caret = nextCaret;
     fieldDraft.set(node, next);
     syncFieldDisplay();
     const aid = invokeAction(
@@ -622,8 +689,11 @@
       const cur = fieldValueOf(inp.node);
       const chars = Array.from(cur);
       if (inp.start <= inp.end && inp.end <= chars.length) {
-        const next = chars.slice(0, inp.start).join('') + (inp.text || '') + chars.slice(inp.end).join('');
+        const prefix = chars.slice(0, inp.start).join('');
+        const middle = inp.text || '';
+        const next = prefix + middle + chars.slice(inp.end).join('');
         if (next !== cur) {
+          if (fieldFocus.node === inp.node) fieldFocus.caret = (prefix + middle).length;
           fieldDraft.set(inp.node, next);
           syncFieldDisplay();
           const aid = invokeAction(
@@ -675,11 +745,13 @@
     input.oninput = () => { input.value = fieldValueOf(node.id); };
     // Tương thích harness KT-883 (lập trình): người dùng gõ vào ô readOnly không sinh change.
     input.onchange = () => { setNodeValue(node, { kind: 'Text', value: input.value }); };
+    // **KT-903** — click chuột vào ô readOnly đặt con trỏ theo `selectionStart` của browser.
+    input.onclick = () => syncCaretFromInput(input, node.id);
     input.onfocus = () => {
       if (fieldFocus.restoring && fieldFocus.node === node.id) return;
       fieldFocus = {
         node: node.id, session: 0, mode: fieldFocus.mode, preedit: '',
-        restoring: false, rendering: fieldFocus.rendering,
+        restoring: false, rendering: fieldFocus.rendering, caret: fieldValueOf(node.id).length,
       };
       fieldPendingKeys = [];
       send({ kind: 'Focus', node: node.id }, null);
@@ -691,7 +763,7 @@
         send({ kind: 'Input', input: { kind: 'Blur' } });
         fieldFocus = {
           node: null, session: 0, mode: fieldFocus.mode, preedit: '',
-          restoring: false, rendering: false,
+          restoring: false, rendering: false, caret: null,
         };
         fieldPendingKeys = [];
         syncFieldDisplay();
@@ -711,6 +783,20 @@
       if (key === undefined) return;
       // Mọi phím trong ô cây do guest xử lý — không để browser tự chèn/soạn.
       if (ev.preventDefault) ev.preventDefault();
+      // **KT-903** — điều hướng con trỏ cục bộ (browser không tự làm vì đã preventDefault):
+      // Left/Right/Home/End đổi `caret`; vẫn gửi RawKey để guest chốt preedit như cũ.
+      if (fieldFocus.node === node.id) {
+        const cur = fieldValueOf(node.id);
+        let pos = null;
+        if (ev.code === 'ArrowLeft') pos = caretStepLeft(cur, fieldCaretAt(node.id));
+        else if (ev.code === 'ArrowRight') pos = caretStepRight(cur, fieldCaretAt(node.id));
+        else if (ev.code === 'Home') pos = 0;
+        else if (ev.code === 'End') pos = cur.length;
+        if (pos !== null) {
+          fieldFocus.caret = pos;
+          setInputCaret(input, pos);
+        }
+      }
       sendFieldRawKey(node.id, key, fieldModifiers(ev), ev.repeat ? 1 : 0);
     };
     input.onkeyup = (e) => {

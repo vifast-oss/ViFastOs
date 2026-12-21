@@ -37,8 +37,8 @@ fn web_app_harness_node() {
         "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("webapp-ok A B C D E F G H I J K L M N O P"),
-        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P, thấy: {stdout}"
+        stdout.contains("webapp-ok A B C D E F G H I J K L M N O P Q"),
+        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P/Q, thấy: {stdout}"
     );
 }
 
