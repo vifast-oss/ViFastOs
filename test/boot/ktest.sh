@@ -635,6 +635,7 @@ __EVID24__
 ^# mem: deny wrong=2 rights=3 invalid=1 used=0 allocs=7 atomic=1 obj=1 rights_err=[-0-9]+$
 ^# lock: mcs acquired=[0-9]+ contended=[0-9]+ denied=1 overlap=0 in_cs=0 ok=1$
 ^# lock: irq deferred=1 delivered=1 before=[0-9]+ during=[0-9]+ after=[0-9]+ if_before=1 if_inside=0 overlap=0 ok=1$
+^# drain: hits=[1-9][0-9]* irq_enabled=0 restored=1 ok=1$
 ^OpenSBI v[0-9]+\.[0-9]+\.[0-9]+$
 ^Platform HART Count *: *__SMP__$
 EOF

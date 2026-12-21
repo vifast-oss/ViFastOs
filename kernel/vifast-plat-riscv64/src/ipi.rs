@@ -282,10 +282,18 @@ fn drain_tier2_current() -> usize {
 /// (không BKL); đây là đường dùng chung của [`on_ipi_interrupt`] (trap thật) và [`drain_current`]
 /// (vòng chờ), nên cả hai đường đều có `Tier2` drain mà `lib.rs` **0 dòng đổi**.
 fn drain_hart_current() -> KindSet {
+    // **`KT-894`** — giữ `SIE = 0` suốt cửa sổ "tiêu hộp thư → xử lý/ack `TlbFlush`". Nếu ngắt
+    // timer S-mode chen vào giữa hai bước (lúc `drain_current` chạy từ vòng idle với `SIE = 1`),
+    // trap timer gọi `with_machine` và chờ BKL — trong khi hart shooter đang giữ BKL và chờ đúng
+    // ack của hart này tới hết deadline ⇒ một `TlbFlush` timeout oan (`product-smp` T-INFRA).
+    // Guard khôi phục đúng `SIE` cũ (trap handler vốn `SIE = 0`; vòng idle `SIE = 1`).
+    let _irq = crate::irq_lock::IrqGuard::new();
     let hart = current_hart();
     clear_ipi_current();
     let kinds = IPI_MAILBOXES.get(hart).drain();
     IPI_STATS.get(hart).record_drain(kinds);
+    #[cfg(feature = "ktest")]
+    run_drain_test_hook();
     // **`KT-454`** — tầng 2 dưới khoá per-hart; closure chỉ nhận `&mut PerHartLocal` nên không có
     // đường lấy BKL bên trong (và `with_machine` panic có chẩn đoán nếu ai cố lấy ngược chiều).
     let _ = drain_tier2_current();
@@ -328,6 +336,29 @@ fn run_ipi_test_hook() {
         // SAFETY: giá trị duy nhất được ghi vào static này là con trỏ hàm từ
         // `set_ipi_test_hook`; địa chỉ hàm nằm trong `.text` của ảnh nên sống suốt thời gian boot.
         // `fn()` là con trỏ hàm không bắt ngữ cảnh, truyền qua `usize` (cùng kiến trúc 64-bit).
+        let f: fn() = unsafe { core::mem::transmute::<usize, fn()>(p) };
+        f();
+    }
+}
+
+/// **Chỉ ảnh test** — hook gọi ngay sau khi đã tiêu hộp thư IPI cấp 1 và **trước** khi xử lý
+/// `TlbFlush` (bằng chứng cho cửa sổ "đã tiêu kind, chưa công bố ack" của KT-894).
+#[cfg(feature = "ktest")]
+static DRAIN_TEST_HOOK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Cài callback chạy trong [`drain_hart_current`] (ảnh `ktest`; xem [`DRAIN_TEST_HOOK`]).
+/// Callback chỉ là con trỏ hàm không bắt ngữ cảnh, giống [`set_ipi_test_hook`].
+#[cfg(feature = "ktest")]
+pub fn set_drain_test_hook(f: fn()) {
+    DRAIN_TEST_HOOK.store(f as usize, core::sync::atomic::Ordering::Release);
+}
+
+#[cfg(feature = "ktest")]
+fn run_drain_test_hook() {
+    let p = DRAIN_TEST_HOOK.load(core::sync::atomic::Ordering::Acquire);
+    if p != 0 {
+        // SAFETY: con trỏ do `set_drain_test_hook` cài từ `.text` của ảnh test, sống suốt boot;
+        // cùng khuôn `run_ipi_test_hook` (D2-08: chỉ ảnh test có nhánh này).
         let f: fn() = unsafe { core::mem::transmute::<usize, fn()>(p) };
         f();
     }
