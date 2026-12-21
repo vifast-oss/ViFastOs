@@ -998,6 +998,15 @@ impl HostedServer {
             .unwrap_or(0)
     }
 
+    /// **`KT-898`** — số client đã attach xong (đọc từ gateway); test `agent_follow` dùng để
+    /// đồng bộ thay cho `sleep(500 ms)` cố định.
+    pub fn attached_clients(&self) -> usize {
+        self.hub
+            .lock()
+            .map(|h| h.gw.attached_clients())
+            .unwrap_or(0)
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }

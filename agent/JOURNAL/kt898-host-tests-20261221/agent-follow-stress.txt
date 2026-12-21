@@ -1,0 +1,3 @@
+KT-898 agent_follow concurrent stress: binary=/Users/mps/dvchd/wt-kt898-host-tests/target/debug/build/vifast-uigw/deb295f5ab040784/out/agent_follow-deb295f5ab040784
+runs=18 fails=0
+ok_logs=18

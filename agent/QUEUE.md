@@ -11,8 +11,8 @@ Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-k
 stack boot/DM-21b→DM-21, §4.6 trả lời KT-869, §6.4 bản đồ harness/cổng). **41 task v0.1** (`KT-855..KT-892`,
 gồm `KT-865b/866b/880b`): **41 DONE** (KT-855..KT-892, thêm KT-873, KT-874, KT-875, KT-876, KT-880b),
 **0 READY, 0 REVIEW, 0 BLOCKED**;
-`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **139 hàng — 138 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
-(sau `KT-897` hậu v0.1.0).
+`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **140 hàng — 139 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
+(sau `KT-898` hậu v0.1.0).
 
 **Hậu v0.1.0 — `KT-893` DONE (2026-12-21):** sửa flake `spawn caps` 203/202: thêm `spawn_caps=`
 phạm vi spawn (cap `slot=None` hoặc trong CNode gốc) vào evidence pool/reap, harness so
@@ -66,6 +66,16 @@ ELF **124/160**, 406.024 B, sha `8822bb18ec489426`), `kt884` **15/15**, `kt872` 
 [`kt897-heap-oom-20261221.md`](JOURNAL/kt897-heap-oom-20261221.md) + log
 [`kt897-heap-oom-20261221/`](JOURNAL/kt897-heap-oom-20261221/). `DEBT-11` vẫn mở (heap cap 64 KiB
 và `freelist` tổng quát chưa sửa).
+
+**Hậu v0.1.0 — `KT-898` DONE (2026-12-21):** xử lý T-INFRA `L0 test` `agent_follow` (T1 pass1
+trên `586b28da6`): test cũ `sleep(500 ms)` rồi ingest Snapshot nên dưới tải agent attach trễ ⇒
+`attach` nuốt Snapshot, `--follow` không in gì. Thêm accessor đọc `Gateway::attached_clients`/
+`HostedServer::attached_clients`, test chờ `Attach` thật (poll 10 ms, tối đa 5 s) rồi mới ingest;
+giữ nguyên mọi assertion. Dọn lint test cũ `uigw/tests/kt866b_audit_head.rs:195`
+(`assert!(…)`), T0 **PASS** `3 crate`, tools tests xanh (`agent_follow` 1/1), stress 18 lượt
+song song `fails=0`; 0 đổi hành vi/harness/ABI/`spec`/kernel. Journal:
+[`kt898-host-tests-20261221.md`](JOURNAL/kt898-host-tests-20261221.md) + log
+[`kt898-host-tests-20261221/`](JOURNAL/kt898-host-tests-20261221/).
 
 **Cổng cuối v0.1.0** (cùng inputs `bc6049c82e72db3b`, dirty=0; log gốc
 [`kt880b-873-merge-20261221/`](JOURNAL/kt880b-873-merge-20261221/)): T2 `gate --fast` **118/118**
@@ -188,6 +198,7 @@ không thêm bước T2 nếu chưa duyệt; đợt cập nhật này **0 code/`
 | KT-895 | **P1** Trả `DEBT-1`: Processes hiển thị tên state đọc được (`format_proc_label` dùng `proc_state_name`), cập nhật test host + regex harness KT-861/872/884; đo ELF | KT-884 | 2 h | DONE | **DONE 2026-12-21**: `proc_panel.rs` nhãn tên (bí danh `format_proc_label_named`); host đỏ-trước `40 passed; 3 failed` → xanh lib **43** + integration **34**; `kt884` **15/15** (ELF **124/160**, heap 32136/65536), `kt872` normal **35/35** + fault **31/31** (`state=Ready`/`Inactive`); `kt861` process checks xanh nhưng check12 `static-host-off-ws-alive` đỏ — tái hiện trên base `157dc9112` (không do KT-895), đã trả ở `KT-896`; 0 đổi ABI/`spec`/kernel; journal `kt895-process-states-20261221.md` |
 | KT-896 | **P1** Đóng `DEBT-16`: `invoke open` trên Files đã mở phải phát `Upsert` (check12 KT-861); không sửa kỳ vọng harness | KT-895 | 2 h | DONE | **DONE 2026-12-21**: `DesktopElm::notify_file_open` + so version trong `open_node`; host test đỏ-trước `seq 18 -> 18`, xanh **44 lib + 34 integration**; `kt861` **17/17** (check12, ELF 124/160, heap 36088/65536), `kt884` 15/15, `kt872` 35/35 + 31/31; 0 ABI/`spec`/kernel; journal `kt896-open-upsert-20261221.md` |
 | KT-897 | **P0** Tái hiện/đóng lỗi heap termsrv: `kt861` 4/5 đỏ `alloc fail size=1560` ngay sau `confirm=pending`; sửa đỉnh heap tạm của refresh Processes mà không nới ngưỡng/heap/freelist | KT-896 | 2 h | DONE | **DONE 2026-12-21**: fast-path `DesktopElm::set_processes_in_place` + `refresh_processes` (thêm/gỡ vẫn qua Elm); đỏ-trước 5 lượt `kt861` 4 đỏ OOM → xanh **14/14 lượt** `kt861` 17/17 (clean heap 36032/65536, ELF 124/160, 406.024 B, sha 8822bb18ec489426), host **44+34**, `kt884` **15/15**, `kt872` **35/35+31/31**; 0 sửa harness/kỳ vọng, 0 ABI/`spec`/kernel; `DEBT-11` vẫn mở; journal `kt897-heap-oom-20261221.md` |
+| KT-898 | **P1** Ổn định host test T1/L0: `agent_follow` hết race `sleep(500 ms)` bằng chờ `Attach` thật; dọn lint test `uigw` để T0 xanh | KT-897 | 1 h | DONE | **DONE 2026-12-21**: `Gateway::attached_clients` + `HostedServer::attached_clients`, `agent_follow` poll `Attach` trước ingest Snapshot (giữ nguyên assertion); lint `assert_eq!(…, true)` → `assert!(…)`; T0 **PASS** `3 crate`; tools tests xanh (`agent_follow` 1/1), stress 18 lượt song song `fails=0`; 0 đổi hành vi/harness/ABI/`spec`/kernel; journal `kt898-host-tests-20261221.md` |
 
 ## Chặng U5 — Mạng OS tự chủ (`D2-379`: `KT-841b`, `KT-844a`, `KT-844b`, `KT-845`, `KT-846a`, `KT-846b`)
 

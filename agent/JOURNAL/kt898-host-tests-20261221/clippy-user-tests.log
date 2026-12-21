@@ -1,0 +1,11 @@
+    Checking vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-ui-proto)
+    Checking vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-idl)
+    Checking arrayvec v0.7.8 (/Users/mps/dvchd/wt-kt898-host-tests/vendor/arrayvec)
+    Checking vi-syllable v0.1.3 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifastkey/vi-syllable)
+    Checking vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-net)
+    Checking vfk-core v0.1.3 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifastkey/vfk-core)
+    Checking vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/user/termsrv)
+    Checking vifast-ui-elm v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-ui-elm)
+    Checking vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-gateway-core)
+    Checking vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/user/uigw)
+    Finished `dev` profile [optimized] target(s) in 2.41s

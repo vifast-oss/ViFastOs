@@ -5,12 +5,12 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-21 20:35 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-897` DONE)
+## Trạng thái (2026-12-21 20:50 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-898` DONE)
 
 - **M0–M4 ĐẠT; tag annotated `v0.1.0`**; **M5 báo cáo `KT-876` DONE** — ViScript **host-only Go /
   guest No-Go** (0 code sản phẩm; `agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`). **41 task v0.1**
   (`KT-855..KT-892`, gồm `865b/866b/880b`): **41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ
-  **139 hàng — 138 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897` hậu v0.1.0 DONE). Luôn
+  **140 hàng — 139 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897`/`KT-898` hậu v0.1.0 DONE). Luôn
   đọc `QUEUE.md`.
 - **Cycle5 DONE**: `KT-873` Files/Processes/Editor/Notes trên SDK; `KT-880b` TextField native +
   Web boundary; sửa hồi quy `b9b7d5d9b`/`3c0d20989`/`028cc157e`/`83a08e1f9` (Files ListItem con trực
@@ -72,6 +72,13 @@
   Trên main sau merge: `check` PASS `189.425 ms`; T1 pass1 đỏ 1 bước `L0 test`
   `agent_follow` (T-INFRA timing; chạy riêng PASS), pass2 **PASS** `registered=119 ran=79
   skipped=40 failed=0` wall `633.288 ms` — log trong evidence KT-897.
+- **Hậu v0.1.0 — `KT-898` DONE (2026-12-21)**: xử lý gốc T-INFRA `agent_follow` (T1 pass1):
+  thay `sleep(500 ms)` bằng chờ `Gateway::attached_clients`/`HostedServer::attached_clients`
+  (poll 10 ms, tối đa 5 s) rồi mới ingest Snapshot; giữ nguyên mọi assertion. Dọn lint test cũ
+  `uigw/tests/kt866b_audit_head.rs:195` (`assert!(…)`); T0 **PASS** `3 crate`; tools tests xanh
+  (`agent_follow` 1/1, 5.39 s); stress 18 lượt song song `fails=0`; 0 đổi hành vi/harness/ABI/
+  `spec`/kernel. Journal: [`kt898-host-tests-20261221.md`](JOURNAL/kt898-host-tests-20261221.md) +
+  log [`JOURNAL/kt898-host-tests-20261221/`](JOURNAL/kt898-host-tests-20261221/).
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa

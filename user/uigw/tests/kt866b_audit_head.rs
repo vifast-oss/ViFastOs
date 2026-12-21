@@ -192,7 +192,7 @@ fn torn_tail_luc_mo_dung_valid_end_cho_head_va_append_sau_torn_noi_chuoi_dung() 
     let e3 = entry(3, "c");
     let (n3, h3) = expected_hash(3, &e3, &h2);
     let mut store = FssrvAuditStore::open(MemFs::new(state.clone())).expect("reopen");
-    assert_eq!(store.recovery().torn_tail, true);
+    assert!(store.recovery().torn_tail);
     assert_eq!(store.offset(), file_len);
     assert_eq!(
         store.durable_len(),

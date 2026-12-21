@@ -4,7 +4,7 @@
 
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vifast_uigw::bridge::{ps_event, PsEntry};
 use vifast_uigw::server::HostedServer;
@@ -20,8 +20,17 @@ fn agent_follow_prints_snapshot_event() {
         .spawn()
         .expect("chạy agent --follow");
 
-    // Chờ agent attach xong rồi bơm một Snapshot từ "console guest".
-    thread::sleep(Duration::from_millis(500));
+    // **KT-898** — chờ agent `Attach` xong (đọc từ gateway) thay vì `sleep` cố định: dưới tải
+    // L0 500 ms không đủ, agent attach sau khi Snapshot đã bơm ⇒ `attach` nuốt Snapshot và
+    // `--follow` không in gì (T-INFRA T1 pass1 2026-12-21).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while srv.attached_clients() == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "agent chưa attach trong 5 s — không thể bơm Snapshot"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
     srv.ingest_events(vec![ps_event(
         &[PsEntry {
             pid: 1,
