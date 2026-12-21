@@ -20,6 +20,12 @@
 //!    **không** tắt ngắt, handler chạy ngay trong vùng găng ⇒ `during > before`, `inside_if = 1`
 //!    ⇒ TAP ĐỎ (đột biến `mut-no-irq`).
 //!
+//! 3. **Drain IPI không bị ngắt chen** (`# drain: …`, KT-894): bật `sstatus.SIE = 1`, gọi
+//!    [`ipi::drain_current`] khi hook test chạy ngay sau khi tiêu hộp thư cấp 1. Hook phải thấy
+//!    `SIE = 0`; thiếu `IrqGuard` trong drain ⇒ hook thấy `SIE = 1` ⇒ TAP ĐỎ. Đây là bất biến
+//!    đóng cửa sổ "đã tiêu `TlbFlush`, chưa ack" mà timer S-mode có thể chen vào khi hart đích
+//!    đang chờ BKL (nguyên nhân flake `product-smp` T-INFRA).
+//!
 //! # Vì sao đây **không** phải "đo thời gian"
 //!
 //! - "Không giao được khi `SIE = 0`" là **bảo đảm của kiến trúc** (privileged spec: `sstatus.SIE`
@@ -65,6 +71,12 @@ static PROBE_DENIED: AtomicU64 = AtomicU64::new(0);
 static PROBE_BAD: AtomicU64 = AtomicU64::new(0);
 /// `1` ⇔ handler IPI đã chạy xong phép thử (biến đếm để BSP chờ).
 static PROBE_DONE: AtomicU64 = AtomicU64::new(0);
+/// `1` ⇔ hook `drain_current` đang trong phép đo KT-894.
+static DRAIN_PROBE_ARMED: AtomicU64 = AtomicU64::new(0);
+/// Số lần hook trong drain chạy khi đang armed.
+static DRAIN_PROBE_HITS: AtomicU64 = AtomicU64::new(0);
+/// `1` ⇔ có lần hook trong drain thấy `sstatus.SIE = 1` (lỗi: cửa sổ bị ngắt chen).
+static DRAIN_PROBE_ENABLED: AtomicU64 = AtomicU64::new(0);
 
 /// Handler IPI gọi **trong ngắt** (qua `trap_dispatch` của arch). Chỉ làm việc khi
 /// [`PROBE_ARMED`] = `1`; ngoài ra là no-op (IPI của TAP 20..24 và IPI tự gửi của phép đo ngắt
@@ -82,6 +94,17 @@ pub(crate) fn on_ipi() {
         None => PROBE_DENIED.store(1, Ordering::Release),
     }
     PROBE_DONE.store(1, Ordering::Release);
+}
+
+/// Hook test gọi trong [`ipi::drain_current`] (sau khi tiêu hộp thư cấp 1, trước `handle_kinds`).
+pub(crate) fn on_drain() {
+    if DRAIN_PROBE_ARMED.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    DRAIN_PROBE_HITS.fetch_add(1, Ordering::AcqRel);
+    if irq_enabled() {
+        DRAIN_PROBE_ENABLED.store(1, Ordering::Release);
+    }
 }
 
 /// Quay tới khi `cond()` đúng hoặc hết `limit` vòng; trả kết quả **kiểm lại** sau khi hết trần.
@@ -110,6 +133,7 @@ pub(crate) fn lock_phase(fails: &mut usize, tap: usize) -> bool {
     // Ngữ cảnh thứ hai phải là **ngắt thật**: cài callback vào handler IPI của arch (hook
     // test-only, `#[cfg(feature = "ktest")]` — ảnh sản phẩm không có nhánh này).
     ipi::set_ipi_test_hook(on_ipi);
+    ipi::set_drain_test_hook(on_drain);
 
     // ---- 1. Loại trừ hai ngữ cảnh: BSP giữ khoá, **handler ngắt** thử lấy (trap thật của arch).
     PROBE_ARMED.store(1, Ordering::SeqCst);
@@ -197,6 +221,20 @@ pub(crate) fn lock_phase(fails: &mut usize, tap: usize) -> bool {
 
     let overlap = TEST_LOCK.overlap();
     let mcs_ok = excl_ok && overlap == 0 && TEST_LOCK.in_cs() == 0;
+    // ---- 4. KT-894: drain IPI phải tắt ngắt trong toàn bộ cửa sổ tiêu kind → ack.
+    DRAIN_PROBE_ARMED.store(1, Ordering::SeqCst);
+    DRAIN_PROBE_HITS.store(0, Ordering::SeqCst);
+    DRAIN_PROBE_ENABLED.store(0, Ordering::SeqCst);
+    ipi::set_global_irq(true);
+    let drain_restored = {
+        let _ = ipi::drain_current();
+        irq_enabled()
+    };
+    ipi::set_global_irq(false);
+    DRAIN_PROBE_ARMED.store(0, Ordering::SeqCst);
+    let drain_hits = DRAIN_PROBE_HITS.load(Ordering::SeqCst);
+    let drain_enabled = DRAIN_PROBE_ENABLED.load(Ordering::SeqCst);
+    let drain_ok = drain_hits > 0 && drain_enabled == 0 && drain_restored;
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
@@ -222,10 +260,15 @@ pub(crate) fn lock_phase(fails: &mut usize, tap: usize) -> bool {
             overlap,
             irq_ok as u8,
         );
+        let _ = writeln!(
+            w,
+            "# drain: hits={} irq_enabled={} restored={} ok={}",
+            drain_hits, drain_enabled, drain_restored as u8, drain_ok as u8
+        );
     }
     // Ở build đột biến, TAP **phải ĐỎ** (đó là mục đích của đột biến); `leak_ok` chỉ là chẩn
     // đoán "trần chờ đã bắt được".
-    let ok = mcs_ok && irq_ok && leak_ok && !cfg!(feature = "mut-leak-unlock");
+    let ok = mcs_ok && irq_ok && leak_ok && drain_ok && !cfg!(feature = "mut-leak-unlock");
     if ok {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(w, "ok {} - lock: mcs irq guard", tap);
