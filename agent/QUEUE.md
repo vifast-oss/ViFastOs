@@ -11,7 +11,20 @@ Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-k
 stack boot/DM-21b→DM-21, §4.6 trả lời KT-869, §6.4 bản đồ harness/cổng). **41 task v0.1** (`KT-855..KT-892`,
 gồm `KT-865b/866b/880b`): **41 DONE** (KT-855..KT-892, thêm KT-873, KT-874, KT-875, KT-876, KT-880b),
 **0 READY, 0 REVIEW, 0 BLOCKED**;
-`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **134 hàng — 133 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**.
+`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **135 hàng — 134 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
+(sau `KT-893` hậu v0.1.0).
+
+**Hậu v0.1.0 — `KT-893` DONE (2026-12-21):** sửa flake `spawn caps` 203/202: thêm `spawn_caps=`
+phạm vi spawn (cap `slot=None` hoặc trong CNode gốc) vào evidence pool/reap, harness so
+`spawn_caps` thay `caps` toàn cục (termsrv giữ cap `Frame` cửa sổ nhận khi `shell` chờ `get`,
+ngoài phạm vi spawn) + đồng bộ `wait`/reap cho pid tái dùng; không nới ngưỡng/không đổi TAP
+93, 0 đổi `spec/`/ABI/user ELF. T2 pass2 **118/118** `@874a7c054` (inputs
+`4235c221b9f9021d`, wall 1.708.714 ms; pass1 chỉ đỏ flake `product-smp` TLB đã biết), nightly
+`--core` **3/3** `@874a7c054` (L1 573 s, Miri 940 s, đột biến 3135 s; inputs
+`4235c221b9f9021d`), `check` PASS. Journal:
+[`kt893-spawn-caps-20261221.md`](JOURNAL/kt893-spawn-caps-20261221.md) + log
+[`kt893-spawn-caps-20261221/`](JOURNAL/kt893-spawn-caps-20261221/). Nợ còn: `procsrv wait` trả mã
+cũ khi pid tái dùng (harness đã đồng bộ), flake `product-smp` TLB.
 
 **Cổng cuối v0.1.0** (cùng inputs `bc6049c82e72db3b`, dirty=0; log gốc
 [`kt880b-873-merge-20261221/`](JOURNAL/kt880b-873-merge-20261221/)): T2 `gate --fast` **118/118**
@@ -124,6 +137,12 @@ không thêm bước T2 nếu chưa duyệt; đợt cập nhật này **0 code/`
   (`KT-855..KT-892`): 12 DONE, 2 READY, 8 REVIEW, 19 BLOCKED. Dự kiến khi nightly core PASS: 112 DONE,
   3 READY (861, 890, 891), 0 REVIEW, 19 BLOCKED; v0.1: 20 DONE, 3 READY, 0 REVIEW, 18 BLOCKED. Sau
   `KT-891`, Agent 0 chốt lại `KT-892`/`KT-863` theo kết quả brief. Đợt này **0 code/`spec/`/kernel**.
+
+## Hậu v0.1.0 — ổn định flake & nợ (2026-12-21)
+
+| ID | Task | Phụ thuộc | Ngân sách | Trạng thái | Tiêu chí xong (DoD) |
+|---|---|---|---|---|---|
+| KT-893 | **P1** Sửa flake QEMU `spawn caps` 203/202: chẩn đoán cap `Frame` cửa sổ nhận `termsrv` ngoài phạm vi spawn, thay thước đo bằng `spawn_caps` + đồng bộ `wait`/reap pid tái dùng; giữ TAP 93/không nới | KT-875 | 2 h | DONE | **DONE 2026-12-21**: code merge `874a7c054` (worktree `task/kt893-spawn`); `spawn_scope_caps(root)` đếm cap `slot=None`/CNode gốc, in `spawn_caps=` ở pool+reap; harness so `objects mappings vspaces frames page_tables core_used spawn_caps` (bỏ `caps` toàn cục), thêm `wait_count_gt` + `echo wait-sync-kt893`, chờ đủ 7 reap; chẩn đoán đỏ `slot=213:13 ty=Frame obj=37` (log `kt893-spawn-caps-20261221/`); standalone 4 lượt sau đồng bộ 93/93; T2 pass2 **118/118** `@874a7c054` (wall 1.708.714 ms; pass1 đỏ duy nhất `product-smp` TLB T-INFRA, bước spawn 93/93); nightly `--core` **3/3** `@874a7c054` (L1 573 s, Miri 940 s, đột biến 3135 s; inputs `4235c221b9f9021d`); `check` PASS; 0 đổi `spec/`/ABI/user ELF, 0 thêm bước T2; nợ: `procsrv wait` mã cũ khi pid tái dùng, flake TLB còn |
 
 ## Chặng U5 — Mạng OS tự chủ (`D2-379`: `KT-841b`, `KT-844a`, `KT-844b`, `KT-845`, `KT-846a`, `KT-846b`)
 

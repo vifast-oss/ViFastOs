@@ -5,12 +5,13 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-21 06:00 JST — v0.1.0 ĐÃ PHÁT HÀNH)
+## Trạng thái (2026-12-21 15:40 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893` DONE)
 
 - **M0–M4 ĐẠT; tag annotated `v0.1.0`**; **M5 báo cáo `KT-876` DONE** — ViScript **host-only Go /
   guest No-Go** (0 code sản phẩm; `agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`). **41 task v0.1**
   (`KT-855..KT-892`, gồm `865b/866b/880b`): **41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ
-  **134 hàng — 133 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1). Luôn đọc `QUEUE.md`.
+  **135 hàng — 134 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893` hậu v0.1.0 DONE). Luôn
+  đọc `QUEUE.md`.
 - **Cycle5 DONE**: `KT-873` Files/Processes/Editor/Notes trên SDK; `KT-880b` TextField native +
   Web boundary; sửa hồi quy `b9b7d5d9b`/`3c0d20989`/`028cc157e`/`83a08e1f9` (Files ListItem con trực
   tiếp Window; `WS_TX_CAP=1024`; compat `app-rig-kt872` direct tree root=10; Processes nhãn mã;
@@ -22,6 +23,16 @@
   rồi pass3 xanh; log giữ); nightly --core **3/3** `@81b293585` (L1 565 s, Miri 786 s, đột biến
   2.965 s, 41 mục); nightly --soak **7/7** `@d1639fbda` (162/370/504/505/9/7/9 s); `check` PASS;
   evidence nightly 23 lượt pass trong repo.
+- **Hậu v0.1.0 — `KT-893` DONE (2026-12-21)**: chẩn đoán flake `spawn caps` 203/202 = cap `Frame`
+  cửa sổ nhận `termsrv` (`slot=213:13`, ngoài phạm vi spawn) + lỗi harness khớp dòng cũ khi pid
+  tái dùng (`wait` sớm/reap 6/7). Sửa `spawn_scope_caps` (`spawn_caps=` thêm vào pool/reap),
+  harness so `spawn_caps` thay `caps` toàn cục, đồng bộ `wait`/reap (`wait_count_gt` +
+  `echo wait-sync-kt893`), giữ TAP 93/không nới ngưỡng. T2 pass2 **118/118** `@874a7c054`
+  (inputs `4235c221b9f9021d`, wall 1.708.714 ms; pass1 chỉ đỏ flake `product-smp` TLB đã biết);
+  nightly --core **3/3** `@874a7c054` (L1 573 s, Miri 940 s, đột biến 3135 s); `check` PASS;
+  evidence nightly **24 lượt** pass trong repo. Journal:
+  [`kt893-spawn-caps-20261221.md`](JOURNAL/kt893-spawn-caps-20261221.md) + log
+  [`JOURNAL/kt893-spawn-caps-20261221/`](JOURNAL/kt893-spawn-caps-20261221/).
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa
@@ -32,13 +43,14 @@
 - **Workflow demo đầy đủ 1 lượt**: 5/6 chặng xanh (token 15/15, ws-auth 12/12, app-demo 35/35,
   textfield-ime 14/14, audit 34/34); `roles` T-INFRA boot-hang (serial dừng `net: ifconfig`), chạy
   riêng chẩn đoán `desktop-actor-roles.sh` **6/6** (không sửa harness/ngưỡng, không chạy lại demo).
-- **Nợ công khai**: flake `spawn caps` (KT-862/KT-892) chưa điều tra xong; `desktop-sync` từng
+- **Nợ công khai**: `procsrv wait` trả mã cũ khi pid tái dùng (KT-893 chỉ đồng bộ harness, chưa
+  sửa sản phẩm); flake `product-smp` TLB timeout (T-INFRA, `DM-09`, đang mở); `desktop-sync` từng
   flake serial mất phím (T2 pass3 16/16); `DEBT-1` tên state; freelist KT-862; ảnh gộp IME + app
   chưa vừa heap 64 KiB; chưa có harness QEMU `kt873-*`; Password/URL/Number chưa có ô native; Web
   chưa `Surrounding`; serial log chứa token Local plaintext một lần cần bảo vệ/xoá.
-- **Bước kế tiếp (hậu phát hành)**: theo dõi flake `spawn caps` (không nới ngưỡng); nếu mở guest
-  ViScript phải có Demand Ticket riêng + no_std/WASI + số heap/trang + allowlist (xem báo cáo KT-876);
-  các nợ ở `docs/guides/limits.md` §5.
+- **Bước kế tiếp (hậu phát hành)**: sửa flake `product-smp` TLB (điều tra drain IPI và timer chen
+  giữa tiêu kind ↔ ack) + rà nợ `docs/guides/limits.md` §5; nếu mở guest ViScript phải có Demand
+  Ticket riêng + no_std/WASI + số heap/trang + allowlist (xem báo cáo KT-876).
 
 ## Điểm vào & lệnh hay dùng
 
@@ -98,11 +110,13 @@
   (KT-870 +17; KT-883 +1; KT-865 +5; KT-888 DONE: cap profile-gated 160/96, ratchet `<used>/<cap>`; còn 41
   trang; M3 ≤140 còn 21; M4 ≤148); KT-890 tách `termsrv_qemu/` dùng `--remap-path-prefix` giữ path bytes (nợ: gỡ
   remap sau KT-888); chưa dynamic PageSource/broker/quota; CNode 64 ô/`RAM_UNTYPED` dùng chung.
-- **Cổng**: flake tải đã gặp — spawn `caps` 203/202 (T2 M1 attempt4 + KT-892 pass1), net-nc `recv`
+- **Cổng**: flake tải đã gặp — spawn `caps` 203/202 (**đã sửa `KT-893`**: `spawn_caps` phạm vi +
+  đồng bộ wait/reap; giữ log), net-nc `recv`
   Timeout, actor-roles treo sau `ifconfig`; log ở `kt892-flake-20261220/`; trước A2 cũng đỏ dưới tải.
   RTC harness flaky; marker `native sel` có thể dính cuối dòng shell; T2 KT-865+KT-886 đỏ 2 lượt trước
   do race harness/procsrv (git-guard `--selftest-parallel` đếm worktree 11→10; `spawn.sh` check reap/wait
   trước khi procsrv tiêu thụ `FAULT_EXIT` — `wait` 65535/137, `recv exit` sau `wait`) đã phân loại
+  (reap/wait `spawn #8` đã đồng bộ ở `KT-893`; `procsrv` vẫn nợ trả mã cũ khi pid tái dùng)
   (`kt865-886-tich-hop-20261220.md` §3.1; log cùng thư mục); pass3 118/118 cùng cây; đợt KT-883/865b/866b:
   T2 1 lượt + nightly sạch; agent chạy song song gặp `guest-ws-direct` treo boot `ns: register name=net`
   (1 lần), `actor-roles` retry nội bộ hub=1, timeout do tải — log trong thư mục bằng chứng task; **2 check

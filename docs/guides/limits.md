@@ -93,7 +93,17 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
 | Audit | `/audit.log` chỉ tệp gốc `/`, ẩn/chặn ở fssrv; hash-chain SHA-256; head qua serial (launcher ghi `$LOGDIR/serial.desktop.log`); `audit-verify` TOFU; chưa lock anchor đa tiến trình; không phát hiện cắt đuôi nếu thiếu anchor/head ngoài | `kt866b` journal; `docs/guides/security-model.md`; `tools/uigw-desktop.sh` |
 | Harness/QEMU | Chưa có harness QEMU `kt873-*` (E2E Files/Editor/Notes/Processes trên SDK mới); `editor.sh` **15/15**, `desktop.sh` **21/21** (T2 pass3, ảnh `product-desktop,app-rig`, LTO); `kt880b-textfield.sh` **14/14**; `kt872-sample-app.sh` **35/35** + `--fault` **31/31**; workflow demo đầy đủ 5/6 chặng một lượt (`roles` T-INFRA boot-hang, chẩn đoán riêng 6/6); T2 **118/118** (không thêm bước), nightly --core 3/3, soak 7/7, check PASS — log trong `agent/JOURNAL/kt880b-873-merge-20261221/` |
 
-## 5. Nợ công khai (chốt v0.1.0)
+## 5. Nợ công khai (chốt v0.1.0; cập nhật hậu v0.1.0 `KT-893`)
+
+**Hậu v0.1.0 — `KT-893` DONE (2026-12-21):** flake `spawn caps` 203/202 đã định vị: cap `Frame`
+của cửa sổ nhận `termsrv` (client `shell` gửi `BUF_CAP` khi `term.get`/`term.put`), hợp lệ và ngoài
+phạm vi spawn; harness cũ so `caps` toàn cục nên đỏ oan. Sửa bằng `spawn_caps` (chỉ cap
+`slot=None` hoặc trong CNode gốc) trên cả dòng pool/reap + đồng bộ `wait`/reap cho pid tái dùng;
+giữ TAP 93, không nới ngưỡng, 0 đổi `spec/`/ABI/user ELF. T2 pass2 **118/118** `@874a7c054`
+(inputs `4235c221b9f9021d`, wall 1.708.714 ms; pass1 chỉ đỏ flake `product-smp` TLB đã biết),
+nightly --core **3/3** `@874a7c054`, check PASS — log
+[`kt893-spawn-caps-20261221/`](../../agent/JOURNAL/kt893-spawn-caps-20261221/) và
+[`kt893-spawn-caps-20261221.md`](../../agent/JOURNAL/kt893-spawn-caps-20261221.md).
 
 1. Ảnh gộp IME + app chưa vừa heap termsrv 64 KiB (stub IME ZST/self-test ở `app-rig-kt872*`;
    ảnh thường/app-rig giữ IME thật + cây Elm).
@@ -120,6 +130,13 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
 10. Serial log của launcher (`$LOGDIR/serial.desktop.log`) chứa token Local plaintext một lần + head
     marker; người dùng đọc thủ công, launcher không relay/parse; phải bảo vệ/xoá tệp log, không
     commit; `--display none` không có ghế Local để mint token.
+11. `procsrv wait <pid>` trả mã exit **cũ** nếu pid được cấp lại trước khi entry cũ bị xoá (harness
+    `spawn.sh` đã đồng bộ `spawn #8` chờ `proc: recv exit` mới rồi mới `wait`; sản phẩm chưa xoá
+    entry cũ lúc spawn). Xem `agent/JOURNAL/kt893-spawn-caps-20261221.md` §5.
+12. Flake `product-smp` T-INFRA: đôi khi `-smp 4`/`-smp 8` báo `# tlb: ... timeouts=1` (ack thiếu
+    1) dù `acks` còn lại đúng; pass1 T2 `KT-893` đỏ `smp4` (`tlb timeouts=1`). Đang điều tra
+    (drain IPI/timer chen giữa tiêu kind và ack); log
+    [`t2-pass1-flake-product-smp.log`](../../agent/JOURNAL/kt893-spawn-caps-20261221/t2-pass1-flake-product-smp.log).
 
 ## 6. Cách kiểm nhẹ (không QEMU)
 
