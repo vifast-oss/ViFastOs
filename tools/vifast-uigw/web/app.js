@@ -34,11 +34,12 @@
   // **KT-880b** — ô TextField trong cây do **IME guest** compose, trình duyệt KHÔNG compose:
   // keydown thô → `Action::Input(RawKey)` → event Preedit/PreeditClear/Commit/Replace/PassThrough
   // → ghi giá trị node qua `SetValue`. Chrome ngoài cây (`#token`, `#term-in`, form…) không đổi.
-  // **KT-903** — `caret` là vị trí con trỏ (UTF-16 code unit, giống `selectionStart`) trong giá trị
-  // TextField đang focus; `null` ⇒ cuối chuỗi (tương thích hành vi cũ). Không gửi `Surrounding`:
-  // gateway/engine vẫn không biết con trỏ giữa chuỗi, nhưng Web chèn/xoá đúng tại con trỏ.
+  // **KT-903/KT-904** — `caret` là vị trí con trỏ (UTF-16 code unit, giống `selectionStart`) trong
+  // giá trị TextField đang focus; `anchor` là đầu kia của vùng chọn (`null` ⇒ không chọn). Không
+  // gửi `Surrounding`: gateway/engine vẫn không biết con trỏ/vùng chọn, nhưng Web chèn/xoá đúng.
   let fieldFocus = {
-    node: null, session: 0, mode: 0, preedit: '', restoring: false, rendering: false, caret: null,
+    node: null, session: 0, mode: 0, preedit: '', restoring: false, rendering: false,
+    caret: null, anchor: null,
   };
   const fieldDraft = new Map(); // nodeId → giá trị đã ghi lạc quan (chờ Upsert)
   // **KT-901** — action_id SetValue lạc quan gần nhất của từng TextField: Rejected chỉ bỏ draft
@@ -559,19 +560,37 @@
     return pos + 1;
   }
 
-  function setInputCaret(input, pos) {
+  function setInputSelection(input, start, end) {
     if (!input) return;
     if (typeof input.setSelectionRange === 'function') {
-      try { input.setSelectionRange(pos, pos); return; } catch (err) { /* trình duyệt cũ/readOnly */ }
+      try { input.setSelectionRange(start, end); return; } catch (err) { /* trình duyệt cũ/readOnly */ }
     }
-    input.selectionStart = pos;
-    input.selectionEnd = pos;
+    input.selectionStart = start;
+    input.selectionEnd = end;
+  }
+
+  // **KT-904** — vùng chọn [start,end) của node; node không focus hoặc không chọn ⇒ con trỏ cuối.
+  function fieldSelectionAt(nodeId) {
+    const value = fieldValueOf(nodeId);
+    if (fieldFocus.node !== nodeId) return { start: value.length, end: value.length };
+    const end = clampFieldCaret(value, fieldFocus.caret);
+    if (fieldFocus.anchor === null || fieldFocus.anchor === undefined) {
+      return { start: end, end };
+    }
+    const anchor = clampFieldCaret(value, fieldFocus.anchor);
+    return { start: Math.min(anchor, end), end: Math.max(anchor, end) };
   }
 
   function syncCaretFromInput(input, nodeId) {
     if (!input || fieldFocus.node !== nodeId) return;
     if (typeof input.selectionStart === 'number') {
-      fieldFocus.caret = clampFieldCaret(fieldValueOf(nodeId), input.selectionStart);
+      const value = fieldValueOf(nodeId);
+      const start = clampFieldCaret(value, input.selectionStart);
+      const end = typeof input.selectionEnd === 'number'
+        ? clampFieldCaret(value, input.selectionEnd)
+        : start;
+      fieldFocus.caret = end;
+      fieldFocus.anchor = start === end ? null : start;
     }
   }
 
@@ -583,9 +602,10 @@
     if (input) {
       const value = fieldValueOf(fieldFocus.node);
       input.value = value;
-      const pos = clampFieldCaret(value, fieldFocus.caret);
-      fieldFocus.caret = pos;
-      setInputCaret(input, pos);
+      const sel = fieldSelectionAt(fieldFocus.node);
+      fieldFocus.caret = sel.end;
+      fieldFocus.anchor = sel.start === sel.end ? null : sel.start;
+      setInputSelection(input, sel.start, sel.end);
     }
   }
 
@@ -617,13 +637,17 @@
   function applyFieldText(node, text) {
     if (!text) return;
     const cur = fieldValueOf(node);
-    const caret = fieldCaretAt(node);
+    const sel = fieldSelectionAt(node);
+    const hasSel = sel.start < sel.end;
     let next = cur;
-    let nextCaret = caret;
+    let nextCaret = sel.end;
     if (text === '\u0008') {
-      if (caret > 0) {
-        const before = caretStepLeft(cur, caret);
-        next = cur.slice(0, before) + cur.slice(caret);
+      if (hasSel) {
+        next = cur.slice(0, sel.start) + cur.slice(sel.end);
+        nextCaret = sel.start;
+      } else if (sel.start > 0) {
+        const before = caretStepLeft(cur, sel.start);
+        next = cur.slice(0, before) + cur.slice(sel.end);
         nextCaret = before;
       }
     } else {
@@ -633,11 +657,14 @@
         if (c >= 0x20 && c !== 0x7f) clean += ch;
       }
       if (!clean) return;
-      next = cur.slice(0, caret) + clean + cur.slice(caret);
-      nextCaret = caret + clean.length;
+      next = cur.slice(0, sel.start) + clean + cur.slice(sel.end);
+      nextCaret = sel.start + clean.length;
     }
     if (next === cur) return;
-    if (fieldFocus.node === node) fieldFocus.caret = nextCaret;
+    if (fieldFocus.node === node) {
+      fieldFocus.caret = nextCaret;
+      fieldFocus.anchor = null;
+    }
     fieldDraft.set(node, next);
     syncFieldDisplay();
     const aid = invokeAction(
@@ -693,7 +720,10 @@
         const middle = inp.text || '';
         const next = prefix + middle + chars.slice(inp.end).join('');
         if (next !== cur) {
-          if (fieldFocus.node === inp.node) fieldFocus.caret = (prefix + middle).length;
+          if (fieldFocus.node === inp.node) {
+            fieldFocus.caret = (prefix + middle).length;
+            fieldFocus.anchor = null;
+          }
           fieldDraft.set(inp.node, next);
           syncFieldDisplay();
           const aid = invokeAction(
@@ -751,7 +781,8 @@
       if (fieldFocus.restoring && fieldFocus.node === node.id) return;
       fieldFocus = {
         node: node.id, session: 0, mode: fieldFocus.mode, preedit: '',
-        restoring: false, rendering: fieldFocus.rendering, caret: fieldValueOf(node.id).length,
+        restoring: false, rendering: fieldFocus.rendering,
+        caret: fieldValueOf(node.id).length, anchor: null,
       };
       fieldPendingKeys = [];
       send({ kind: 'Focus', node: node.id }, null);
@@ -763,7 +794,7 @@
         send({ kind: 'Input', input: { kind: 'Blur' } });
         fieldFocus = {
           node: null, session: 0, mode: fieldFocus.mode, preedit: '',
-          restoring: false, rendering: false, caret: null,
+          restoring: false, rendering: false, caret: null, anchor: null,
         };
         fieldPendingKeys = [];
         syncFieldDisplay();
@@ -783,18 +814,37 @@
       if (key === undefined) return;
       // Mọi phím trong ô cây do guest xử lý — không để browser tự chèn/soạn.
       if (ev.preventDefault) ev.preventDefault();
-      // **KT-903** — điều hướng con trỏ cục bộ (browser không tự làm vì đã preventDefault):
-      // Left/Right/Home/End đổi `caret`; vẫn gửi RawKey để guest chốt preedit như cũ.
+      // **KT-903/KT-904** — điều hướng con trỏ/vùng chọn cục bộ (browser không tự làm vì đã
+      // preventDefault): Left/Right/Home/End đổi `caret`; Shift giữ `anchor`; không Shift thì
+      // thu gọn vùng chọn. Vẫn gửi RawKey để guest chốt preedit như cũ.
       if (fieldFocus.node === node.id) {
         const cur = fieldValueOf(node.id);
-        let pos = null;
-        if (ev.code === 'ArrowLeft') pos = caretStepLeft(cur, fieldCaretAt(node.id));
-        else if (ev.code === 'ArrowRight') pos = caretStepRight(cur, fieldCaretAt(node.id));
-        else if (ev.code === 'Home') pos = 0;
-        else if (ev.code === 'End') pos = cur.length;
-        if (pos !== null) {
+        const sel = fieldSelectionAt(node.id);
+        const hadSel = sel.start < sel.end;
+        const isNav = ev.code === 'ArrowLeft' || ev.code === 'ArrowRight'
+          || ev.code === 'Home' || ev.code === 'End';
+        if (isNav) {
+          let pos = fieldCaretAt(node.id);
+          let anchor = ev.shiftKey
+            ? (fieldFocus.anchor === null ? pos : fieldFocus.anchor)
+            : null;
+          if (!ev.shiftKey && hadSel) {
+            // Không Shift + đang chọn: thu gọn về biên theo chiều phím (như browser).
+            pos = (ev.code === 'ArrowLeft' || ev.code === 'Home') ? sel.start : sel.end;
+          } else if (ev.code === 'ArrowLeft') {
+            pos = caretStepLeft(cur, pos);
+          } else if (ev.code === 'ArrowRight') {
+            pos = caretStepRight(cur, pos);
+          } else if (ev.code === 'Home') {
+            pos = 0;
+          } else {
+            pos = cur.length;
+          }
           fieldFocus.caret = pos;
-          setInputCaret(input, pos);
+          fieldFocus.anchor = anchor;
+          if (anchor !== null && anchor === pos) fieldFocus.anchor = null;
+          const nextSel = fieldSelectionAt(node.id);
+          setInputSelection(input, nextSel.start, nextSel.end);
         }
       }
       sendFieldRawKey(node.id, key, fieldModifiers(ev), ev.repeat ? 1 : 0);

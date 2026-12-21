@@ -8,7 +8,8 @@
 // L (KT-860: cửa sổ/ứng dụng mới tự hiện; mọi Role + action generic điều khiển được),
 // N (KT-883: cây fixture dùng chung Web/Native `test/fixtures/kt883-tree.tsv`),
 // O (KT-880b: TextField IME guest), P (KT-901: Rejected chỉ bỏ draft đúng action_id),
-// Q (KT-903: TextField chèn/xoá tại con trỏ — click, Arrow/Home/End, Backspace).
+// Q (KT-903: TextField chèn/xoá tại con trỏ — click, Arrow/Home/End, Backspace),
+// R (KT-904: vùng chọn TextField — Shift+Arrow/Shift+End, Commit thay vùng chọn, thu gọn).
 'use strict';
 
 const fs = require('fs');
@@ -1641,6 +1642,93 @@ function caseQ() {
   assert.strictEqual(input.value, '>ViXFastOs!', 'End rồi gõ phải thêm ở cuối chuỗi');
 }
 
+// **KT-904** — vùng chọn trong TextField Web: Shift+Arrow/Shift+End mở rộng vùng chọn;
+// Commit thay vùng chọn; Arrow không Shift thu gọn về biên; Backspace xoá vùng chọn.
+function caseR() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, {
+    kind: 'Snapshot',
+    seq: 40,
+    root: 1,
+    nodes: [
+      node(1, null, 'Root', null, null, [], [2], 0),
+      node(2, 1, 'Window', 'Text', null, [], [3], 0),
+      node(3, 2, 'TextField', 'note', { kind: 'Text', value: 'ViFastOs' }, ['set_value'], [], 0),
+    ],
+  });
+  let input = h.el('ui-field-3');
+  input.focus();
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Focus', session: 9, node: 3, field_kind: 3 },
+  });
+  const key = (code, shiftKey) => {
+    let pd = 0;
+    input.onkeydown({
+      code, shiftKey, ctrlKey: false, altKey: false, metaKey: false, repeat: false,
+      preventDefault: () => { pd++; },
+    });
+    assert.strictEqual(pd, 1, `${code} trong ô phải preventDefault`);
+  };
+
+  // (1) Click tại 2, Shift+ArrowRight ×2 ⇒ chọn [2,4) = "Fa"; RawKey có modifier Shift.
+  input.selectionStart = 2;
+  input.selectionEnd = 2;
+  input.onclick({});
+  let before = ws.sent.length;
+  key('ArrowRight', true);
+  key('ArrowRight', true);
+  const keys = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(keys.length, 2, '2 phím mũi tên ⇒ 2 RawKey');
+  assert.strictEqual(keys[0].action.input.kind, 'RawKey');
+  assert.strictEqual(keys[0].action.input.key, 106);
+  assert.strictEqual(keys[0].action.input.modifiers, 1, 'Shift+ArrowRight có modifier Shift');
+  assert.strictEqual(input.selectionStart, 2, 'đầu vùng chọn phải giữ tại 2');
+  assert.strictEqual(input.selectionEnd, 4, 'cuối vùng chọn phải tới 4');
+
+  // (2) Commit 'Y' thay vùng chọn [2,4) ⇒ 'ViYstOs', con trỏ sau Y (3).
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Commit', session: 9, node: 3, text: 'Y' },
+  });
+  input = h.el('ui-field-3');
+  assert.strictEqual(input.value, 'ViYstOs', 'Commit phải thay vùng chọn');
+  assert.strictEqual(input.selectionStart, 3);
+  assert.strictEqual(input.selectionEnd, 3);
+
+  // (3) Chọn [2,5) như kéo chuột; ArrowLeft không Shift thu gọn về biên trái (2).
+  input.selectionStart = 2;
+  input.selectionEnd = 5;
+  input.onclick({});
+  key('ArrowLeft', false);
+  assert.strictEqual(input.selectionStart, 2, 'ArrowLeft thu gọn về đầu vùng chọn');
+  assert.strictEqual(input.selectionEnd, 2);
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'PassThrough', session: 9, node: 3, key: 14, modifiers: 0, phase: 0, text: '\u0008' },
+  });
+  input = h.el('ui-field-3');
+  assert.strictEqual(input.value, 'VYstOs', 'Backspace sau thu gọn xoá ký tự trước con trỏ');
+
+  // (4) Shift+End từ con trỏ 2 chọn tới cuối; Commit 'Z' ⇒ 'VYZ'.
+  input.selectionStart = 2;
+  input.selectionEnd = 2;
+  input.onclick({});
+  key('End', true);
+  assert.strictEqual(input.selectionStart, 2, 'Shift+End giữ đầu vùng chọn');
+  assert.strictEqual(input.selectionEnd, input.value.length, 'Shift+End chọn tới cuối');
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Commit', session: 9, node: 3, text: 'Z' },
+  });
+  input = h.el('ui-field-3');
+  assert.strictEqual(input.value, 'VYZ', 'Commit thay vùng chọn tới cuối');
+  assert.strictEqual(input.selectionStart, 3);
+  assert.strictEqual(input.selectionEnd, 3);
+}
+
 function emitRawKey(input, code) {
   let pd = 0;
   input.onkeydown({ code, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, preventDefault: () => { pd++; } });
@@ -1666,6 +1754,7 @@ const cases = [
   ['O', caseO],
   ['P', caseP],
   ['Q', caseQ],
+  ['R', caseR],
 ];
 
 (async () => {
@@ -1683,5 +1772,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J K L M N O P Q');
+  console.log('webapp-ok A B C D E F G H I J K L M N O P Q R');
 })();
