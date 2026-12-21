@@ -75,7 +75,10 @@ giữ nguyên mọi assertion. Dọn lint test cũ `uigw/tests/kt866b_audit_head
 (`assert!(…)`), T0 **PASS** `3 crate`, tools tests xanh (`agent_follow` 1/1), stress 18 lượt
 song song `fails=0`; 0 đổi hành vi/harness/ABI/`spec`/kernel. Journal:
 [`kt898-host-tests-20261221.md`](JOURNAL/kt898-host-tests-20261221.md) + log
-[`kt898-host-tests-20261221/`](JOURNAL/kt898-host-tests-20261221/).
+[`kt898-host-tests-20261221/`](JOURNAL/kt898-host-tests-20261221/). **T2 `gate --fast` PASS
+118/118** trên main sau merge `@569319acf` (wall `1.744.601 ms`; `build-inputs=091bbc89493f871e`,
+`kernel-inputs=096650bb570d662d`, dirty=0; gom `KT-895`..`KT-898`) — log
+[`t2-pass-main.log`](JOURNAL/kt898-host-tests-20261221/t2-pass-main.log).
 
 **Cổng cuối v0.1.0** (cùng inputs `bc6049c82e72db3b`, dirty=0; log gốc
 [`kt880b-873-merge-20261221/`](JOURNAL/kt880b-873-merge-20261221/)): T2 `gate --fast` **118/118**
