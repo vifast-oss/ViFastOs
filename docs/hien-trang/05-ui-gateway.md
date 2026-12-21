@@ -181,8 +181,9 @@ log/hash/tag) và `KT-876` (báo cáo ViScript **host-only / guest No-Go**, 0 co
   không parse/relay token; headless E2E HTTP 200 + boot log sẵn sàng.
 - **Workflow (`KT-874`)**: `tools/workflow-agent-demo.sh` chạy đủ 6 chặng một lượt: **5/6 xanh**;
   `roles` dính T-INFRA boot-hang (serial dừng ở `net: ifconfig`), chẩn đoán riêng **6/6** (không sửa
-  harness/ngưỡng). Nợ công khai: flake `spawn caps` (KT-862/KT-892) chưa điều tra xong, `DEBT-1`
-  tên state, freelist KT-862, ảnh gộp IME + app chưa vừa heap 64 KiB, chưa có harness `kt873-*`,
+  harness/ngưỡng). Hậu v0.1.0: `KT-893` (flake `spawn caps`) và `KT-894` (flake `product-smp` TLB
+  `timeouts=1`; `IrqGuard` giữ `SIE=0` suốt drain IPI) DONE. Nợ công khai: `DEBT-1` tên state,
+  `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist KT-862, ảnh gộp IME + app chưa vừa heap 64 KiB, chưa có harness `kt873-*`,
   Password/URL/Number chưa có ô native, Web chưa `Surrounding`; serial log chứa token plaintext cần
   bảo vệ/xoá. Log gốc: [`../../agent/JOURNAL/kt880b-873-merge-20261221/`](../../agent/JOURNAL/kt880b-873-merge-20261221/).
 
