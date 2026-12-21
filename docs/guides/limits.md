@@ -85,7 +85,7 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
 | Editor | `EDITOR_MAX = 4096` B `[TK]` (KT-873, nâng từ 512); buffer cấp trễ, tái dùng; `CLIP_MAX` 256 B (KT-842); **chưa có ca QEMU đo đúng biên 4096 B** — chỉ chu kỳ heap `36104/65536`; tệp lớn hơn bị chặn êm | `user/uigw/src/editor.rs`; `kt873` journal; `kt842` journal |
 | Tên tệp/thư mục Files | `NAME_MAX = 23` B `[TK]`; đường dẫn tương đối lồng nhau ≥2 đoạn (chặn `.`/`..`/`audit.log`); `ListItem` là con trực tiếp của `Window "Files"` (cycle5 `b9b7d5d9b`), `Window` mang `create`/`mkdir`/`up` | `user/uigw/src/elm_desktop.rs`; `kt873` journal; `b9b7d5d9b` |
 | SDK Elm | `APP_MAX_NODES = 16`, `APP_MAX_OPS_PER_PATCH = 16`; `ELM_BLOCK_IDS = 1024` id dự trữ. Ảnh sản phẩm/app-rig: `tree.reserve_id_block(1024)` + `with_host_root_from(IdBlock::new(root, extra+1024), first_child=5)` ⇒ node SDK cấp từ id thấp trong block [5, 1028]; **node host/gateway cấp thêm sau boot bắt đầu ≥ 1029** (vd app root). Riêng compat `app-rig-kt872` dựng cây trực tiếp 9 node, root=10, không reserve block | `lib/vifast-ui-elm/src/diff.rs`; `user/uigw/src/{elm_desktop.rs,backend.rs}`; `028cc157e`; `kt873` journal |
-| Processes | `PS_PANEL_MAX = 8`; nhãn `pid=<pid> state=<tên>` (`format_proc_label` dùng `proc_state_name`; `format_proc_label_named` là bí danh — `KT-895` trả `DEBT-1`, cùng bảng shell `ps`); ELF vẫn **124/160**; host **77**, `kt884` **15/15**, `kt872` **35/35 + 31/31**; `kt861` còn check12 tồn tại nền cũ | `user/uigw/src/proc_panel.rs`; `kt895` journal; `kt884` journal |
+| Processes | `PS_PANEL_MAX = 8`; nhãn `pid=<pid> state=<tên>` (`format_proc_label` dùng `proc_state_name`; `format_proc_label_named` là bí danh — `KT-895` trả `DEBT-1`, cùng bảng shell `ps`); ELF vẫn **124/160**; host **78**, `kt884` **15/15**, `kt872` **35/35 + 31/31**, `kt861` **17/17** (check12 trả ở `KT-896`) | `user/uigw/src/proc_panel.rs`; `kt895`/`kt896` journal; `kt884` journal |
 | App bridge | 3 cap slot 49/50/51; `Frame` 4 KiB (`[0,3072)` req/resp, `[3072,4096)` event); subtree 16 node/4096 B/30 patch mỗi 12 s/pending 8/dedupe 16; 1 app sống; heartbeat timeout 50 tick; `STACK_PAGES=6` (24 KiB); app heap 96 KiB; compat `app-rig-kt872` root app=10 | `kt870`/`kt872` journals; `user/programs/termsrv_qemu/app_bridge.rs`; `028cc157e` |
 | WS | Tối đa **3** WS client (thứ 4 ⇒ 503); 1 listener trong guest (cổng 8080, hostfwd loopback); `MAX_SESSIONS=4`; `WS_HANDSHAKE_MAX=1024`; **`WS_TX_CAP = 1024` B mỗi slot** (`768 → 1024`, cycle5 `028cc157e`; `WS_RX_CAP = 14 + 512`); `WS_MAX_CLIENTS` | `user/uigw/src/ws_guest.rs`; `kt865b` journal; `guest-ws-direct.sh` |
 | Mạng | netsrv tối đa **2** listener, accept queue **2**, chưa có TX-data RTO/linger close (nợ KT-868) | `agent/STATE.md` nợ; `kt868` |
@@ -121,8 +121,15 @@ thành bí danh), test host và regex `kt861`/`kt872`/`kt884` cập nhật theo 
 `40 passed; 3 failed` → xanh **43 lib + 34 integration**; `kt884` **15/15**, `kt872`
 **35/35 + 31/31**; ELF không tăng trang (**124/160**, 406.024 B); 0 đổi ABI/`spec`/kernel.
 `kt861` còn check12 `static-host-off-ws-alive` đỏ — tái hiện y hệt trên base main `157dc9112`
-(không chứa KT-895), không thuộc phạm vi task; log
+(không chứa KT-895), không thuộc phạm vi task (đã trả riêng ở `KT-896`); log
 [`kt895-process-states-20261221/`](../../agent/JOURNAL/kt895-process-states-20261221/).
+
+**Hậu v0.1.0 — `KT-896` DONE (2026-12-21):** đóng `DEBT-16`: `Invoke open` lặp lại tệp đã mở vẫn
+phát `Upsert` (`DesktopElm::notify_file_open` chạm node + đồng bộ mirror SDK; `open_node` so
+version trước/sau), **không sửa harness/kỳ vọng**; test host mới đỏ-trước `seq 18 -> 18` → xanh
+**44 lib + 34 integration**; `kt861` **17/17** (check12 xanh, heap 36088/65536, ELF 124/160),
+`kt884` **15/15**, `kt872` **35/35 + 31/31**; 0 đổi ABI/`spec`/kernel. Log
+[`kt896-open-upsert-20261221/`](../../agent/JOURNAL/kt896-open-upsert-20261221/).
 
 1. Ảnh gộp IME + app chưa vừa heap termsrv 64 KiB (stub IME ZST/self-test ở `app-rig-kt872*`;
    ảnh thường/app-rig giữ IME thật + cây Elm).

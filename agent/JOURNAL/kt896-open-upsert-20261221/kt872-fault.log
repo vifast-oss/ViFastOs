@@ -1,0 +1,39 @@
+# kt872-sample-app.sh logdir=/tmp/kt896-kt872-fault-clean mode=crash features=product-desktop,app-rig-kt872-fault
+# kt872-sample-app.sh: build riscv64gc-unknown-none-elf release features=product-desktop,app-rig-kt872-fault (TD=/tmp/kt896-kt872-target)
+# kt872-sample-app.sh: termsrv_desktop.elf size=385544 sha256=961e89aeec25ba3f3b8efb47719e10c796626bf4a9bfe68b8f861449b6e463e9 pt_load=111 used=119/160 features=product-desktop,app-rig-kt872-fault
+# kt872-sample-app.sh: image=/tmp/kt896-kt872-target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 sha256_16=75ab120e5781496a
+# kt872-sample-app.sh: QEMU pid=83501 hostfwd=127.0.0.1:53766→guest:8080
+TAP version 13
+ok 1 - boot ảnh product-desktop,app-rig-kt872-fault lên shell>
+ok 2 - kernel in rig app CNode riêng slot 11 (caps_ok=1, check=1)
+ok 3 - copy 3 cap bridge sang cnode termsrv ô 49/50/51
+ok 4 - app mẫu in '# app872: up'
+ok 5 - app cô lập 19 ô cấm: present=0
+ok 6 - app không in leak
+ok 7 - app dùng được 4 cap được phép (req/evt/frame/vspace)
+ok 8 - transport map Frame 4 KiB bridge ok=1
+ok 9 - gateway Register (manifest strict, kênh 5, instance 3, root 30, windows=5)
+ok 10 - gateway Patch msg=1 ops=4 versions=5 windows=5 (app SDK render→patch)
+ok 11 - pid app=250 đọc từ dòng rig kernel
+ok 12 - heartbeat app→gateway nhận Ok (msg=2)
+ok 13 - app in latency register/patch (lat_ns)
+ok 14 - app in latency patch (lat_ns)
+# kt872-sample-app.sh: token Agent(2) mint qua Local (độ dài 68 B; không in token)
+ok 15 - gateway gỡ app (teardown ch=5 live=0), kernel/gateway không PANIC
+ok 16 - driver check 1: WS guest-direct Hello Agent(2) + Attach Ack; seq=32 windows=5
+ok 17 - driver check 2: app Window id=10 label=Sample children=4 [Count: 0, Go, Sleep, Note] TextField=ViFastOs; seq=32
+ok 18 - driver check 3: Processes (KT-884) hiển thị pid=250 state=Ready (pid app thật từ PS_REPLY)
+ok 19 - driver check 4: crash: app Window cũ (root=10) bị gỡ khỏi cây WS; seq=39
+ok 20 - driver check 5: gateway còn sống sau app fault: Session Heartbeat ⇒ Ack, WS không rớt
+ok 21 - driver check 6: Processes vẫn thấy app pid thật sau fault, state chuyển Ready→Inactive: pid=250 state=Inactive
+ok 22 - Native: PPM P6 trước/sau teardown khác 104566 byte (cửa sổ app vẽ thật bởi renderer generic)
+ok 23 - Native cùng cây: register windows=5 / teardown windows=4
+ok 24 - app fault sau Register+Patch: '# app872: fault now'
+ok 25 - kernel báo fault app qua rig (stop=fault code=139)
+ok 26 - procsrv nhận fault_ep (recv exit code=139)
+ok 27 - gateway không PANIC sau fault
+ok 28 - shell còn sống sau app (crash): echo after
+ok 29 - audit-head đã phát (sink bền fail-closed)
+ok 30 - halt sạch: shell_exit=0
+ok 31 - audit sạch (CRC + hash-chain + summary app; records=4 seqs=1..4 chain_bad=0 crc_bad=0 torn=0)
+# kt872-sample-app.sh: checks=31 fails=0 mode=crash logdir=/tmp/kt896-kt872-fault-clean

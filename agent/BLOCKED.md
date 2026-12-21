@@ -10,13 +10,13 @@
 
 `KT-848` giữ ở U6, **chưa có trong `QUEUE`** cho tới khi có phần cứng/log máy x86 K5′. Trong backlog
 **v0.1** (`D2-387`..`D2-395`, bản **v0.1.3**), **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`):
-**41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ **137 hàng — 136 DONE, 0 READY, 0 REVIEW,
+**41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ **138 hàng — 137 DONE, 0 READY, 0 REVIEW,
 1 BLOCKED** (`KT-732`, ngoài v0.1). `KT-732` là task BLOCKED tồn đọng duy nhất ngoài backlog v0.1.
 **M0–M4 ĐẠT**; **M5** báo cáo `KT-876` DONE (ViScript host-only / guest No-Go, 0 code sản phẩm).
 Hậu v0.1.0 `KT-893` (spawn caps) + `KT-894` (TLB `timeouts=1`) + `KT-895` (tên state Processes,
-trả `DEBT-1`) DONE; chi tiết bằng chứng/cổng theo
+trả `DEBT-1`) + `KT-896` (`Invoke open` lặp phát `Upsert`, trả `DEBT-16`) DONE; chi tiết bằng chứng/cổng theo
 dõi ở [`STATE.md`](STATE.md) và [`QUEUE.md`](QUEUE.md). Nợ mở chính: `procsrv wait` mã cũ khi pid
-tái dùng (`DEBT-14`), `kt861` check12 tồn tại nền cũ (`DEBT-16`), freelist KT-862 phiên 2, ảnh gộp IME+app chưa
+tái dùng (`DEBT-14`), freelist KT-862 phiên 2, ảnh gộp IME+app chưa
 vừa heap termsrv 64 KiB, chưa có harness QEMU `kt873-*`, Password/URL/Number chưa có ô native,
 Web chưa gửi `Surrounding`; ảnh `app-rig-kt872` dùng stub IME ZST; drain IPI các nền khác chưa soi
 sau KT-894.
@@ -46,8 +46,8 @@ sau KT-894.
 | `DEBT-9` | `KT-887` + T2 `attempt4` | Stack boot kernel chỉ 64 KiB (dư 9.840 B trước `DM-21`; 160 trang cần thêm 9.984 B); spawn harness flaky `caps` 203/202; TLB `timeouts=1` flake | **`D2-395` chọn `A2→A1`**, `KT-891`/`KT-892`; spawn đã định vị + sửa **`KT-893`** (cap `Frame` cửa sổ nhận termsrv ngoài phạm vi spawn; `spawn_caps` + đồng bộ wait/reap; T2 pass2 118/118 + nightly core 3/3); TLB đã định vị + sửa **`KT-894`** (timer S-mode chen giữa tiêu kind `TlbFlush` và `ACKED`; `IrqGuard` giữ `SIE=0` suốt `drain_hart_current`; T2 pass1 118/118 + nightly core 3/3 + soak 7/7) |
 | `DEBT-10` | `KT-887` | `exec_bytes_with_stack` kiểm mapping bằng `GENERAL_MAX_MAPPINGS=4096` thay vì `mappings_cap()` runtime (1024) | `KT-888`/follow-up; hiện 204/1024, chưa chạm |
 | `DEBT-11` | `KT-887`/planner | Heap termsrv 64 KiB (16 trang) nằm trong `.bss` (`rt_heap_64k`); hướng C không chọn (cần DM map + vẫn 104..122/96 nếu cap 96) | **v0.2** (chỉ nếu cần thêm trang; DM riêng) |
-| `DEBT-12` | `KT-861` | Web Terminal thiếu action `run` (chỉ `set_value`); modal Confirm cần render mark mới hiện | **KT-888** (guest đang đóng băng `.rodata` 89 B); harness hiện 16/17 do check12 nền cũ (`DEBT-16`), các check còn lại chứng minh phần thật đang có |
+| `DEBT-12` | `KT-861` | Web Terminal thiếu action `run` (chỉ `set_value`); modal Confirm cần render mark mới hiện | **KT-888** (guest đang đóng băng `.rodata` 89 B); harness **17/17** chứng minh phần thật đang có |
 | `DEBT-13` | `KT-890` | Tách `termsrv_qemu/` dùng `--remap-path-prefix` tới path ảo (`tq/*`, `termsrv_qemu.rs`) để giữ `.rodata` 89 B; thêm panic site mới có thể tràn trang; sha ELF đổi do thứ tự module/line (size/ABI giữ) | Gỡ remap khi `KT-888` mở 160 trang; T2 sau KT-892 xác nhận; không thêm file có panic site vào termsrv trước đó |
 | `DEBT-14` | `KT-893` | `procsrv wait <pid>` trả mã exit cũ khi pid tái dùng trước khi entry cũ bị xoá; `spawn.sh` đã đồng bộ `spawn #8` nhưng sản phẩm chưa xoá entry cũ lúc spawn | Nợ công khai hậu v0.1.0; mở task khi có nhu cầu/ABI; chi tiết `kt893-spawn-caps-20261221.md` §5 |
 | `DEBT-15` | `KT-894` | Guard `SIE=0` trong `drain_hart_current` mới áp cho riscv64; đường drain/timer/IPI tương ứng của aarch64/x86_64 chưa được soi/đo flake TLB | Nợ công khai hậu v0.1.0; mở task nếu TLB timeout tái diễn trên nền khác; chi tiết `kt894-tlb-drain-20261221.md` §5 |
-| `DEBT-16` | `KT-895` | `kt861-web-parity` check12 `static-host-off-ws-alive` đỏ trên base main `157dc9112` (không chứa KT-895): sau `KT-873` Elm keyed diff, mở lại `notes.txt` là no-op nên không phát `Upsert` notes; kèm 1 lượt heap OOM thoáng qua (`alloc fail size=1560 used=50064/65536`) | Nợ công khai hậu v0.1.0; mở task riêng khi tiếp tục (đề xuất `KT-896`), không nới check12/không che; log `kt895-process-states-20261221/` |
+| `DEBT-16` | `KT-895` | `kt861-web-parity` check12 `static-host-off-ws-alive` đỏ trên base main `157dc9112` (không chứa KT-895): sau `KT-873` Elm keyed diff, mở lại `notes.txt` là no-op nên không phát `Upsert` notes; kèm 1 lượt heap OOM thoáng qua (`alloc fail size=1560 used=50064/65536`) | **Đã trả ở `KT-896` (2026-12-21)**: `Invoke open` lặp phát `Upsert` (`notify_file_open` + so version), không sửa harness; `kt861` 17/17 (check12), host 44+34, kt884 15/15, kt872 35/35+31/31; chi tiết `kt896-open-upsert-20261221.md` |

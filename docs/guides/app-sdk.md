@@ -98,7 +98,8 @@ journal [`kt873-sdk-files-editor-20261220.md`](../../agent/JOURNAL/kt873-sdk-fil
   dẫn tương đối lồng nhau (≥2 đoạn; chặn `.`/`..`/`audit.log`; tên ≤ `NAME_MAX`). Thư mục hiện tại
   bắt đầu `/`; node `ListItem` có action `open/select/delete/save/rename`, **`Window "Files"`** có
   `create/mkdir/up` (`files_list_id()` trả Window Files). `select` chỉ đánh dấu chọn; `open` trên
-  thư mục điều hướng; `rename`/`create`/`mkdir` đi gateway Local (`send_local_write`: lease →
+  thư mục điều hướng; `open` tệp đọc preview thật, và `Invoke open` lặp lại tệp đã mở vẫn phát
+  `Upsert` (chạm version/seq — `KT-896` trả `DEBT-16`); `rename`/`create`/`mkdir` đi gateway Local (`send_local_write`: lease →
   policy → backend → audit). Prompt nhập tên (Elm state `Prompt`, Label `prompt` động): `Alt+N` tạo
   tệp, `Alt+M` tạo thư mục, `Alt+W` đổi tên, `Alt+U` lên thư mục cha; ASCII/Backspace/Enter/Esc;
   Enter gửi action Local, fail-closed, audit.
