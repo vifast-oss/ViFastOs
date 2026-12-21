@@ -465,6 +465,11 @@ if printf '%s' "$GP1" | grep -qE '^[0-9]+$'; then
     wait_g "# product spawn exit: pid=$GP1 stop=exit code=0\$" || true
     check "spawn #1: con in argv + Exit 0" "$GLOG" '# hello: argv n=3 a=/hello\.elf b=a c=b$'
     check "spawn #1: exit code=0" "$GLOG" "# product spawn exit: pid=$GP1 stop=exit code=0\$"
+    # **KT-906** — chờ `procsrv` đã tiêu `FAULT_EXIT` (`# proc: recv exit`) và kernel reap xong
+    # trước khi kiểm `reap`/gửi `wait`; nếu không, dưới tải T2 TAP reap/wait có thể đỏ oan dù
+    # marker xuất hiện muộn (bằng chứng: T2 KT-904 pass1 TAP 26/27 thiếu, check reap=7 sau đó xanh).
+    wait_g "# proc: recv exit pid=$GP1 code=0\$" "$GSTEP" || true
+    wait_g "# product spawn reap: pid=$GP1 va_slot=7 tcb_slot=15 sc_slot=26 arena_slot=54 inactive=1 .* check=1\$" "$GSTEP" || true
     check "spawn #1: reap sạch (inactive=1 check=1)" "$GLOG" \
         "# product spawn reap: pid=$GP1 va_slot=7 tcb_slot=15 sc_slot=26 arena_slot=54 inactive=1 .* check=1\$"
     send_line "wait $GP1"
