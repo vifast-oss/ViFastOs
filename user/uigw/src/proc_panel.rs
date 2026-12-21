@@ -234,6 +234,14 @@ impl DesktopBackend {
         if same {
             return false;
         }
+        // KT-897: shell đổi state process chỉ làm nhãn đổi (số mục giữ nguyên). Cập nhật tại
+        // chỗ, tránh view/render toàn cây (~10 KiB đỉnh heap) mỗi nhịp; thêm/gỡ vẫn qua Elm.
+        if let Some(changed) = self.elm_set_processes_in_place(tree, &mut rows) {
+            if changed {
+                self.proc_count = n;
+            }
+            return changed;
+        }
         let changed = self.elm_dispatch(tree, Msg::Processes(rows));
         if changed {
             self.proc_count = n;

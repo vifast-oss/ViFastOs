@@ -11,8 +11,8 @@ Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-k
 stack boot/DM-21b→DM-21, §4.6 trả lời KT-869, §6.4 bản đồ harness/cổng). **41 task v0.1** (`KT-855..KT-892`,
 gồm `KT-865b/866b/880b`): **41 DONE** (KT-855..KT-892, thêm KT-873, KT-874, KT-875, KT-876, KT-880b),
 **0 READY, 0 REVIEW, 0 BLOCKED**;
-`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **138 hàng — 137 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
-(sau `KT-896` hậu v0.1.0).
+`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **139 hàng — 138 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
+(sau `KT-897` hậu v0.1.0).
 
 **Hậu v0.1.0 — `KT-893` DONE (2026-12-21):** sửa flake `spawn caps` 203/202: thêm `spawn_caps=`
 phạm vi spawn (cap `slot=None` hoặc trong CNode gốc) vào evidence pool/reap, harness so
@@ -54,6 +54,18 @@ xanh **44 lib + 34 integration**; `kt861` **17/17** (check12 xanh, heap 36088/65
 **124/160**), `kt884` **15/15**, `kt872` **35/35 + 31/31**; 0 đổi ABI/`spec`/kernel. Journal:
 [`kt896-open-upsert-20261221.md`](JOURNAL/kt896-open-upsert-20261221.md) + log
 [`kt896-open-upsert-20261221/`](JOURNAL/kt896-open-upsert-20261221/).
+
+**Hậu v0.1.0 — `KT-897` DONE (2026-12-21):** trả phần tái hiện của `DEBT-11`: stress `kt861`
+**5 lượt → 4 đỏ** `# u1a: alloc fail size=1560 align=8` ngay sau `confirm=pending` (heap 64 KiB
+phân mảnh khi mỗi nhịp process refresh dựng `Elem`/`render` toàn cây ~10 KiB). Sửa: fast-path
+`DesktopElm::set_processes_in_place` + `refresh_processes` cập nhật nhãn tại chỗ khi số mục
+không đổi (thêm/gỡ vẫn qua Elm keyed diff); **không nới heap/ngưỡng, không sửa `freelist`/harness**.
+Xanh: host **44 lib + 34 integration**; **14/14 lượt** `kt861` 17/17 (clean heap 36032/65536,
+ELF **124/160**, 406.024 B, sha `8822bb18ec489426`), `kt884` **15/15**, `kt872` **35/35 + 31/31**;
+0 đổi ABI/`spec`/kernel. Journal:
+[`kt897-heap-oom-20261221.md`](JOURNAL/kt897-heap-oom-20261221.md) + log
+[`kt897-heap-oom-20261221/`](JOURNAL/kt897-heap-oom-20261221/). `DEBT-11` vẫn mở (heap cap 64 KiB
+và `freelist` tổng quát chưa sửa).
 
 **Cổng cuối v0.1.0** (cùng inputs `bc6049c82e72db3b`, dirty=0; log gốc
 [`kt880b-873-merge-20261221/`](JOURNAL/kt880b-873-merge-20261221/)): T2 `gate --fast` **118/118**
@@ -175,6 +187,7 @@ không thêm bước T2 nếu chưa duyệt; đợt cập nhật này **0 code/`
 | KT-894 | **P1** Đóng flake `product-smp` TLB `timeouts=1` sau v0.1.0: điều tra drain IPI/timer và ack TLB; giữ SIE=0 trong cửa sổ tiêu kind→ack; test đỏ-trước ktest TAP 65 + T2/nightly | KT-893 | 2 h | DONE | **DONE 2026-12-21**: code merge `f8f2c9792`; `IrqGuard` đầu `drain_hart_current` (timer S-mode không chen giữa tiêu `TlbFlush` và `ACKED`, không chờ BKL trong drain); hook ktest `set_drain_test_hook` + `on_drain`, TAP 65 thêm `drain_ok`, regex evidence `# drain:`; đỏ-trước `ktest 70/71` (`irq_enabled=1`), xanh `71/71` 9/9 ảnh; standalone product-smp 3 lượt 54/54; T2 pass1 **118/118** (product-smp 56/56, smp4/8 `timeouts=0`; `spawn` 93/93), wall 1.687.175 ms, `inputs=6031af112109cc4a`; nightly `--core` **3/3** (L1 591 s, Miri 809 s, đột biến 2983 s; evidence `nightly-20261221-072630-f8f2c9792`); nightly `--soak` **7/7** `@44e5f76c6` (164/372/501/503/9/6/10 s; evidence `nightly-20261221-084555-44e5f76c6`); `check` PASS; 0 đổi `spec/`/ABI/user ELF, 0 thêm bước T2; nợ: chưa soi drain các nền khác |
 | KT-895 | **P1** Trả `DEBT-1`: Processes hiển thị tên state đọc được (`format_proc_label` dùng `proc_state_name`), cập nhật test host + regex harness KT-861/872/884; đo ELF | KT-884 | 2 h | DONE | **DONE 2026-12-21**: `proc_panel.rs` nhãn tên (bí danh `format_proc_label_named`); host đỏ-trước `40 passed; 3 failed` → xanh lib **43** + integration **34**; `kt884` **15/15** (ELF **124/160**, heap 32136/65536), `kt872` normal **35/35** + fault **31/31** (`state=Ready`/`Inactive`); `kt861` process checks xanh nhưng check12 `static-host-off-ws-alive` đỏ — tái hiện trên base `157dc9112` (không do KT-895), đã trả ở `KT-896`; 0 đổi ABI/`spec`/kernel; journal `kt895-process-states-20261221.md` |
 | KT-896 | **P1** Đóng `DEBT-16`: `invoke open` trên Files đã mở phải phát `Upsert` (check12 KT-861); không sửa kỳ vọng harness | KT-895 | 2 h | DONE | **DONE 2026-12-21**: `DesktopElm::notify_file_open` + so version trong `open_node`; host test đỏ-trước `seq 18 -> 18`, xanh **44 lib + 34 integration**; `kt861` **17/17** (check12, ELF 124/160, heap 36088/65536), `kt884` 15/15, `kt872` 35/35 + 31/31; 0 ABI/`spec`/kernel; journal `kt896-open-upsert-20261221.md` |
+| KT-897 | **P0** Tái hiện/đóng lỗi heap termsrv: `kt861` 4/5 đỏ `alloc fail size=1560` ngay sau `confirm=pending`; sửa đỉnh heap tạm của refresh Processes mà không nới ngưỡng/heap/freelist | KT-896 | 2 h | DONE | **DONE 2026-12-21**: fast-path `DesktopElm::set_processes_in_place` + `refresh_processes` (thêm/gỡ vẫn qua Elm); đỏ-trước 5 lượt `kt861` 4 đỏ OOM → xanh **14/14 lượt** `kt861` 17/17 (clean heap 36032/65536, ELF 124/160, 406.024 B, sha 8822bb18ec489426), host **44+34**, `kt884` **15/15**, `kt872` **35/35+31/31**; 0 sửa harness/kỳ vọng, 0 ABI/`spec`/kernel; `DEBT-11` vẫn mở; journal `kt897-heap-oom-20261221.md` |
 
 ## Chặng U5 — Mạng OS tự chủ (`D2-379`: `KT-841b`, `KT-844a`, `KT-844b`, `KT-845`, `KT-846a`, `KT-846b`)
 

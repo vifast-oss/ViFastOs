@@ -1,0 +1,497 @@
+
+OpenSBI v1.8.1
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : riscv-virtio,qemu
+Platform Features           : medeleg
+Platform HART Count         : 1
+Platform HART Protection    : pmp
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : syscon-reboot
+Platform Shutdown Device    : syscon-poweroff
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 321 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 65 KB
+Firmware Heap Offset        : 0x47000
+Firmware Heap Size          : 37 KB (total), 0 KB (reserved), 12 KB (used), 23 KB (free)
+Firmware Scratch Size       : 4096 B (total), 1464 B (used), 2632 B (free)
+Runtime SBI Version         : 3.0
+Standard SBI Extensions     : time,rfnc,ipi,base,hsm,srst,pmu,dbcn,fwft,legacy,dbtr,sse
+Experimental SBI Extensions : none
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*
+Domain0 Region00            : 0x0000000080040000-0x000000008005ffff M: (F,R,W) S/U: ()
+Domain0 Region01            : 0x0000000080000000-0x000000008003ffff M: (F,R,X) S/U: ()
+Domain0 Region02            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region03            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region04            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region05            : 0x000000000c400000-0x000000000c5fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x000000000c000000-0x000000000c3fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region07            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x0000000087e00000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.12
+Boot HART Base ISA          : rv64imafdch
+Boot HART ISA Extensions    : sstc,zicntr,zihpm,zicboz,zicbom,sdtrig,svadu
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 16 (0x0007fff8)
+Boot HART Debug Triggers    : 2 triggers
+Boot HART MIDELEG           : 0x0000000000001666
+Boot HART MEDELEG           : 0x0000000000f4b509
+TAP version 13
+1..1
+# k3 image=product (kernel tháº­t trÃªn QEMU virt, khÃ´ng pháº£i model)
+# build: algo=kt134-v6 inputs=71d7051d74dcc4d3 dirty=1
+# conf image: build=e2a0d0ee2d19209a text=269044
+# bootinfo: v=1 arch=riscv64 source=dtb n_harts=1 boot_hart=0
+# bootinfo: ram n=1 bytes=0x8000000
+# bootinfo: ram[0]=0x80000000+0x8000000
+# bootinfo: harts=0 timebase=0x989680
+# bootinfo: plic=0xc000000 gic=none gic_cpu=none apic=none uart=ns16550@0x10000000 ecam=0x30000000
+# bootinfo: acpi=no pm1a=none
+# bootinfo: source=dtb ram=0x80000000 size=0x8000000 uart=0x10000000 plic=0xc000000 pci=0x30000000
+# bootinfo: pci_mmio32=0x40000000 pci_mmio64=0x400000000 source=dtb size32=0x40000000 size64=0x400000000
+# rtc: epoch=1797849986 src=google,goldfish-rtc pa=0x101000 raw_ns=1797849986229083000
+# tlb: asid=0 generation=0 satp_asid=0 active_on=0x1
+# obj: arena=0x804f8000-0x80510000 bytes=98304 untyped=2 window=0x40000000 pa0=0x82000000 pa1=0x80000000 physmap=1 healthy=1
+# mmu: satp=0x80000000000804e8 mode=8 root=0x804e8000 tables=11 used=45056 arena=0x804e8000-0x804f8000 kernel_end=0x804e8000
+# mmu map: high=0xffffffc040000000 physmap=0xffffffc000000000 guard=0x80400000-0x80401000 guard_none=1 alias=1
+# hart=0 timebase_hz=10000000 tick_hz=100 time=1499990 stvec=0x802000a0 direct=true
+# core: product addr=0x80521000 bytes=703944 pin=786432 image_cap=262144 untyped=65536 retype=1 configure=1 suspend=1 resume=1 state_ready=1 objects=5 caps=4 caps_expected=4 used=0 check_caps=1 check_bytes=1 check_all_bytes=1 check_sched=1 footprint_ok=1
+# plic: base=0xc000000 ndev=95 hart=0 ctx=1 threshold=0 priority_uart=1 enable_ctx=1 enable_mmode=0 claim_idle=0
+# uart irq: irqs=8 claims=8 completes=8 balanced=1 spurious=0 unexpected=0 last_irq=10 last_iir=0x2 ier_off=1 plic_enable=0
+# timer arm: now=1597850 first_deadline=1697850 tick_ticks=100000 tick_hz=100 timebase_hz=10000000 sie_stie=1 sstatus_sie=1
+# timer: ticks=1 delta_ns=145491000 late=1 missed=13 non_monotonic=0 last=3052760 deadline=3097850 sret_sie=1
+# smp: boot=0 harts=1 present=0x1 online=0x1 started=0x0 absent=0xfe timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
+ok 1 - k3 boot
+# k3 shell: handoff product-shell=1
+# product load: procsrv=[0x4000000c,0x40003000) asid=1 segs=3 stack=1 ok=1 shell=[0x40008884,0x4000e000) asid=2 segs=3 stack=2 ok=1 wx=0 high_unmapped=1
+# product ring: pa=0x81200000 va=0x43000000 slots=32 slot_bytes=32 check=1 mapped_shell=1
+# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400400000 kind=mem64 status=assigned
+# product shell: harts=1 procsrv=0x31 shell=0x33 victim=0x35 kern=0x37 const:ep_proc=2 const:ep_ps=5 const:ep_events=8 const:slot_cspace=20 const:input_mode=serial const:inject=0
+# product rx: const:window_ticks=20000 const:watchdog_s=600 const:rx_path=uart-rx-irq->plic->ring->u-mode
+# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400000000 kind=mem64 status=assigned
+# product iommu: no device err=nodevice ok=0 (DMA khong duoc bao ve, IOVA = PA)
+# product ns: u-mode rig ep=28 tcb=76 mappings=28 namesrv=1 early=1
+# product net: u-mode rig ram_untyped=8MiB dev_pa=0x400400000 ecam=0x30000000 tcb=126
+# trap: hart=0 class=0 scause=0x8 frame=0x80414ee0 src=u-mode
+# u1a: heap src=frame frames=2
+# net: irq line=34 pin=1 handler=0 bound=1 mode=notification
+# net: device mac=52:54:00:12:34:56 ioas=18 tx_good=0
+# net: device ecam_pa=0x30000000 mac_ok=1 tx_frames=0 rx_frames=0 errors=0
+# ns: neg lookup name=absent err=SlotEmpty(8) got=8 failclosed=1
+# ns: neg register name=dup err=SlotOccupied(7) got=7 first=0 failclosed=1
+# ns: neg register name=BAD! err=InvalidArgument(5) got=5 failclosed=1
+# ns: neg register name=k8 err=Busy(14) got=14 entries=8 failclosed=1
+# ns: neg count=4 probe-entries=1 (bang that khong doi)
+# ns: up ep=28 reply=29 window=13,14,15,16 cap_base=48 entries=8
+# ns: register name=net ep=48 ok=1 cap=ok
+# ns: register name=net ep=9 ok=1 cap=ok
+# net: dhcp ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 dns=10.0.2.3 server=10.0.2.2 prefix=24 lease_s=86400 attempts=2
+# net: ifconfig ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 prefix=24 state=up
+# net: ping 10.0.2.2 ok n=1 sent=1 rtt_ms=66
+# net: socket icmp open=0 connect=0 send=0 recv=0 close=0
+# net: tcp connect 10.0.2.2:45678 state=closed recv=0 send=15 close=0
+# net: irq_stats bound=1 irq_wakes=6 irq_timeouts=0 acks=6 isr_hits=6 ack_err=0 waits=6 last_err=0 last_mr0=0x400000000 last_mr1=0x400000000 precheck=6
+# net: serve turns=8 served=1 send_err=0 recv_err=14 sessions=1 daemon=1
+# net: daemon free self-session handle=3 close=1 live=0
+# net: daemon=1 keepalive=1 unregister=0 (product-general)
+# product net irq: windows=6 got=6 deadlines=0 claims_delta=6 last_irq=34 state_after=2
+# product net: shell ep=45 reply=48 buf=51 buf_pa=0x82015000 req=1 rep=1
+# product pci: ecam=0x30000000 mmio=0x400000000 ram_untyped=1 pci_mmio=1 irq_ctrl=1 self_vspace=1 shell_slots_empty=4 shell_fail_closed=1
+# u1a: heap src=frame frames=2
+# pci: found=0 ecam=0x30000000 map=ok
+# sys: nr=14 err=0 value=0 tcb=154 state=Inactive src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=154 state=Inactive
+# product pci: probe_turns=1 probe_stop=exit exit_code=0
+# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x400000000 ecam=0x30000000 tcb=195 mappings=97
+# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400800000 kind=mem64 status=assigned
+# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400600000 kind=mem64 status=assigned
+# pci: mmio64=0x400000000 source=dtb size=0x400000000 status=fail-closed err=NoDevice stage=nodevice
+# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400a00000 kind=mem64 status=assigned
+# product term: desktop gpu=open input=open
+# product term: desktop tablet=nodev
+# product term: desktop rng=open
+# product term: u-mode rig ep=9 tcb=341 slot=6 max=12 mappings=222 termsrv=1 shell_ep=53
+# product term: ring va=0x43000000 mapped=1 (consumer duy nhat = termsrv)
+# product term: fs audit ep=31 frame=32 caps=1
+# product term: ws net ep=46 reply=47 caps=1
+# product term: proc ps ep=33 reply=34 caps=1
+# proc: up proto=wait/kill
+# u1a: heap src=frame frames=2
+# fs: nvme_present=0 (1 = con poll ns.vidl truoc khi mount, 0 = Recv chan)
+# trap: hart=0 class=1 scause=0x8000000000000005 frame=0x80414ee0 src=u-mode
+# blk: ecam_unmap=1 (tra lai o MAX_MAPPINGS cho anh exec)
+# blk: bdf=0:1.0 vendor=0x1af4 device=0x1001 class=0x010000
+# blk: bar=4 base=0x400000000 size=16384 va=0x60000000 iova=pa
+# iommu: unavailable (IOVA = PA, khong co virtio-iommu)
+# blk: cap=4 q=8 ver1=1 flush=1 dma_pa=0x400000000
+# blk: irq line=33 pin=1 handler=0 bound=1 mode=notification
+# term: up ok=1
+# term: core put=1 get_end=1 out=2 ok=1
+# term: core resize=1 get_size=1 bounds=1 default=80x24 ok=1
+# fs: probe block1_magic=56463034 formatted=1
+# fs: mount begin
+# ns: register name=term ep=48 ok=1 cap=ok
+# term: register name=term ep=9 ok=1 cap=ok
+# rng: bytes=2048 dist=54 ok=1
+# term: desktop: tablet=0 reason=NotFound
+# fs: medium=virtio-blk sectors=8192 formatted=1 used=4 total=8162
+# blk: irq_wakes=13 irq_timeouts=0 acks=13 isr_hits=13 polls=0 ack_err=0
+# fs: mount ok replay=0 migrated=0 flush=1
+# fs: recv label=0xa mr0=0x0 info=0xa
+# fs: reply ok label=0x8000a len=1 chan=1
+# fs: serve turns=1 served=0 errors=0 fds=0 chan=recv
+# [UIGW] lease holder=none seq=1
+   ViFastOs DesktopTerminalDTerminalViFast desktop
+	set_valuesize80x24     
+# [UIGW] stats audit=0 seq=1 heap=10104/65536
+# [UIGW] audit-recover records=0 torn=0 corrupt=0
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=0 hash=0000000000000000000000000000000000000000000000000000000000000000 len=0
+# term: desktop=1 ioas_gpu=-1 ioas_kbd=-1 tablet=0
+# [UIGW] ready heap=20864/65536
+# term: serve ep=9 reply=29 window=13,14,15,16 buf=0x60600000+128 stage=1024 ring=1 va=0x43000000
+# net: serve client=shell served=1 unmapped=0 cap_bad=0
+# [UIGW] ws listen port=8080 ok=1
+ Filescreatemkdirup  ViFastOs Desktop  	hello.txt"openselectdeletesaverename  Filescreatemkdirup  	notes.txt"openselectdeletesaverename  Filescreatemkdirup  z-alpha.txt"openselectdeletesaverename  	Filescreatemkdirup  
+	editorclosed  Filescreatemkdirup	  
+	Processes  ViFastOs Desktop
+  Text  ViFastOs Desktop
+  $noteViFastOs	set_value  Text 
+# [UIGW] stats audit=0 seq=17 heap=21968/65536
+# term: put n=39 bytes=39 total=39 dropped=0 status=ok
+# shell: up cmds=help/echo/ps/wait/kill/ls/cd/pwd/cat/write/time/uptime/date/sync/stat/truncate/jobs/mkdir/rm/mv/ln/fsck/uname/free/df/loop/shutdown/reboot/run/runfs/exec/spawn/nc/listen/exit
+# shell: input=ring va=0x43000000
+shell>
+ ÿTerminaløViFast desktop
+# shell: up cmds=help/echo/ps/wait/kill/ls/cd/pwd/cat/write/time/uptime/date/sync/stat/truncate/jobs/mkdir/rm/mv/ln/fsck/uname/free/df/loop/shutdown/reboot/run/runfs/exec/spawn/nc/listen/exit
+# shell: input=ring va=0x43000000
+shell>
+	set_value 
+# [UIGW] stats audit=0 seq=18 heap=22608/65536
+# term: get status=1 n=0
+# [LOCAL] pair mint id=1 actor=agent:2 profile=agent ttl=36000 token=vf1_597fad85f33cefc18026278b92f2117be143f480e410c912e336d05933ba74cd
+# [UIGW] audit seq=18 actor=local op=action decision=allow reason=- ticket=-
+# [UIGW] audit-durable seq=1 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=1 hash=e74f73d21c74d5256093b7692b0d5179dbf0bbb91f11b1569a03c135e8761ba6 len=105
+# [UIGW] ws accept slot=0 handle=5 clients=1
+# [UIGW] ws hello slot=0 actor=agent id=2 client=3
+# [UIGW] native sel=0
+# [UIGW] ws accept slot=1 handle=6 clients=2
+# [UIGW] ws hello slot=1 actor=agent id=2 client=4
+ $
+pid=49 state=BlockedOnRecv  
+	Processes  
+pid=51 state=Ready  
+	Processes  
+pid=53 state=Inactive  
+	Processes 
+# [UIGW] stats audit=1 seq=24 heap=35736/65536
+# [UIGW] audit seq=24 actor=agent op=req_write decision=allow reason=- ticket=-
+# [UIGW] audit-durable seq=2 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=2 hash=513ceaecaa9d6af09b0ac0315e7eafde1700b308765850a3dabc502515d37a3d len=179
+# [UIGW] lease holder=agent seq=25
+  
+# [UIGW] stats audit=2 seq=25 heap=35768/65536
+# [UIGW] native sel=1
+# [UIGW] audit seq=25 actor=agent op=action decision=allow reason=- ticket=-
+# [UIGW] audit-durable seq=3 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=3 hash=1099a16ac64bda2fe745d7fd903e3a9f8b7c62bc0cfb697cd89680f6dfdd568f len=256
+ 	hello.txt"openselectdeletesaverename  H	notes.txtreal-notes-contentopenselectdeletesaverename 
+# [UIGW] stats audit=3 seq=27 heap=37376/65536
+ %
+pid=51 state=BlockedOnReply 
+# [UIGW] stats audit=3 seq=28 heap=37400/65536
+# term: get status=0 n=1 total=1
+# term: get status=0 n=2 total=3
+# shell: ps n=3
+  pid=49 state=BlockedOnRecv
+  pid=51 state=Ready
+  pid=53 state=Inactive
+# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+shell>
+ ÿTerminal€5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665&026a0201020100
+shell>
+	set_value 
+# [UIGW] stats audit=3 seq=29 heap=37648/65536
+# term: get status=0 n=1 total=4
+# term: get status=0 n=2 total=6
+# shell: ps n=3
+  pid=49 state=BlockedOnRecv
+  pid=51 state=Ready
+  pid=53 state=Inactive
+# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+shell>
+ 
+pid=51 state=Ready 
+# [UIGW] stats audit=3 seq=30 heap=37624/65536
+# term: get status=0 n=1 total=7
+# term: get status=0 n=1 total=8
+# term: get status=0 n=1 total=9
+# shell: ps n=3
+  pid=49 state=BlockedOnRecv
+  pid=51 state=Ready
+  pid=53 state=Inactive
+# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+ %
+pid=51 state=BlockedOnReply 
+# [UIGW] stats audit=3 seq=31 heap=37640/65536
+shell>
+  
+pid=51 state=Ready 
+# [UIGW] stats audit=3 seq=32 heap=37624/65536
+# term: get status=0 n=1 total=10
+# term: get status=0 n=1 total=11
+# term: get status=0 n=1 total=12
+# shell: ps n=3
+  pid=49 state=BlockedOnRecv
+  pid=51 state=Ready
+  pid=53 state=Inactive
+# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+shell>
+ %!
+pid=51 state=BlockedOnReply 
+# [UIGW] stats audit=3 seq=33 heap=37640/65536
+# term: get status=0 n=1 total=13
+# term: get status=0 n=1 total=14
+# term: get status=0 n=1 total=15
+# shell: ps n=3
+  pid=49 state=BlockedOnRecv
+  pid=51 state=Ready
+  pid=53 state=Inactive
+# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+shell>
+ "
+pid=51 state=Ready 
+# [UIGW] stats audit=3 seq=34 heap=37624/65536
+# term: get status=0 n=2 total=17
+# term: get status=0 n=1 total=18
+# term: get status=0 n=1 total=19
+# term: get status=0 n=1 total=20
+# term: get status=0 n=1 total=21
+# term: get status=0 n=1 total=22
+# term: get status=0 n=1 total=23
+# term: get status=0 n=2 total=25
+# term: get status=0 n=1 total=26
+ %#
+pid=51 state=BlockedOnReply 
+# [UIGW] stats audit=3 seq=35 heap=37640/65536
+# term: get status=0 n=1 total=27
+# term: get status=0 n=1 total=28
+# term: get status=0 n=1 total=29
+# term: get status=0 n=1 total=30
+# shell: echo parity-ok
+shell>
+ ÿ$Terminal€901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+shell>
+# shell: &echo parity-ok
+shell>
+	set_value 
+# [UIGW] stats audit=3 seq=36 heap=37640/65536
+ %
+pid=51 state=Ready	 
+# [UIGW] stats audit=3 seq=37 heap=37624/65536
+# term: get status=0 n=1 total=31
+# term: get status=0 n=1 total=32
+# term: get status=0 n=1 total=33
+# term: get status=0 n=1 total=34
+# term: get status=0 n=1 total=35
+# term: get status=0 n=1 total=36
+# term: get status=0 n=1 total=37
+ %&
+pid=51 state=BlockedOnReply
+ 
+# [UIGW] stats audit=3 seq=38 heap=37640/65536
+# term: get status=0 n=1 total=38
+# term: get status=0 n=1 total=39
+# term: get status=0 n=1 total=40
+# term: get status=0 n=1 total=41
+# term: get status=0 n=1 total=42
+# term: get status=0 n=1 total=43
+# term: get status=0 n=1 total=44
+ '
+pid=51 state=Ready 
+# [UIGW] stats audit=3 seq=39 heap=37624/65536
+# term: get status=0 n=1 total=45
+# term: get status=0 n=2 total=47
+# term: get status=0 n=1 total=48
+# term: get status=0 n=1 total=49
+# term: get status=0 n=1 total=50
+ %(
+pid=51 state=BlockedOnReply 
+# [UIGW] stats audit=3 seq=40 heap=37640/65536
+# shell: echo kt861-render-1
+shell>
+ ÿ)Terminal€92073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+shell>
+# shell: echo parity-ok
+shell>
+# shell: echo &kt861-render-1
+shell>
+	set_value 
+# [UIGW] stats audit=3 seq=41 heap=37640/65536
+# [UIGW] audit seq=41 actor=agent op=action decision=pending reason=- ticket=1
+# [UIGW] audit-durable seq=4 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=4 hash=eb12b479d4b58cdfb4dd1bf669628d79952b7a93772c4b52c9fbea0c1a3bec39 len=337
+# [UIGW] confirm=pending ticket=1
+# [UIGW] stats audit=4 seq=41 heap=39320/65536
+# [UIGW] audit seq=41 actor=agent op=confirm decision=deny reason=confirm_non_local ticket=-
+# [UIGW] audit-durable seq=5 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=5 hash=e422a5dbc45213f56dac58f01dfb3034e520a7bf7c50c0833adc7ded0cf31b4c len=407
+ *
+pid=51 state=Ready 
+# [UIGW] stats audit=5 seq=42 heap=39744/65536
+ %+
+pid=51 state=BlockedOnReply 
+# [UIGW] stats audit=5 seq=43 heap=39736/65536
+# [UIGW] confirm=rejected ticket=1
+# [UIGW] audit seq=43 actor=local op=confirm decision=rejected reason=- ticket=1
+# term: desktop: confirm=cancel panel=Files index=0
+# term: desktop: audit confirm=rejected panel=Files index=0
+# [UIGW] audit seq=43 actor=agent op=action decision=rejected reason=- ticket=1
+# [UIGW] audit-durable seq=6 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=6 hash=2d20cb611f753b22c66688d48c9fd9914186c90585b15d08852896fa5e2a6844 len=488
+# [UIGW] stats audit=6 seq=43 heap=39664/65536
+# term: desktop: focus panel=Processes index=0
+# term: desktop: focus panel=Text index=0
+# term: desktop: focus panel=Terminal index=0
+# term: get status=0 n=1 total=51
+# term: get status=0 n=1 total=52
+# term: get status=0 n=1 total=53
+# term: get status=0 n=1 total=54
+# term: get status=0 n=1 total=55
+# term: get status=0 n=1 total=56
+# term: get status=0 n=1 total=57
+# term: get status=0 n=1 total=58
+# term: get status=0 n=1 total=59
+# term: get status=0 n=1 total=60
+# term: get status=0 n=1 total=61
+# term: get status=0 n=1 total=62
+ ,
+pid=51 state=Ready 
+# [UIGW] stats audit=6 seq=44 heap=39648/65536
+# term: get status=0 n=1 total=63
+# term: get status=0 n=1 total=64
+# term: get status=0 n=2 total=66
+# term: get status=0 n=1 total=67
+# term: get status=0 n=1 total=68
+# term: get status=0 n=1 total=69
+# term: get status=0 n=1 total=70
+ %-
+pid=51 state=BlockedOnReply 
+# [UIGW] stats audit=6 seq=45 heap=39664/65536
+# shell: echo kt861-render-2
+shell>
+ ÿ.Terminal€56376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+shell>
+# shell: echo parity-ok
+shell>
+# shell: echo kt861-render-1
+shell>
+# shell: echo &kt861-render-2
+shell>
+	set_value 
+# [UIGW] stats audit=6 seq=46 heap=39664/65536
+# [UIGW] audit seq=46 actor=agent op=action decision=pending reason=- ticket=2
+# [UIGW] audit-durable seq=7 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=7 hash=354dd9ef44e9fbd3a962adc3594dae2dbdf836df01474c19d6fbf38cfadfd183 len=569
+# [UIGW] confirm=pending ticket=2
+# [UIGW] stats audit=7 seq=46 heap=39816/65536
+ /
+pid=51 state=Ready 
+# [UIGW] stats audit=7 seq=47 heap=39800/65536
+ %0
+pid=51 state=BlockedOnReply 
+# [UIGW] stats audit=7 seq=48 heap=39816/65536
+# [UIGW] confirm=approved ticket=2
+# [UIGW] audit seq=51 actor=local op=confirm decision=approved reason=- ticket=2
+# term: desktop: confirm=ok panel=Files index=0
+# term: desktop: audit confirm=approved panel=Files index=0
+# [UIGW] native sel=0
+# [UIGW] audit seq=48 actor=agent op=action decision=approved reason=- ticket=2
+# [UIGW] audit-durable seq=8 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=8 hash=2f6e5cd12cf8a167e41ee1329e9f2f3d19c7f2c387ccbee9d760265fc619e2a0 len=650
+ 1  2Filescreatemkdirup	  3	notes.txt"openselectdeletesaverename 
+# [UIGW] stats audit=8 seq=51 heap=35744/65536
+# [UIGW] files refresh gen=2 n=2
+# [UIGW] stats audit=8 seq=51 heap=35744/65536
+# term: desktop: focus panel=Processes index=0
+# term: desktop: focus panel=Text index=0
+# term: desktop: focus panel=Terminal index=0
+# [UIGW] ws close slot=1 handle=6 reason=close clients=1
+# term: get status=0 n=1 total=71
+# term: get status=0 n=1 total=72
+# term: get status=0 n=1 total=73
+# term: get status=0 n=1 total=74
+# term: get status=0 n=1 total=75
+# term: get status=0 n=1 total=76
+# term: get status=0 n=1 total=77
+# term: get status=0 n=1 total=78
+# term: get status=0 n=1 total=79
+# term: get status=0 n=1 total=80
+ 4
+pid=51 state=Ready 
+# [UIGW] stats audit=8 seq=52 heap=35728/65536
+# term: get status=0 n=1 total=81
+# term: get status=0 n=1 total=82
+# term: get status=0 n=2 total=84
+# term: get status=0 n=1 total=85
+# shell: echo reconn-ok
+shell>
+ ÿ5Terminal€69643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
+shell>
+# shell: echo parity-ok
+shell>
+# shell: echo kt861-render-1
+shell>
+# shell: echo kt861-render-2
+shell>
+# shell: &echo reconn-ok
+shell>
+	set_value 
+# [UIGW] stats audit=8 seq=53 heap=35728/65536
+# [UIGW] ws accept slot=1 handle=7 clients=2
+# [UIGW] ws hello slot=1 actor=agent id=2 client=5
+# [UIGW] audit seq=53 actor=agent op=action decision=allow reason=- ticket=-
+# [UIGW] audit-durable seq=9 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=9 hash=24d73829e96cd5c3f1f59536825260c6fd6ff8935fe2c65ba2a318669032b7d9 len=728
+ H6	notes.txtreal-notes-contentopenselectdeletesaverename 
+# [UIGW] stats audit=9 seq=54 heap=37152/65536
+# [UIGW] audit seq=54 actor=agent op=action decision=allow reason=- ticket=-
+# [UIGW] audit-durable seq=10 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=10 hash=ef2226f352b7a5ca682f2a36cda877dd4c20769b6293106ba5930c4608d42226 len=806
+ H7	notes.txtreal-notes-contentopenselectdeletesaverename 
+# [UIGW] stats audit=10 seq=55 heap=37224/65536
+# [UIGW] ws close slot=0 handle=5 reason=close clients=1
+# [UIGW] audit seq=55 actor=agent op=action decision=allow reason=- ticket=-
+# [UIGW] audit-durable seq=11 ok=1
+# [UIGW] audit-head v=1 tag=c9b6aafc76fc2e1468d6cb26cbb7bd2a462c73ec45c493003026d0c9cfdc81a1 seq=11 hash=69ffbeea5b4a2eeecf95bf895259ca2f6737d5456f5df44bdf94d213ec941779 len=884
+# [UIGW] lease holder=none seq=56
+ 8 
+# [UIGW] stats audit=11 seq=56 heap=36088/65536
+# [UIGW] ws close slot=1 handle=7 reason=close clients=0
+qemu-system-riscv64: terminating on signal 15 from pid 91178 (<unknown process>)

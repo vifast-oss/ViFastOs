@@ -131,9 +131,21 @@ version trước/sau), **không sửa harness/kỳ vọng**; test host mới đ�
 `kt884` **15/15**, `kt872` **35/35 + 31/31**; 0 đổi ABI/`spec`/kernel. Log
 [`kt896-open-upsert-20261221/`](../../agent/JOURNAL/kt896-open-upsert-20261221/).
 
+**Hậu v0.1.0 — `KT-897` DONE (2026-12-21):** tái hiện và bỏ một đỉnh heap của `DEBT-11`: stress
+`kt861` **5 lượt → 4 đỏ** `# u1a: alloc fail size=1560 align=8` ngay sau `confirm=pending`
+(`free=15408 largest=1472`/`free=15536 largest=1384` do view/render toàn cây mỗi nhịp process
+refresh). Sửa `DesktopElm::set_processes_in_place` + fast-path `refresh_processes` (nhãn cập
+nhật tại chỗ khi số mục không đổi; thêm/gỡ vẫn qua Elm), **không nới heap 65536/ngưỡng, không
+sửa `freelist`/harness**; host **44 lib + 34 integration**, **14/14 lượt** `kt861` 17/17 (clean
+heap 36032/65536, ELF **124/160**, 406.024 B, sha `8822bb18ec489426`), `kt884` **15/15**,
+`kt872` **35/35 + 31/31**; 0 đổi ABI/`spec`/kernel. Log
+[`kt897-heap-oom-20261221/`](../../agent/JOURNAL/kt897-heap-oom-20261221/). `DEBT-11` vẫn mở:
+ngân sách 64 KiB và `freelist` tổng quát chưa sửa.
+
 1. Ảnh gộp IME + app chưa vừa heap termsrv 64 KiB (stub IME ZST/self-test ở `app-rig-kt872*`;
    ảnh thường/app-rig giữ IME thật + cây Elm).
-2. `freelist` KT-862 phiên 2 (app dùng bump 96 KiB); `rt_freelist` chưa điều tra xong.
+2. `freelist` KT-862 phiên 2 (app dùng bump 96 KiB); `rt_freelist` chưa điều tra xong (KT-897
+   chỉ bỏ đỉnh render toàn cây của refresh Processes, không sửa lõi cấp phát).
 3. Chưa có harness QEMU `kt873-*` (E2E Files/Editor/IME Editor/Notes/Processes trên host +
    `editor.sh`/`desktop.sh` mới); hồi quy merge cycle5 có trong §4; T2 **118/118** (gồm
    `desktop-sync` 16/16), nightly --core **3/3**, soak **7/7**, check **PASS** — log trong

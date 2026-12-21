@@ -1,0 +1,43 @@
+# kt861-web-parity.sh: ảnh=/tmp/kt896-kt861-target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 commit=9f31f26e83fca556ea9c085e85609bf7b8dec892 dirty=2 date_utc=2026-12-21T09:52:24Z 
+# kt861-web-parity.sh: image_sha256_16=b0a92b74e83c141e uigw=/tmp/kt896-kt861-target/debug/vifast-uigw
+# kt861-web-parity.sh: hostfwd 127.0.0.1:54086 → guest:8080; host tĩnh http://127.0.0.1:54087/ (không relay)
+TAP version 13
+# kt861-web-parity.sh: QEMU pid=73762 pgid=73762
+ok 1 - boot: ready + desktop=1 + ws:8080 + proc ps ep=33 reply=34 caps=1 + shell>
+# check 1: # [UIGW] ready heap=20864/65536; # product term: proc ps ep=33 reply=34 caps=1
+# token Agent(2) mint qua Local (68 B; không in token)
+# static host: http://127.0.0.1:54087 -> ws://127.0.0.1:54086/ws (host tĩnh không có /ws, không state/relay)
+# terminal node id=3 actions=[set_value] value="ViFast desktop # shell: up cmds=help/echo/ps/wait/kill/ls/cd/pwd/cat/write/time/uptime/dat"
+# kt861-web-parity: FAIL failures=5
+ok 2 - host-static-guest-direct-no-relay
+# check 1: host tĩnh: / + /config.js (ws=ws://127.0.0.1:54086/ws) + /app.js + /proto.js; /ws,/audit,/health ⇒ 404; không relay
+ok 3 - two-clients-same-tree-real
+# check 2: 2 Web client Agent(2) client=3/4 Attach ⇒ cùng cây/seq=24; Window Terminal/Files/Processes; Files=hello.txt,notes.txt,z-alpha.txt; Processes=3 ListItem pid/state (pid=49 state=BlockedOnRecv; pid=51 state=BlockedOnReply; pid=53 state=Inactive); Terminal thật (id=3)
+ok 4 - files-real-open-sync
+# check 3: Lease Agent(2) chủ client=3 tới cả 2; A Invoke open notes.txt (node=7) ⇒ Ack chỉ tới A + Upsert value="real-notes-content" (đọc fs.vidl thật) trên A(seq=27) và B(seq=27); 2 client cùng cây/seq=27
+ok 5 - processes-real-ps-crosscheck
+# check 4: shell ps (phím ảo monitor 'ps') n=3 pid=[49 51 53] = WS Window Processes pid=[49 51 53]; 3 ListItem pid=… state=<tên>; 2 client cùng cây/seq=27
+ok 6 - processes-refresh-shared
+# check 5: 4 lượt 'ps' (native) ⇒ state TCB đổi thật: A nhận 4 PROCCHANGE, B nhận 4; nhãn đổi (pid=51 state=BlockedOnReply, pid=51 state=Ready); pid giữ [49 51 53]; cùng cây/seq=33
+ok 7 - terminal-real-shared
+# check 6: native 'echo parity-ok'+ret ⇒ shell thật; WS Upsert Terminal (node=3) tới A seq=35 & B seq=35; cùng cây/seq=35; terminal tail="3746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100 shell> # shell: echo parity-ok shell> "
+ok 8 - confirm-local-only
+# check 7: Agent Invoke delete hello.txt (node=6) ⇒ Rejected(NeedsConfirmation) ticket=1; marker confirm=pending; không ConfirmRequest tới 2 Web client; không Remove; hello.txt còn
+not ok 9 - confirm-agent-forbidden
+# check 8: RESULT 8 fail Error: timeout 7000ms chờ Rejected Forbidden Confirm từ Agent (client=3, seq=37, events=0 mới)     at waitPred (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:345:13)     at async check8 (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:903:3)     at async runCheck (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:562:20)     at async main (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:1179:3)
+not ok 10 - confirm-native-reject
+# check 9: RESULT 9 fail Error: timeout 1800ms chờ serial marker confirm=rejected ticket=1     at waitSerial (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:127:13)     at async pressUntilMarker (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:830:17)     at async check9 (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:929:3)     at async runCheck (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:562:20)     at async main (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:1180:3)
+not ok 11 - confirm-native-approve
+# check 10: RESULT 10 fail Error: timeout 3000ms chờ serial marker focus panel     at waitSerial (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:127:13)     at async focusToTerminalFromFiles (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:960:15)     at async check10 (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:977:3)     at async runCheck (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:562:20)     at async main (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:1181:3)
+not ok 12 - reconnect-delta-no-lease-drift
+# check 11: RESULT 11 fail Error: timeout 3000ms chờ serial marker focus panel     at waitSerial (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:127:13)     at async focusToTerminalFromFiles (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:960:15)     at async check11 (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:1033:3)     at async runCheck (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:562:20)     at async main (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:1182:3)
+not ok 13 - static-host-off-ws-alive
+# check 12: RESULT 12 fail Error: check 11 chưa có A/B2     at check12 (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:1117:24)     at runCheck (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:562:26)     at main (/Users/mps/dvchd/ViFastOs/test/boot/lib/kt861_web_parity.js:1183:9)
+not ok 14 - heap/PANIC: stats='# [UIGW] stats audit=4 seq=37 heap=39288/65536' panic_hit=1 (xem /tmp/kt896-kt861-loop1/serial.log)
+not ok 15 - disk-real-after-shutdown: hello_missing=0 notes_ok=1 alpha_ok=1 (disk=/tmp/kt896-kt861-loop1/disk.img)
+# elf: /tmp/kt896-kt861-target/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf bytes=406024 sha256_16=ea5f14f7835c3097
+ok 16 - elf-frozen-pages: termsrv_desktop.elf 116 PT_LOAD + 7 stack + 1 IPC = 124/160 (≤ 160, KT-888/DM-21 profile-general; 7 stack + 1 IPC)
+ok 17 - launcher-product-scan: tools/uigw-desktop.sh không có hub/--desktop-relay/--serial
+# kt861-web-parity.sh: log=/tmp/kt896-kt861-loop1/serial.log static=/tmp/kt896-kt861-loop1/static.log driver=/tmp/kt896-kt861-loop1/driver.out disk=/tmp/kt896-kt861-loop1/disk.img
+1..17
+# kt861-web-parity.sh: 7/17 phép kiểm ĐỎ

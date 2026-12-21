@@ -15,7 +15,7 @@ use vifast_gateway_core::{AppBackend, FsError};
 use vifast_ui_proto::{Action, Actor, NodeId, Role, Value};
 
 use crate::elm_desktop::{
-    DesktopElm, DesktopState, EditorMeta, Msg, PanelItem, Prompt, PromptKind, NAME_MAX,
+    DesktopElm, DesktopState, EditorMeta, Msg, PanelItem, ProcRow, Prompt, PromptKind, NAME_MAX,
 };
 use crate::files_fs::{DesktopFs, FileItem, PREVIEW_MAX};
 use crate::text::{slice_to_string, MAX_TEXT};
@@ -323,6 +323,16 @@ impl DesktopBackend {
                 .unwrap_or(self.processes_window);
         }
         changed
+    }
+
+    /// **`KT-897`** — đường nhanh cập nhật nhãn Processes tại chỗ khi số mục không đổi;
+    /// `None` ⇔ cần `dispatch` đầy đủ (thêm/gỡ mục hoặc cây chưa khớp).
+    pub(crate) fn elm_set_processes_in_place(
+        &mut self,
+        tree: &mut TreeStore,
+        rows: &mut Vec<ProcRow>,
+    ) -> Option<bool> {
+        self.elm.as_mut()?.set_processes_in_place(tree, rows)
     }
 
     /// **`KT-873`** — mở prompt nhập tên; `Rename` điền sẵn tên mục đang chọn (tệp hoặc thư mục).

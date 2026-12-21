@@ -417,6 +417,44 @@ impl DesktopElm {
         self.rt.state()
     }
 
+    /// **`KT-897`** — cập nhật nhãn Processes **tại chỗ** khi số mục không đổi; tránh dựng
+    /// `Elem`/`Renderer::render` toàn cây cho mỗi lần shell đổi state process (đỉnh heap ~10 KiB
+    /// trên heap 64 KiB, gây `alloc fail size=1560` khi có Confirm đang chờ — `kt861`). Thêm/gỡ
+    /// mục vẫn đi `dispatch` đầy đủ để giữ NodeId/keyed diff. `None` ⇒ caller dùng `dispatch`.
+    /// `state.procs` được cập nhật để frame render đầy đủ sau không phát nhãn cũ trở lại.
+    #[inline(never)]
+    pub fn set_processes_in_place(
+        &mut self,
+        tree: &mut TreeStore,
+        rows: &mut Vec<ProcRow>,
+    ) -> Option<bool> {
+        let window = self.procs_window_id()?;
+        let children = tree.get(window)?.children.clone();
+        if children.len() != rows.len() || children.iter().any(|id| tree.get(*id).is_none()) {
+            return None;
+        }
+        let mut changed = false;
+        for (id, row) in children.iter().copied().zip(rows.iter()) {
+            let same = tree.get(id).and_then(|n| n.label.as_deref()) == Some(row.label.as_str());
+            if same {
+                continue;
+            }
+            if !tree.update_node(id, |n| n.label = Some(row.label.clone())) {
+                return None;
+            }
+            changed = true;
+        }
+        self.rt.state_mut().procs = core::mem::take(rows);
+        if changed {
+            for id in children {
+                if let Some(node) = tree.get(id) {
+                    self.rt.on_tree_upsert(node);
+                }
+            }
+        }
+        Some(changed)
+    }
+
     /// **`KT-873`** — cập nhật metadata Editor **tại chỗ**, **không render toàn cây**: đổi
     /// `state.editor`, `TreeStore::update_node` Label `editor` (1 `Mutation`), rồi đồng bộ version
     /// mirror (`on_tree_upsert`). Dùng khi chỉ Label này đổi (mở/lưu/đóng Editor): tránh churn
