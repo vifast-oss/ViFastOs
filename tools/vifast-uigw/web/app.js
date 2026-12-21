@@ -36,6 +36,9 @@
   // → ghi giá trị node qua `SetValue`. Chrome ngoài cây (`#token`, `#term-in`, form…) không đổi.
   let fieldFocus = { node: null, session: 0, mode: 0, preedit: '', restoring: false, rendering: false };
   const fieldDraft = new Map(); // nodeId → giá trị đã ghi lạc quan (chờ Upsert)
+  // **KT-901** — action_id SetValue lạc quan gần nhất của từng TextField: Rejected chỉ bỏ draft
+  // khi đúng action_id này (Rejected của action khác không được xoá bản nháp đang gõ).
+  const fieldSetAid = new Map(); // nodeId → action_id
   let fieldPendingKeys = []; // raw key chờ `InputEvent::Focus` cấp session
   const KEY_CODES = {
     Escape: 1, Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6, Digit6: 7, Digit7: 8,
@@ -570,11 +573,12 @@
     if (next === cur) return;
     fieldDraft.set(node, next);
     syncFieldDisplay();
-    invokeAction(
+    const aid = invokeAction(
       { kind: 'SetValue', node, value: { kind: 'Text', value: next } },
       null,
       `set_value #${node}`,
     );
+    if (aid !== null) fieldSetAid.set(node, aid);
   }
 
   function handleInputEvent(inp) {
@@ -622,11 +626,12 @@
         if (next !== cur) {
           fieldDraft.set(inp.node, next);
           syncFieldDisplay();
-          invokeAction(
+          const aid = invokeAction(
             { kind: 'SetValue', node: inp.node, value: { kind: 'Text', value: next } },
             null,
             `set_value #${inp.node}`,
           );
+          if (aid !== null) fieldSetAid.set(inp.node, aid);
         }
       }
     } else if (inp.kind === 'PassThrough') {
@@ -1038,6 +1043,7 @@
         nodes = new Map(ev.nodes.map((n) => [n.id, n]));
         renameTarget = null;
         pendingText.clear();
+        fieldSetAid.clear();
         log(`Snapshot (${ev.nodes.length} nút)`);
       } else if (ev.kind === 'Upsert') {
         if (seq && ev.seq !== seq + 1) {
@@ -1049,6 +1055,7 @@
         nodes.set(ev.node.id, ev.node);
         // **KT-880b** — Upsert xác nhận giá trị node: bỏ bản nháp lạc quan của TextField.
         if (fieldDraft.has(ev.node.id)) fieldDraft.delete(ev.node.id);
+        fieldSetAid.delete(ev.node.id);
       } else if (ev.kind === 'Remove') {
         if (seq && ev.seq !== seq + 1) {
           log(`Hở seq (${seq}→${ev.seq}), xin đồng bộ lại`);
@@ -1058,6 +1065,7 @@
         seq = ev.seq;
         nodes.delete(ev.id);
         pendingText.delete(ev.id);
+        fieldSetAid.delete(ev.id);
       } else if (ev.kind === 'Lease') {
         if (ev.seq > seq) seq = ev.seq;
         lease = ev.holder;
@@ -1066,10 +1074,19 @@
         const why = reasonText(ev.reason);
         log(`Từ chối action#${ev.action_id}: ${why}`);
         onRejectedAction(ev.action_id);
-        // **KT-880b** — SetValue của TextField bị từ chối ⇒ bỏ bản nháp, hiển thị lại giá trị node.
-        if (fieldFocus.node !== null) {
-          fieldDraft.delete(fieldFocus.node);
-          syncFieldDisplay();
+        // **KT-880b/KT-901** — chỉ SetValue của TextField bị từ chối (đúng action_id) mới bỏ
+        // bản nháp và hiển thị lại giá trị node; Rejected của action khác giữ nguyên draft.
+        let rejectedFieldNode = null;
+        for (const [nodeId, pendingAid] of fieldSetAid) {
+          if (pendingAid === ev.action_id) {
+            rejectedFieldNode = nodeId;
+            break;
+          }
+        }
+        if (rejectedFieldNode !== null) {
+          fieldSetAid.delete(rejectedFieldNode);
+          fieldDraft.delete(rejectedFieldNode);
+          if (fieldFocus.node === rejectedFieldNode) syncFieldDisplay();
         }
         setRunError(`Bị từ chối: ${why} — giữ nguyên lệnh để thử lại`);
         // **KT-822** — lỗi File Manager guest (vd. `write` vượt `MAX_LINE` 64 byte) hiện rõ.
