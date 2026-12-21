@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running tests/agent_follow.rs (target/debug/build/vifast-uigw/deb295f5ab040784/out/agent_follow-deb295f5ab040784)
+
+running 1 test
+test agent_follow_prints_snapshot_event ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.66s
+
