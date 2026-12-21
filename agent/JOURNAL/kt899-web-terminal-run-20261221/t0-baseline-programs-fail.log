@@ -1,0 +1,497 @@
+== v2 t0 — TẦNG T0 (KHÔNG phải cổng; T1 = gate --dev, T2 = gate --fast) ==
+# T0 chỉ để bắt lỗi sớm: fmt + clippy + cargo test trên crate bị chạm.
+--- T0: fmt (cargo fmt --all --check)
+--- T0: clippy -p vifast-programs (user/programs/Cargo.toml)
+    Checking vifast-urt v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/runtime)
+    Checking vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-idl)
+    Checking vifast-alloc v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-alloc)
+    Checking vifast-abi v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-abi)
+    Checking vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-virtio)
+    Checking vifast-ring v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-ring)
+    Checking vifast-rt v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/rt)
+    Checking vifast-u1b-std v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/u1b-std)
+    Checking vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/termsrv)
+    Checking vifast-programs v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/programs)
+error[E0432]: unresolved import `vifast_user_abi::dma`
+  --> programs/bigfile.rs:57:22
+   |
+57 | use vifast_user_abi::dma::{DmaBuf, DmaError, DmaRegion};
+   |                      ^^^ could not find `dma` in `vifast_user_abi`
+   |
+note: found an item that was configured out
+  --> runtime/lib.rs:94:9
+   |
+93 | #[cfg(any(test, rt_alloc))]
+   |          ---------------- the item is gated here
+94 | pub mod dma;
+   |         ^^^
+
+error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+
+error[E0152]: found duplicate lang item `panic_impl`
+  --> programs/spin.rs:36:1
+   |
+36 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+37 | |     // Panic U-mode là lỗi không phục hồi; thoát mã 99 để runner đỏ có tên.
+38 | |     exit(99)
+39 | | }
+   | |_^
+   |
+   = note: the lang item is first defined in crate `std` (which `test` depends on)
+   = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+   = note: second definition in the local crate (`spin`)
+
+For more information about this error, try `rustc --explain E0152`.
+error: could not compile `vifast-programs` (bin "spin" test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: method call on a diverging inference variable
+   --> programs/bigfile.rs:144:39
+    |
+144 |         KernelIpc::with_window(buffer.as_mut_slice()),
+    |                                       ^^^^^^^^^^^^
+    |
+    = help: consider providing a type annotation
+    = warning: this was previously accepted by the compiler but is being phased out; it will become a hard error in a future release!
+    = note: for more information, see issue #156047 <https://github.com/rust-lang/rust/issues/156047>
+    = note: `-D method-call-on-diverging-infer-var` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(method_call_on_diverging_infer_var)]`
+
+error[E0152]: found duplicate lang item `panic_impl`
+   --> programs/procsrv.rs:262:1
+    |
+262 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+263 | |     // Panic U-mode là lỗi không phục hồi; thoát mã 99 để kernel đỏ.
+264 | |     exit(99)
+265 | | }
+    | |_^
+    |
+    = note: the lang item is first defined in crate `std` (which `test` depends on)
+    = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+    = note: second definition in the local crate (`procsrv`)
+
+error: could not compile `vifast-programs` (bin "procsrv" test) due to 1 previous error
+error[E0599]: no method named `as_mut_slice` found for type `!` in the current scope
+   --> programs/bigfile.rs:144:39
+    |
+144 |         KernelIpc::with_window(buffer.as_mut_slice()),
+    |                                       ^^^^^^^^^^^^
+    |
+help: there is a method `as_mut` with a similar name
+    |
+144 -         KernelIpc::with_window(buffer.as_mut_slice()),
+144 +         KernelIpc::with_window(buffer.as_mut()),
+    |
+
+Some errors have detailed explanations: E0432, E0599.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `vifast-programs` (bin "bigfile") due to 5 previous errors
+error[E0432]: unresolved imports `vifast_rt::heap_stats`, `vifast_rt::BumpAlloc`
+  --> programs/u1a.rs:32:24
+   |
+32 | use vifast_rt::{entry, heap_stats, println, BumpAlloc};
+   |                        ^^^^^^^^^^           ^^^^^^^^^ no `BumpAlloc` in the root
+   |                        |
+   |                        no `heap_stats` in the root
+   |
+note: found an item that was configured out
+  --> rt/lib.rs:74:17
+   |
+72 | #[cfg(rt_alloc)]
+   |       -------- the item is gated here
+73 | pub use vifast_user_abi::heap::{
+74 |     heap_reset, heap_stats, heap_stats_detailed, BumpAlloc, HeapStats, HEAP_BYTES, HEAP_FRAMES,
+   |                 ^^^^^^^^^^
+note: found an item that was configured out
+  --> rt/lib.rs:74:50
+   |
+72 | #[cfg(rt_alloc)]
+   |       -------- the item is gated here
+73 | pub use vifast_user_abi::heap::{
+74 |     heap_reset, heap_stats, heap_stats_detailed, BumpAlloc, HeapStats, HEAP_BYTES, HEAP_FRAMES,
+   |                                                  ^^^^^^^^^
+
+error[E0425]: cannot find value `HEAP_BYTES` in crate `vifast_rt`
+  --> programs/u1a.rs:48:55
+   |
+48 |     println!("# u1a: rt up heap_bytes={}", vifast_rt::HEAP_BYTES);
+   |                                                       ^^^^^^^^^^ not found in `vifast_rt`
+   |
+note: found an item that was configured out
+  --> rt/lib.rs:74:72
+   |
+72 | #[cfg(rt_alloc)]
+   |       -------- the item is gated here
+73 | pub use vifast_user_abi::heap::{
+74 |     heap_reset, heap_stats, heap_stats_detailed, BumpAlloc, HeapStats, HEAP_BYTES, HEAP_FRAMES,
+   |                                                                        ^^^^^^^^^^
+
+Some errors have detailed explanations: E0425, E0432.
+For more information about an error, try `rustc --explain E0425`.
+error: could not compile `vifast-programs` (bin "u1a") due to 2 previous errors
+--- T0: clippy -p vifast-programs: FAIL
+--- T0: test -p vifast-programs
+   Compiling vifast-urt v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/runtime)
+   Compiling vifast-alloc v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-alloc)
+   Compiling vifast-abi v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-abi)
+   Compiling vifast-ring v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-ring)
+   Compiling vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-virtio)
+   Compiling vifast-rt v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/rt)
+   Compiling vifast-u1b-std v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/u1b-std)
+   Compiling vifast-programs v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/programs)
+error[E0152]: found duplicate lang item `panic_impl`
+   --> programs/hello.rs:117:1
+    |
+117 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+118 | |     // `panic` trong chương trình U-mode ⇒ mã thoát khác 0 (kernel coi là shell_exit != 0 ⇒ đỏ).
+119 | |     exit(99)
+120 | | }
+    | |_^
+    |
+    = note: the lang item is first defined in crate `std` (which `test` depends on)
+    = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+    = note: second definition in the local crate (`hello`)
+
+For more information about this error, try `rustc --explain E0152`.
+error[E0152]: found duplicate lang item `panic_impl`
+  --> programs/ipc_server.rs:92:1
+   |
+92 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+93 | |     exit(EXIT_PANIC)
+94 | | }
+   | |_^
+   |
+   = note: the lang item is first defined in crate `std` (which `test` depends on)
+   = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+   = note: second definition in the local crate (`ipc_server`)
+
+error: could not compile `vifast-programs` (bin "hello" test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error[E0152]: found duplicate lang item `panic_impl`
+  --> programs/ipc_client.rs:82:1
+   |
+82 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+83 | |     exit(EXIT_PANIC)
+84 | | }
+   | |_^
+   |
+   = note: the lang item is first defined in crate `std` (which `test` depends on)
+   = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+   = note: second definition in the local crate (`ipc_client`)
+
+error[E0152]: found duplicate lang item `panic_impl`
+   --> programs/ipc2c_server.rs:116:1
+    |
+116 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+117 | |     exit(EXIT_PANIC)
+118 | | }
+    | |_^
+    |
+    = note: the lang item is first defined in crate `std` (which `test` depends on)
+    = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+    = note: second definition in the local crate (`ipc2c_server`)
+
+error[E0152]: found duplicate lang item `panic_impl`
+  --> programs/hi.rs:60:1
+   |
+60 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+61 | |     exit(EXIT_PANIC)
+62 | | }
+   | |_^
+   |
+   = note: the lang item is first defined in crate `std` (which `test` depends on)
+   = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+   = note: second definition in the local crate (`hi`)
+
+error: could not compile `vifast-programs` (bin "ipc_server" test) due to 1 previous error
+error[E0152]: found duplicate lang item `panic_impl`
+   --> programs/procsrv.rs:262:1
+    |
+262 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+263 | |     // Panic U-mode là lỗi không phục hồi; thoát mã 99 để kernel đỏ.
+264 | |     exit(99)
+265 | | }
+    | |_^
+    |
+    = note: the lang item is first defined in crate `std` (which `test` depends on)
+    = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+    = note: second definition in the local crate (`procsrv`)
+
+error[E0152]: found duplicate lang item `panic_impl`
+   --> programs/ipc2c_client.rs:106:1
+    |
+106 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+107 | |     exit(EXIT_PANIC)
+108 | | }
+    | |_^
+    |
+    = note: the lang item is first defined in crate `std` (which `test` depends on)
+    = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+    = note: second definition in the local crate (`ipc2c_client`)
+
+error: could not compile `vifast-programs` (bin "ipc_client" test) due to 1 previous error
+error: could not compile `vifast-programs` (bin "ipc2c_server" test) due to 1 previous error
+error[E0432]: unresolved import `vifast_user_abi::dma`
+  --> programs/bigfile.rs:57:22
+   |
+57 | use vifast_user_abi::dma::{DmaBuf, DmaError, DmaRegion};
+   |                      ^^^ could not find `dma` in `vifast_user_abi`
+   |
+note: found an item that was configured out
+  --> runtime/lib.rs:94:9
+   |
+93 | #[cfg(any(test, rt_alloc))]
+   |          ---------------- the item is gated here
+94 | pub mod dma;
+   |         ^^^
+
+error: could not compile `vifast-programs` (bin "hi" test) due to 1 previous error
+error: could not compile `vifast-programs` (bin "ipc2c_client" test) due to 1 previous error
+error: could not compile `vifast-programs` (bin "procsrv" test) due to 1 previous error
+error[E0152]: found duplicate lang item `panic_impl`
+   --> programs/bigfile.rs:117:1
+    |
+117 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+118 | |     exit(EXIT_PANIC)
+119 | | }
+    | |_^
+    |
+    = note: the lang item is first defined in crate `std` (which `test` depends on)
+    = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+    = note: second definition in the local crate (`bigfile`)
+
+Some errors have detailed explanations: E0152, E0432.
+For more information about an error, try `rustc --explain E0152`.
+error[E0152]: found duplicate lang item `panic_impl`
+  --> programs/elfprobe.rs:57:1
+   |
+57 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+58 | |     exit(EXIT_PANIC)
+59 | | }
+   | |_^
+   |
+   = note: the lang item is first defined in crate `std` (which `test` depends on)
+   = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+   = note: second definition in the local crate (`elfprobe`)
+
+error: could not compile `vifast-programs` (bin "bigfile" test) due to 2 previous errors
+error[E0152]: found duplicate lang item `panic_impl`
+  --> programs/echo.rs:73:1
+   |
+73 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+74 | |     // Panic U-mode là lỗi không phục hồi; thoát mã 99 để kernel đỏ.
+75 | |     exit(99)
+76 | | }
+   | |_^
+   |
+   = note: the lang item is first defined in crate `std` (which `test` depends on)
+   = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+   = note: second definition in the local crate (`echo`)
+
+error: could not compile `vifast-programs` (bin "elfprobe" test) due to 1 previous error
+error: could not compile `vifast-programs` (bin "echo" test) due to 1 previous error
+error[E0152]: found duplicate lang item `panic_impl`
+    --> programs/termsrv_qemu/main.rs:1248:1
+     |
+1248 | / fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+1249 | |     // `panic` trong U-mode ⇒ mã thoát khác 0 (kernel coi tác vụ đã chết bất thường).
+1250 | |     put(b"# term: panic\n");
+1251 | |     exit(99)
+1252 | | }
+     | |_^
+     |
+     = note: the lang item is first defined in crate `std` (which `test` depends on)
+     = note: first definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+     = note: second definition in the local crate (`termsrv_qemu`)
+
+error[E0432]: unresolved imports `vifast_rt::heap_stats`, `vifast_rt::BumpAlloc`
+  --> programs/u1a.rs:32:24
+   |
+32 | use vifast_rt::{entry, heap_stats, println, BumpAlloc};
+   |                        ^^^^^^^^^^           ^^^^^^^^^ no `BumpAlloc` in the root
+   |                        |
+   |                        no `heap_stats` in the root
+   |
+note: found an item that was configured out
+  --> rt/lib.rs:74:17
+   |
+72 | #[cfg(rt_alloc)]
+   |       -------- the item is gated here
+73 | pub use vifast_user_abi::heap::{
+74 |     heap_reset, heap_stats, heap_stats_detailed, BumpAlloc, HeapStats, HEAP_BYTES, HEAP_FRAMES,
+   |                 ^^^^^^^^^^
+note: found an item that was configured out
+  --> rt/lib.rs:74:50
+   |
+72 | #[cfg(rt_alloc)]
+   |       -------- the item is gated here
+73 | pub use vifast_user_abi::heap::{
+74 |     heap_reset, heap_stats, heap_stats_detailed, BumpAlloc, HeapStats, HEAP_BYTES, HEAP_FRAMES,
+   |                                                  ^^^^^^^^^
+
+error[E0425]: cannot find value `HEAP_BYTES` in crate `vifast_rt`
+  --> programs/u1a.rs:48:55
+   |
+48 |     println!("# u1a: rt up heap_bytes={}", vifast_rt::HEAP_BYTES);
+   |                                                       ^^^^^^^^^^ not found in `vifast_rt`
+   |
+note: found an item that was configured out
+  --> rt/lib.rs:74:72
+   |
+72 | #[cfg(rt_alloc)]
+   |       -------- the item is gated here
+73 | pub use vifast_user_abi::heap::{
+74 |     heap_reset, heap_stats, heap_stats_detailed, BumpAlloc, HeapStats, HEAP_BYTES, HEAP_FRAMES,
+   |                                                                        ^^^^^^^^^^
+
+error[E0152]: duplicate lang item in crate `std` (which `test` depends on): `panic_impl`
+  |
+  = note: the lang item is first defined in crate `vifast_rt` (which `u1a` depends on)
+  = note: first definition in `vifast_rt` loaded from /Users/mps/dvchd/wt-kt899-web-run/user/target/debug/build/vifast-rt/421ba6db145a6e0d/out/libvifast_rt-421ba6db145a6e0d.rlib
+  = note: second definition in `std` loaded from /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.dylib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rlib, /Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd-5b7294fd1957169d.rmeta
+
+Some errors have detailed explanations: E0152, E0425, E0432.
+error: could not compile `vifast-programs` (bin "termsrv_qemu" test) due to 1 previous error
+error: could not compile `vifast-programs` (bin "u1a" test) due to 3 previous errors
+--- T0: test -p vifast-programs: FAIL
+--- T0: clippy -p vifast-uigw-guest (user/uigw/Cargo.toml)
+    Checking vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-ui-proto)
+    Checking vi-syllable v0.1.3 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifastkey/vi-syllable)
+    Checking arrayvec v0.7.8 (/Users/mps/dvchd/wt-kt899-web-run/vendor/arrayvec)
+    Checking vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-net)
+    Checking vfk-core v0.1.3 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifastkey/vfk-core)
+    Checking vifast-ui-elm v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-ui-elm)
+    Checking vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-gateway-core)
+    Checking vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/uigw)
+    Finished `dev` profile [optimized] target(s) in 2.75s
+--- T0: test -p vifast-uigw-guest
+    Finished `test` profile [optimized] target(s) in 0.13s
+     Running unittests src/lib.rs (user/target/debug/build/vifast-uigw-guest/e4df0caea346aa87/out/vifast_uigw_guest-e4df0caea346aa87)
+
+running 46 tests
+test audit_fs::tests::read_error_during_recover_yields_empty_recovery_not_panic ... ok
+test files_fs::tests::kt843_generation_doi_khi_ghi_de_cung_size ... ok
+test files_fs::tests::kt842_write_read_roundtrip_and_bounds ... ok
+test files_fs::tests::kt842_audit_log_blocked_on_every_path ... ok
+test files_fs::tests::list_root_hides_system_and_oversized_entries ... ok
+test files_fs::tests::kt843_list_root_into_tai_dung_bo_dem ... ok
+test audit_fs::tests::sync_error_keeps_seq_and_retry_overwrites_same_record ... ok
+test audit_fs::tests::torn_tail_is_reported_and_append_stays_at_eof ... ok
+test audit_fs::tests::reopen_recovers_next_seq_and_appends_without_gap ... ok
+test audit_fs::tests::write_error_counts_fail_and_keeps_seq ... ok
+test audit_fs::tests::tamper_middle_record_returns_tamper_on_open ... ok
+test audit_fs::tests::empty_file_starts_seq_one_and_appends_durably ... ok
+test files_fs::tests::preview_reads_real_content ... ok
+test audit_fs::tests::recovery_handles_files_larger_than_io_chunk ... ok
+test files_fs::tests::preview_truncates_large_file ... ok
+test files_fs::tests::remove_unlinks_real_file_and_protects_audit_log ... ok
+test tests::audit::aud09_scan_tinh_khong_con_ghi_truc_tiep_ngoai_cong ... ok
+test tests::backend::real_files_backend_lists_opens_and_deletes ... ok
+test tests::audit::aud08_sink_loi_runtime_khong_ack_va_chuyen_read_only ... ok
+test tests::audit::aud22_guest_confirm_het_ttl_khong_thuc_thi ... ok
+test tests::desktop::kt883_product_tree_has_fourth_window_with_text_field_node ... ok
+test tests::desktop::kt883_text_field_set_value_updates_node_with_bound ... ok
+test tests::desktop::kt841b_size_node_va_resize_qua_gateway ... ok
+test tests::desktop::kt842_agent_save_requires_confirm_then_writes ... ok
+test tests::desktop::kt841b_pending_resize_xep_hang_nhieu_frame ... ok
+test tests::audit::aud07_audit_read_only_chan_local_save_truoc_backend ... ok
+test tests::audit::aud02_local_save_duoc_audit_va_khong_lo_noi_dung ... ok
+test tests::desktop::kt899_terminal_run_action_duoc_gateway_chap_nhan ... ok
+test tests::audit::aud26_agent_save_confirm_summary_khong_lo_noi_dung_va_key_khong_lo_secret ... ok
+test tests::desktop::terminal_sync_updates_seq_and_delivers_delta ... ok
+test tests::desktop::kt899_terminal_run_co_bien_va_khong_ghi_de ... ok
+test tests::editor::kt842_editor_caps_at_512_without_splitting_utf8 ... ok
+test tests::editor::kt842_editor_copy_paste_and_browse_copy ... ok
+test tests::editor::kt842_local_editor_open_edit_save_truncate_and_reject_bad_files ... ok
+test tests::editor::kt842_editor_ten_cycles_keep_capacity_and_pointer ... ok
+test tests::elm_desktop::kt873_files_refresh_keyed_stable_ids ... ok
+test tests::elm_desktop::kt873_editor_4k_open_save_audit_and_meta ... ok
+test tests::elm_desktop::kt873_files_subfolder_create_rename_audit ... ok
+test tests::elm_desktop::kt873_notes_processes_keyed_and_named_state ... ok
+test tests::elm_desktop::kt896_open_repeat_emits_upsert ... ok
+test tests::files_watch::kt843_editor_save_bao_missing_khi_tep_bi_xoa ... ok
+test tests::files_watch::kt843_poll_chi_refresh_khi_generation_doi ... ok
+test tests::proc_panel::kt884_ps_reply_giai_ma_pid_state_that ... ok
+test tests::proc_panel::kt884_refresh_processes_tao_node_that_va_cap_nhat ... ok
+test tests::elm_desktop::kt873_file_prompt_create_and_rename ... ok
+test tests::long_lived::kt863_long_lived_terminal_sync_cycles_stay_bounded ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ime.rs (user/target/debug/build/vifast-uigw-guest/d7773cba470ea1e3/out/ime-d7773cba470ea1e3)
+
+running 11 tests
+test tab_va_phim_tat_huy_preedit ... ok
+test telex_tieng_viet_preedit_commit ... ok
+test backspace_sua_tu_va_khong_mat_phim ... ok
+test toggle_alt_i_cycle_va_khong_dung_alt_pairing ... ok
+test bien_24_phim_tu_chot_khong_mat_phim ... ok
+test engine_replace_va_ignore_giu_hop_dong ... ok
+test huy_preedit_khi_mat_focus_doi_cua_so_tat_toggle ... ok
+test vni_tieng_viet_preedit_commit ... ok
+test telex_tieengss_backspace_thanh_tieng ... ok
+test password_url_number_khong_compose ... ok
+test conformance_adapter_subset ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt865_ws_auth.rs (user/target/debug/build/vifast-uigw-guest/cb93a9bf5b6625fb/out/kt865_ws_auth-cb93a9bf5b6625fb)
+
+running 7 tests
+test auth05_rng_thieu_fail_closed_va_audit_pair_denied ... ok
+test auth04_chi_local_mint_va_token_khong_bao_gio_la_local ... ok
+test auth06_audit_mint_revoke_khong_lo_token ... ok
+test auth02_ws_token_gia_va_query_bi_tu_choi ... ok
+test auth03_ws_token_het_han_va_thu_hoi_dong_ket_noi ... ok
+test auth07_remote_readonly_token_scope ... ok
+test auth01_ws_token_hello_actor_tu_token_va_scope ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt865b_ws_auth.rs (user/target/debug/build/vifast-uigw-guest/e902726cb70ca62d/out/kt865b_ws_auth-e902726cb70ca62d)
+
+running 4 tests
+test ws01_bearer_va_subprotocol_101_echo_actor_tu_token ... ok
+test ws03_header_trung_xung_dot_la_bi_tu_choi_truoc_101 ... ok
+test ws02_query_moi_dang_va_legacy_role_bi_tu_choi ... ok
+test ws04_token_gia_het_han_thu_hoi_va_agent1_reserve ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt866b_audit_head.rs (user/target/debug/build/vifast-uigw-guest/9cdfe1e44e2e8c1e/out/kt866b_audit_head-9cdfe1e44e2e8c1e)
+
+running 2 tests
+test head_tien_sau_append_va_dung_lai_khi_sync_hoac_write_loi ... ok
+test torn_tail_luc_mo_dung_valid_end_cho_head_va_append_sau_torn_noi_chuoi_dung ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/text_field.rs (user/target/debug/build/vifast-uigw-guest/435539fa719fb3e8/out/text_field-435539fa719fb3e8)
+
+running 5 tests
+test ime_service_text_field_telex_va_cancel_khi_doi_field ... ok
+test textfield_replace_theo_surrounding_hop_dong ... ok
+test web_password_url_number_khong_compose_tren_textfield ... ok
+test guest_set_text_field_value_ghi_node_qua_gateway_setvalue ... ok
+test web_raw_key_preedit_commit_mot_lan_tren_textfield_engine_vifastkey ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ws_guest.rs (user/target/debug/build/vifast-uigw-guest/fb4cd92a7d042dbc/out/ws_guest-fb4cd92a7d042dbc)
+
+running 5 tests
+test kt846b_encode_event_into_khop_encode_event ... ok
+test kt846b_toi_da_3_client_va_tai_dung_slot ... ok
+test kt846b_handshake_role_gate_va_accept ... ok
+test kt846b_khung_ping_pong_phan_manh_close_loi ... ok
+test kt846b_hai_client_routing_lease_close_local ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vifast_uigw_guest
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+v2 t0: FAIL (2 crate; **T0** — KHÔNG phải cổng)

@@ -5,12 +5,12 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-21 21:50 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-898` DONE; T2 118/118 @569319acf)
+## Trạng thái (2026-12-21 23:25 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-899` DONE; T2 118/118 @9709e3981)
 
 - **M0–M4 ĐẠT; tag annotated `v0.1.0`**; **M5 báo cáo `KT-876` DONE** — ViScript **host-only Go /
   guest No-Go** (0 code sản phẩm; `agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`). **41 task v0.1**
   (`KT-855..KT-892`, gồm `865b/866b/880b`): **41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ
-  **140 hàng — 139 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897`/`KT-898` hậu v0.1.0 DONE). Luôn
+  **141 hàng — 140 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897`/`KT-898`/`KT-899` hậu v0.1.0 DONE). Luôn
   đọc `QUEUE.md`.
 - **Cycle5 DONE**: `KT-873` Files/Processes/Editor/Notes trên SDK; `KT-880b` TextField native +
   Web boundary; sửa hồi quy `b9b7d5d9b`/`3c0d20989`/`028cc157e`/`83a08e1f9` (Files ListItem con trực
@@ -85,6 +85,18 @@
   `kernel-inputs=096650bb570d662d`, dirty=0) — log
   [`JOURNAL/kt898-host-tests-20261221/t2-pass-main.log`](JOURNAL/kt898-host-tests-20261221/t2-pass-main.log)
   (gom `KT-895`..`KT-898`; nightly không chạy lại vì kernel inputs không đổi).
+- **Hậu v0.1.0 — `KT-899` DONE (2026-12-22 JST)**: Web Terminal **`run`** (phần một `DEBT-12`):
+  Terminal thêm action `run`; `DesktopBackend` hàng đợi cố định 160 B (`cmd + '\n'`), từ chối
+  `too_long`/`InvalidArgument`; `GuestDesktop::pending/consume_terminal_run`; `termsrv_qemu`
+  bơm chunk 32 B vào `TermSrv::push_input` (partial giữ lại). Policy/lease/audit nguyên vẹn.
+  Đỏ-trước host `Rejected UnknownAction` + ảnh cũ `kt861` check6 timeout; xanh host **46 lib +
+  11/7/4/2/5/5**, `kt861` **17/17** (check6 A `Invoke run echo web-run-ok` ⇒ Ack + shell echo
+  thật + Upsert cả A/B; heap `36376/65536`, ELF **124/160**), `tools` tests xanh, `check` PASS
+  `260.714 ms`; T2 pass1 flake `desktop-sync` h05 (T-INFRA, phân loại riêng 1 đỏ/1 xanh + ảnh
+  cũ 16/16) → **T2 pass2 118/118** @`9709e3981` (`build-inputs=d76bfbe007169544`,
+  `kernel-inputs=096650bb570d662d`, dirty=0, wall `1.770.565 ms`) — log
+  [`t2-pass2-pass.log`](JOURNAL/kt899-web-terminal-run-20261221/t2-pass2-pass.log). Journal:
+  [`kt899-web-terminal-run-20261221.md`](JOURNAL/kt899-web-terminal-run-20261221.md).
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa
@@ -99,7 +111,8 @@
   `DEBT-14`); `desktop-sync` từng flake serial mất phím (T2 pass3 16/16); freelist KT-862; ảnh gộp IME + app
   chưa vừa heap 64 KiB (KT-897 bỏ một đỉnh heap tái hiện được, `DEBT-11` vẫn mở); chưa có harness QEMU `kt873-*`; Password/URL/Number chưa có ô native; Web
   chưa `Surrounding`; serial log chứa token Local plaintext một lần cần bảo vệ/xoá.
-- **Bước kế tiếp (hậu phát hành)**: cân nhắc `DEBT-14` (`procsrv wait` mã cũ khi pid tái dùng);
+- **Bước kế tiếp (hậu phát hành)**: `DEBT-12` còn modal Confirm native cần render mark; cân
+  nhắc `DEBT-14` (`procsrv wait` mã cũ khi pid tái dùng);
   chưa soi đường drain IPI các nền khác; nếu mở guest ViScript phải có Demand Ticket riêng +
   no_std/WASI + số heap/trang + allowlist (xem báo cáo KT-876).
 
@@ -130,8 +143,8 @@
   IME vào TextField + cửa sổ `Text` gõ phím native → `KT-880b`; `desktop_ppm.py` vẫn hình học 3 panel);
   tablet chỉ QEMU `virt`/`product-desktop`; chưa chuột phải/cuộn/kéo;
   Editor chỉ append + backspace, tệp > 512 B từ chối mở, Local save không audit; không kill con
-  foreground (`KT-841a`); legacy `OP_*` bump ở `fs_qemu` (`KT-843`); Web Terminal chưa có action
-  `run`, modal Confirm cần render mark (mở sau KT-883).
+  foreground (`KT-841a`); legacy `OP_*` bump ở `fs_qemu` (`KT-843`); Web Terminal đã có action
+  `run` (`KT-899`); modal Confirm còn cần render mark.
 - **Mạng/WS**: netsrv tối đa **2 listener**, accept queue 2, RTO mới có SYN+ACK/FIN (`KT-868` DONE),
   **thiếu TX-data RTO/linger**; 4th WS conn nhận HTTP 503 (0 heap thêm; race accept/503 đã đóng
   `KT-853`); reply net dùng chung với shell, handshake ≤ 1 s/slot, không TLS; idle đo 4.00 % median

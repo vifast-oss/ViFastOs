@@ -142,6 +142,18 @@ heap 36032/65536, ELF **124/160**, 406.024 B, sha `8822bb18ec489426`), `kt884` *
 [`kt897-heap-oom-20261221/`](../../agent/JOURNAL/kt897-heap-oom-20261221/). `DEBT-11` vẫn mở:
 ngân sách 64 KiB và `freelist` tổng quát chưa sửa.
 
+**Hậu v0.1.0 — `KT-899` DONE (2026-12-22 JST):** trả một phần `DEBT-12`: Web/Agent `Invoke run`
+trên node Terminal giờ đi qua `DesktopBackend` (hàng đợi cố định 160 B; rỗng ⇒
+`InvalidArgument`, vượt trần ⇒ `too_long`) và `termsrv_qemu` bơm chunk vào `TermSrv::push_input`
+(partial giữ lại cho lượt sau); policy/lease/Confirm/audit vẫn do gateway. Đỏ-trước host
+`Rejected UnknownAction` + ảnh cũ `kt861` check6 timeout Ack; xanh host **46 lib + 11/7/4/2/5/5**,
+`kt861` **17/17** (check6 `echo web-run-ok` chạy shell thật, Upsert cả 2 Web client; heap
+`36376/65536`, ELF **124/160**), `tools` tests xanh, `check` PASS `260.714 ms`; T2 pass1 flake
+`desktop-sync` h05 (T-INFRA, phân loại riêng) → pass2 **118/118** `@9709e3981`; 0 đổi
+ABI/`spec`/kernel, 0 thêm bước T2. Log
+[`kt899-web-terminal-run-20261221/`](../../agent/JOURNAL/kt899-web-terminal-run-20261221/).
+`DEBT-12` còn phần modal Confirm native cần render mark; `DEBT-11` vẫn mở.
+
 1. Ảnh gộp IME + app chưa vừa heap termsrv 64 KiB (stub IME ZST/self-test ở `app-rig-kt872*`;
    ảnh thường/app-rig giữ IME thật + cây Elm).
 2. `freelist` KT-862 phiên 2 (app dùng bump 96 KiB); `rt_freelist` chưa điều tra xong (KT-897

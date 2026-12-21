@@ -1,0 +1,46 @@
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/uigw)
+    Finished `test` profile [optimized] target(s) in 1.67s
+     Running unittests src/lib.rs (user/target/debug/build/vifast-uigw-guest/e4df0caea346aa87/out/vifast_uigw_guest-e4df0caea346aa87)
+
+running 2 tests
+test tests::desktop::kt899_terminal_run_action_duoc_gateway_chap_nhan ... ok
+test tests::desktop::kt899_terminal_run_co_bien_va_khong_ghi_de ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.00s
+
+     Running tests/ime.rs (user/target/debug/build/vifast-uigw-guest/d7773cba470ea1e3/out/ime-d7773cba470ea1e3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running tests/kt865_ws_auth.rs (user/target/debug/build/vifast-uigw-guest/cb93a9bf5b6625fb/out/kt865_ws_auth-cb93a9bf5b6625fb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests/kt865b_ws_auth.rs (user/target/debug/build/vifast-uigw-guest/e902726cb70ca62d/out/kt865b_ws_auth-e902726cb70ca62d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/kt866b_audit_head.rs (user/target/debug/build/vifast-uigw-guest/9cdfe1e44e2e8c1e/out/kt866b_audit_head-9cdfe1e44e2e8c1e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/text_field.rs (user/target/debug/build/vifast-uigw-guest/435539fa719fb3e8/out/text_field-435539fa719fb3e8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests/ws_guest.rs (user/target/debug/build/vifast-uigw-guest/fb4cd92a7d042dbc/out/ws_guest-fb4cd92a7d042dbc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+

@@ -41,11 +41,10 @@
 # # Phạm vi trung thực / nợ đã biết
 #   * Web client trong harness là Node dùng đúng `web/proto.js` (như KT-859) + HTTP host tĩnh;
 #     không có trình duyệt đồ hoạ. Renderer Web generic đã có host-test `web_app_harness.js`
-#     (check). Terminal product desktop: `DesktopBackend` chỉ có `open/select/delete/save` cho
-#     Files; node Terminal có `actions=["set_value"]`, **không** có `run` ⇒ form lệnh của Web
-#     gửi `Invoke run` sẽ bị `UnknownAction`. Muốn Web gõ lệnh vào shell thật cần sửa guest/
-#     product code (đóng băng `termsrv` theo D2-395 → để KT-888). Harness chỉ chứng minh phần
-#     thật đang có: shell chạy bằng phím native và cây Terminal thật tới cả 2 Web client.
+#     (check). **`KT-899`** đã nối `Invoke run` trên Terminal (`actions=["run","set_value"]`):
+#     `DesktopBackend` xếp lệnh → `termsrv_qemu` `TermSrv::push_input`); check 6 chứng minh
+#     Web/Agent gõ lệnh vào shell thật (`echo web-run-ok`) và cả 2 Web client nhận Upsert.
+#     Shell chạy bằng phím native vẫn được kiểm trước đó; cây Terminal thật tới cả 2 client.
 #   * Confirm của Web (Agent) là **chỉ Local duyệt**. Native modal được sync khi có render
 #     (`render_if_quiet` sau output shell 3 s) — harness gõ `echo kt861-render-*` trước khi gửi
 #     delete để có render thật; không thêm byte guest. Ghi nợ: Web action không tự đánh dấu

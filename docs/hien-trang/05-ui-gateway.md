@@ -120,6 +120,10 @@ theo prompt và ngân sách heap guest 64 KiB; harness `test/boot/desktop-sync.s
 `test/boot/desktop.sh` giữ hồi quy renderer; KT-835 nâng `desktop-sync.sh` lên **16 check** (check 16 đọc
 đĩa bằng `fsutil` sau khi tắt QEMU) — chi tiết ở [`agent/JOURNAL/kt831-desktop-dong-bo-20261217.md`](../../agent/JOURNAL/kt831-desktop-dong-bo-20261217.md)
 và [`agent/JOURNAL/kt835-files-that-20261218.md`](../../agent/JOURNAL/kt835-files-that-20261218.md).
+**`KT-899`** nối `Invoke run` trên node Terminal (`actions=["run","set_value"]`): Web/Agent gửi lệnh
+→ hàng đợi `DesktopBackend` (160 B) → `termsrv_qemu` `TermSrv::push_input`; `kt861` check6 chứng
+minh shell chạy thật `echo web-run-ok` và cả 2 client nhận Upsert (17/17; heap `36376/65536`,
+ELF `124/160`); modal Confirm native vẫn cần render mark (phần còn lại của `DEBT-12`).
 
 **Phạm vi trung thực**: **`KT-742`** nối audit bền qua [`fs.vidl`](../../spec/protocols/fs.vidl) (endpoint 31 +
 Frame 32; `audit-persist.sh` 10/10 qua 2 boot); **`KT-835`** nối panel Files vào cùng client (list/open/delete

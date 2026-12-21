@@ -1,0 +1,31 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-ui-proto)
+   Compiling vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-idl)
+   Compiling arrayvec v0.7.8 (/Users/mps/dvchd/wt-kt899-web-run/vendor/arrayvec)
+   Compiling vi-syllable v0.1.3 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifastkey/vi-syllable)
+   Compiling vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-net)
+   Compiling vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/termsrv)
+   Compiling vfk-core v0.1.3 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifastkey/vfk-core)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-gateway-core)
+   Compiling vifast-ui-elm v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/lib/vifast-ui-elm)
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt899-web-run/user/uigw)
+    Finished `test` profile [optimized] target(s) in 8.56s
+     Running unittests src/lib.rs (user/target/debug/build/vifast-uigw-guest/e4df0caea346aa87/out/vifast_uigw_guest-e4df0caea346aa87)
+
+running 1 test
+test tests::desktop::kt899_terminal_run_action_duoc_gateway_chap_nhan ... FAILED
+
+failures:
+
+---- tests::desktop::kt899_terminal_run_action_duoc_gateway_chap_nhan stdout ----
+
+thread 'tests::desktop::kt899_terminal_run_action_duoc_gateway_chap_nhan' (432053949) panicked at uigw/src/tests/desktop.rs:503:5:
+Agent Invoke run không được bị Rejected (nhận: [Hello { client: 2, actor: Agent(1) }, Snapshot { seq: 1, root: 1, nodes: [Node { id: 1, parent: None, role: Root, label: Some("ViFastOs Desktop"), value: None, actions: [], state: 1, children: [2], version: 2 }, Node { id: 2, parent: Some(1), role: Window, label: Some("Terminal"), value: None, actions: [], state: 1, children: [3], version: 2 }, Node { id: 3, parent: Some(2), role: Terminal, label: Some("Terminal"), value: Text("ViFast desktop\n"), actions: ["set_value"], state: 1, children: [4], version: 2 }, Node { id: 4, parent: Some(3), role: Label, label: Some("size"), value: Text("80x24"), actions: [], state: 1, children: [], version: 1 }] }, Lease { seq: 1, holder: None }, Ack { action_id: 2, seq: 1 }, Upsert { seq: 2, node: Node { id: 5, parent: Some(1), role: Window, label: Some("Files"), value: None, actions: ["create", "mkdir", "up"], state: 1, children: [], version: 1 } }, Upsert { seq: 3, node: Node { id: 1, parent: None, role: Root, label: Some("ViFastOs Desktop"), value: None, actions: [], state: 1, children: [2, 5], version: 3 } }, Upsert { seq: 4, node: Node { id: 6, parent: Some(5), role: Label, label: Some("editor"), value: Text("closed"), actions: [], state: 1, children: [], version: 1 } }, Upsert { seq: 5, node: Node { id: 5, parent: Some(1), role: Window, label: Some("Files"), value: None, actions: ["create", "mkdir", "up"], state: 1, children: [6], version: 2 } }, Upsert { seq: 6, node: Node { id: 7, parent: Some(1), role: Window, label: Some("Processes"), value: None, actions: [], state: 1, children: [], version: 1 } }, Upsert { seq: 7, node: Node { id: 1, parent: None, role: Root, label: Some("ViFastOs Desktop"), value: None, actions: [], state: 1, children: [2, 5, 7], version: 4 } }, Upsert { seq: 8, node: Node { id: 8, parent: Some(1), role: Window, label: Some("Text"), value: None, actions: [], state: 1, children: [], version: 1 } }, Upsert { seq: 9, node: Node { id: 1, parent: None, role: Root, label: Some("ViFastOs Desktop"), value: None, actions: [], state: 1, children: [2, 5, 7, 8], version: 5 } }, Upsert { seq: 10, node: Node { id: 9, parent: Some(8), role: TextField, label: Some("note"), value: Text("ViFastOs"), actions: ["set_value"], state: 1, children: [], version: 1 } }, Upsert { seq: 11, node: Node { id: 8, parent: Some(1), role: Window, label: Some("Text"), value: None, actions: [], state: 1, children: [9], version: 2 } }, Lease { seq: 12, holder: Some((2, Agent(1))) }, Ack { action_id: 1, seq: 12 }, Rejected { action_id: 2, reason: UnknownAction }])
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::desktop::kt899_terminal_run_action_duoc_gateway_chap_nhan
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vifast-uigw-guest --lib`
