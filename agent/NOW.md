@@ -5,12 +5,12 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-22 03:00 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-902` DONE; T2 118/118 @07c10cbbb; 0 flake)
+## Trạng thái (2026-12-22 03:30 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-903` DONE; T2 118/118 @07c10cbbb; KT-903 T1 PASS)
 
 - **M0–M4 ĐẠT; tag annotated `v0.1.0`**; **M5 báo cáo `KT-876` DONE** — ViScript **host-only Go /
   guest No-Go** (0 code sản phẩm; `agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`). **41 task v0.1**
   (`KT-855..KT-892`, gồm `865b/866b/880b`): **41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ
-  **144 hàng — 143 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897`/`KT-898`/`KT-899`/`KT-900`/`KT-901`/`KT-902` hậu v0.1.0 DONE). Luôn
+  **145 hàng — 144 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897`/`KT-898`/`KT-899`/`KT-900`/`KT-901`/`KT-902`/`KT-903` hậu v0.1.0 DONE). Luôn
   đọc `QUEUE.md`.
 - **Cycle5 DONE**: `KT-873` Files/Processes/Editor/Notes trên SDK; `KT-880b` TextField native +
   Web boundary; sửa hồi quy `b9b7d5d9b`/`3c0d20989`/`028cc157e`/`83a08e1f9` (Files ListItem con trực
@@ -127,6 +127,14 @@
   wall `1.716.994 ms`, 0 flake) — log
   [`t2-pass.log`](JOURNAL/kt902-launcher-log-perms-20261222/t2-pass.log). Journal:
   [`kt902-launcher-log-perms-20261222.md`](JOURNAL/kt902-launcher-log-perms-20261222.md).
+- **Hậu v0.1.0 — `KT-903` DONE (2026-12-22 JST)**: Web TextField chèn/xoá tại con trỏ giữa chuỗi
+  (click đọc `selectionStart`; Arrow/Home/End đổi caret cục bộ vẫn gửi `RawKey`; Commit/PassThrough
+  chèn tại caret; Backspace xoá code point trước caret; `syncFieldDisplay` giữ selection). Harness
+  Node thêm case **Q** (đỏ-trước `thiếu onclick` → xanh `A..Q`); `web_app` 2 passed; `check` PASS
+  `254.825 ms`; T1 **PASS** `119/79/40/0` (wall `644.742 ms`) — log
+  [`t1-pass.log`](JOURNAL/kt903-web-cursor-20261222/t1-pass.log). Vẫn chưa gửi `Surrounding`,
+  chưa vùng chọn; không cần T2 mới theo `D2-371` (T2 gần nhất @`07c10cbbb`). Journal:
+  [`kt903-web-cursor-20261222.md`](JOURNAL/kt903-web-cursor-20261222.md).
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa
@@ -141,7 +149,7 @@
   `DEBT-14`); `product-smp` smp8 TLB `timeouts=1` tái diễn ở T2 pass1 KT-900 (T2 pass2/pass3 xanh;
   `DEBT-15`); `desktop-sync` từng flake serial mất phím (T2 pass3 16/16); freelist KT-862; ảnh gộp IME + app
   chưa vừa heap 64 KiB (KT-897 bỏ một đỉnh heap tái hiện được, `DEBT-11` vẫn mở); chưa có harness QEMU `kt873-*`; Password/URL/Number chưa có ô native; Web
-  chưa `Surrounding`; serial log token Local đã chặn quyền 0700/0600 (`KT-902`; vẫn nên xoá log sau khi dùng).
+  chưa `Surrounding` (đã chèn/xoá tại con trỏ — `KT-903`; chưa vùng chọn); serial log token Local đã chặn quyền 0700/0600 (`KT-902`; vẫn nên xoá log sau khi dùng).
 - **Bước kế tiếp (hậu phát hành)**: cân nhắc `DEBT-14` (`procsrv wait` mã cũ khi pid tái dùng)
   hoặc `DEBT-15` (flaky TLB `product-smp`/các nền);
   chưa soi đường drain IPI các nền khác; nếu mở guest ViScript phải có Demand Ticket riêng +

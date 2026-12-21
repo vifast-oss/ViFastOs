@@ -118,10 +118,11 @@ DONE, 1 BLOCKED** `KT-732` ngoài v0.1); nhu cầu kernel: [`../agent/DEMAND.md`
   `KT-898` (host test `agent_follow` hết race `sleep`, T0 lint) DONE; `KT-899` (Web Terminal
   `run` → shell thật, phần một `DEBT-12`) DONE; `KT-900` (modal Confirm native vẽ ngay, trả nốt
   `DEBT-12`) DONE; `KT-901` (Web TextField chỉ bỏ draft khi `Rejected` đúng `action_id`) DONE;
-  `KT-902` (bảo vệ quyền log launcher chứa token Local) DONE; nợ còn:
+  `KT-902` (bảo vệ quyền log launcher chứa token Local) DONE; `KT-903` (Web TextField chèn/xoá
+  tại con trỏ) DONE; nợ còn:
   `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist KT-862, ảnh gộp
   IME + app chưa vừa heap termsrv 64 KiB, chưa có harness QEMU `kt873-*`, Password/URL/Number
-  chưa có ô native, Web chưa `Surrounding`, workflow demo `roles` T-INFRA boot-hang rồi chẩn
+  chưa có ô native, Web chưa `Surrounding` (đã chèn/xoá tại con trỏ — KT-903), workflow demo `roles` T-INFRA boot-hang rồi chẩn
   đoán riêng 6/6; serial log token Local đã chặn quyền 0700/0600 (KT-902, vẫn nên xoá sau dùng).
   **Không** phải bản production; không mở game/canvas, hardware K5′, multiuser/installer/OTA,
   audio/USB, hay ViScript runtime trong guest.

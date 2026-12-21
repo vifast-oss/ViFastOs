@@ -1,0 +1,25 @@
+webapp-case-A ok
+webapp-case-B ok
+webapp-case-C ok
+webapp-case-D ok
+webapp-case-E ok
+webapp-case-F ok
+webapp-case-G ok
+webapp-case-H ok
+webapp-case-I ok
+webapp-case-J ok
+webapp-case-K ok
+webapp-case-L ok
+webapp-case-M ok
+webapp-case-N ok
+webapp-case-O ok
+webapp-case-P ok
+webapp-case-Q FAIL: AssertionError [ERR_ASSERTION]: input phải có onclick theo dõi con trỏ
++ actual - expected
+
++ 'object'
+- 'function'
+
+    at caseQ (/Users/mps/dvchd/wt-kt903-web-cursor/tools/vifast-uigw/tests/web_app_harness.js:1579:10)
+    at /Users/mps/dvchd/wt-kt903-web-cursor/tools/vifast-uigw/tests/web_app_harness.js:1675:13
+webapp-failed count=1
