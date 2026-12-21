@@ -211,6 +211,12 @@ impl<B: AppBackend> Gateway<B> {
         self.dedupe.len()
     }
 
+    /// **`KT-898`** — số client đã `Attach` (không tính client mới chỉ có `Hello`). Host test
+    /// dùng để chờ agent vào follow thay vì `sleep` cố định (T-INFRA dưới tải L0).
+    pub fn attached_clients(&self) -> usize {
+        self.clients.values().filter(|c| c.attached).count()
+    }
+
     pub fn policy(&self) -> &Policy {
         &self.policy
     }
