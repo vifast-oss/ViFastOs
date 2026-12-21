@@ -510,6 +510,10 @@ impl DesktopBackend {
                 } else {
                     slice_to_string(&bytes)
                 };
+                let version_before = self.elm.as_ref().and_then(|elm| {
+                    let id = elm.file_node_id(index)?;
+                    tree.get(id).map(|node| node.version)
+                });
                 self.elm_dispatch(
                     tree,
                     Msg::FilesSelect {
@@ -517,6 +521,23 @@ impl DesktopBackend {
                         preview: Some(text),
                     },
                 );
+                // **`KT-896`** — `Invoke open` lặp lại tệp đã mở vẫn phải phát `Upsert`
+                // (hợp đồng harness `KT-861` check12); keyed diff coi preview không đổi là
+                // no-op, nên chạm node để tăng version/seq và đồng bộ mirror SDK.
+                let version_after = self.elm.as_ref().and_then(|elm| {
+                    let id = elm.file_node_id(index)?;
+                    tree.get(id).map(|node| node.version)
+                });
+                if version_before == version_after {
+                    let notified = match self.elm.as_mut() {
+                        Some(elm) => elm.notify_file_open(tree, index),
+                        None => false,
+                    };
+                    if notified {
+                        self.selected_file =
+                            self.elm.as_ref().and_then(|elm| elm.selected_node_id());
+                    }
+                }
                 Ok(String::from("selected"))
             }
             Err(_) => Err(String::from("read failed")),

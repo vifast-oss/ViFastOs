@@ -378,6 +378,33 @@ fn kt873_files_subfolder_create_rename_audit() {
     assert!(log.iter().all(|e| e.actor == Actor::Local));
 }
 
+/// **`KT-896`** — `Invoke open` lặp trên cùng tệp phải phát `Upsert` (hợp đồng harness
+/// `KT-861` check12: host tĩnh tắt vẫn `Ack + Upsert`); nội dung preview không đổi nhưng node
+/// tăng `version`/`seq` và mirror SDK đồng bộ. Trước sửa: mở lần 2 là no-op ⇒ `seq` đứng yên.
+#[test]
+fn kt896_open_repeat_emits_upsert() {
+    let mut d = GuestDesktop::new_with_files(Box::new(seeded()));
+    let nodes = d.gw.tree().snapshot();
+    let hello_id = node_by_label(&nodes, "hello.txt").expect("hello.txt").id;
+    assert!(invoke_local(&mut d, hello_id, "open", Value::None));
+    let seq1 = d.seq();
+    let node1 = d.gw.tree().get(hello_id).expect("hello.txt còn").clone();
+    assert_eq!(node1.value, Value::Text(String::from("hello")));
+    assert!(invoke_local(&mut d, hello_id, "open", Value::None));
+    let seq2 = d.seq();
+    let node2 = d.gw.tree().get(hello_id).expect("hello.txt còn").clone();
+    assert!(
+        seq2 > seq1,
+        "open lặp phải phát Upsert: seq {seq1} -> {seq2}"
+    );
+    assert!(
+        node2.version > node1.version,
+        "node version phải tăng: {} -> {}",
+        node1.version,
+        node2.version
+    );
+}
+
 /// **`KT-873`** — prompt nhập tên (Alt+N/Alt+M/Alt+W) trên SDK: Label `prompt` xuất hiện trong
 /// cây dưới List; Enter gửi action Local (audit); Esc huỷ; `Rename` điền sẵn tên đang chọn.
 #[test]

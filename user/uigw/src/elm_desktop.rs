@@ -464,6 +464,23 @@ impl DesktopElm {
         let key = item.key();
         self.id_of(&[ROOT_KEY, WIN_FILES_KEY, key.as_str()])
     }
+    /// **`KT-896`** — phát `Upsert` cho mục Files `index` dù preview/selection không đổi: hợp
+    /// đồng `Invoke open` (harness `KT-861` check12) luôn có delta; `update_node` tăng version,
+    /// `on_tree_upsert` giữ mirror SDK khớp cây thật.
+    #[inline(never)]
+    pub fn notify_file_open(&mut self, tree: &mut TreeStore, index: usize) -> bool {
+        let Some(id) = self.file_node_id(index) else {
+            return false;
+        };
+        if !tree.update_node(id, |_| {}) {
+            return false;
+        }
+        let Some(node) = tree.get(id) else {
+            return false;
+        };
+        self.rt.on_tree_upsert(node);
+        true
+    }
     /// `NodeId` của mục đang chọn (theo `state.selected`).
     pub fn selected_node_id(&self) -> Option<NodeId> {
         let state = self.rt.state();
