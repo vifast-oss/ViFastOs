@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # KT-895 — Processes hiển thị tên state đọc được (trả `DEBT-1`)
 
-**Ngày:** 2026-12-21 (JST) · **Người ghi:** Lead · **Trạng thái:** **DONE** (branch
-`task/kt895-states`; host + kt884/kt872 xanh; kt861 còn check12 tồn tại sẵn ngoài phạm vi) ·
+**Ngày:** 2026-12-21 (JST) · **Người ghi:** Lead · **Trạng thái:** **DONE** (merge `7e9555752`;
+host + kt884/kt872 xanh; kt861 còn check12 tồn tại sẵn ngoài phạm vi) ·
 **Phạm vi:** chỉ `user/uigw/src/proc_panel.rs` (nhãn production dùng `proc_state_name`), test host
 `user/uigw/src/tests/{proc_panel,elm_desktop}.rs`, regex kỳ vọng của harness
 `kt861-web-parity`/`kt872_app_ws`/`kt884`; 0 đổi ABI/`spec/`/kernel; 0 byte ELF tăng.
@@ -62,8 +62,9 @@
     ⇒ check12 là lỗi/kỳ vọng cũ **không do KT-895**; chẩn đoán sơ bộ: `open` lại `notes.txt` sau
     `KT-873` (Elm keyed diff) là no-op nên không phát `Upsert` notes; cần task riêng (đề xuất
     `KT-896`, không sửa kỳ vọng trong KT-895 để tránh trộn phạm vi/không che lỗi).
-- **`check`** trên cây staged của task: xem commit tài liệu/bằng chứng (log `check` chưa chạy lại
-  sau khi merge; sẽ chạy trước commit trên main).
+- **`check`** trên cây staged của task: **PASS** (259.745 ms; log
+  [`check-pass.log`](kt895-process-states-20261221/check-pass.log)); sau merge `7e9555752` sẽ chạy
+  lại `check` trên main.
 
 ## 4. Nợ / giới hạn
 
