@@ -56,7 +56,8 @@ Kiến trúc: [`../hien-trang/05-ui-gateway.md`](../hien-trang/05-ui-gateway.md)
 - Log: `LOGDIR="${VIFAST_OS_LOG_DIR:-${TMPDIR:-/tmp}/vifast-uigw-desktop}"`; launcher in đường dẫn
   `serial.desktop.log`, `qemu.desktop.log`, `static.desktop.log` (và URL Web ở stdout). Mỗi lần
   chạy launcher tạo tệp serial mới (xoá/tạo trước khi QEMU mở) ⇒ lưu bản cũ nếu cần
-  `audit-verify` xuyên boot.
+  `audit-verify` xuyên boot. **KT-902**: thư mục log mới tạo 0700 và ba tệp log 0600 (kể cả tệp
+  cũ được `chmod` lại) vì serial log chứa token Local plaintext một lần; vẫn nên xoá log sau khi dùng.
 - **Lấy token Local (KT-875 — nợ UX cũ đã đóng):** trên ghế native bấm `Alt+P` (Agent), `Alt+O`
   (Remote), `Alt+T` (Remote ngắn) hoặc `Alt+R` (thu hồi); mở `$LOGDIR/serial.desktop.log`, chép
   dòng `# [LOCAL] pair mint id=… actor=… profile=… ttl=… token=vf1_<64hex>` rồi dán token vào ô

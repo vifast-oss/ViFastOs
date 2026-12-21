@@ -23,7 +23,7 @@ TLS dev preview: [`edge-tls-dev.md`](edge-tls-dev.md).
 | **Host tĩnh** `vifast-uigw static` | Host, loopback | Chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; cấu hình endpoint qua `--ws-url` (loopback `/ws`, không query/fragment/userinfo) | Không `/ws`, không giữ cây/lease/snapshot/state, không phải Local, không quyết actor/audit; bind non-loopback bị từ chối **trước khi bind** |
 | **Web** | Trình duyệt (client không tin cậy) | Nhập token vào **bộ nhớ tab**, mở WS với subprotocol; hiển thị bằng `textContent` | Không `?role=`/`?token=`, không localStorage/cookie/URL/history/log; xoá token khi unload; không auto-connect/auto-lease; không tự nhận Local/Confirm |
 | **TLS edge** (`tools/uigw-edge.py`) | Host, **dev preview**, ngoài ảnh | Terminate TLS 1.2+ (self-signed ephemeral), chuyển tiếp **nguyên văn** byte; trần header/body/frame/timeout/max-conns | **Không phải nguồn thẩm quyền**: không thêm/sửa `Authorization`/`Sec-WebSocket-Protocol`/`role`/`id`/`token`; không mint/revoke token; không log header/query/token; không quyết actor/scope/Confirm/audit; không ghi anchor/`audit.log`; **không phải TLS sản phẩm** |
-| **Serial log** (`$LOGDIR/serial.desktop.log`, KT-875) | Host, tệp log cục bộ do QEMU ghi (`-serial file:…`; vẫn `-monitor none`) | Bản ghi serial guest: token Local in một lần + marker `audit-head`; **người dùng đọc thủ công** rồi dán token vào Web | Launcher **không** parse/relay serial/token vào Web/host tĩnh/relay; không nối Web/host; không commit/chia sẻ tệp (plaintext); tệp mới mỗi lần chạy |
+| **Serial log** (`$LOGDIR/serial.desktop.log`, KT-875) | Host, tệp log cục bộ do QEMU ghi (`-serial file:…`; vẫn `-monitor none`; quyền 0600, thư mục mới 0700 — KT-902) | Bản ghi serial guest: token Local in một lần + marker `audit-head`; **người dùng đọc thủ công** rồi dán token vào Web | Launcher **không** parse/relay serial/token vào Web/host tĩnh/relay; không nối Web/host; không commit/chia sẻ tệp (plaintext); tệp mới mỗi lần chạy |
 | **Anchor store + verifier** (`audit-verify`) | Host, thư mục/CLI riêng của launcher | So `audit.log` + head (tag boot) theo đĩa/seat, bền qua reboot | Không nằm trên đĩa guest; không do edge ghi; head phát qua serial (`$LOGDIR/serial.desktop.log`), **không** qua edge |
 | **Host operator/root** | Host | Ngoài mô hình phòng thủ: đọc/sửa được đĩa/bộ nhớ guest, **tệp serial log**; root/TLS termination thấy traffic/token | v0.1 chấp nhận (token ephemeral, TTL/revoke); không tuyên bố chống host root/TPM/remote anchor |
 | **App process** (ngoài) | Process riêng trong guest, CNode riêng | `Actor::App(id)` qua app bridge; chỉ ghi subtree của mình | Không Confirm/System, không cross-subtree; quota/lifecycle ở §5 |
@@ -144,8 +144,10 @@ TLS dev preview: [`edge-tls-dev.md`](edge-tls-dev.md).
   `action_id` SetValue của ô (KT-901); không có `TextField` native cho Password/URL/Number (chỉ service+host test);
   chưa có QEMU WS driver bấm phím TextField; app field chưa test QEMU.
 - Serial log của launcher (`$LOGDIR/serial.desktop.log`) chứa token Local plaintext một lần + head
-  marker; người dùng đọc thủ công, launcher không relay/parse; bảo vệ/xoá tệp log, không commit;
-  `--display none` không có ghế Local. Agent CLI hosted (`--role`) còn dev-only.
+  marker; người dùng đọc thủ công, launcher không relay/parse; launcher tạo thư mục log mới 0700
+  và tệp log 0600 (KT-902: `umask 077` + `chmod 600` cả tệp cũ trước khi ghi) — vẫn phải xoá tệp
+  log sau khi dùng, không commit; `--display none` không có ghế Local. Agent CLI hosted (`--role`)
+  còn dev-only.
 - Ảnh `app-rig`/`app-rig-kt872` phải bỏ self-test + stub IME do heap termsrv 64 KiB; `STACK_PAGES=6`
   đổi hành vi ảnh app-rig (chưa đo lại đủ trên merge); **ELF merge cuối 124/160** (406.024 B, sha
   `259db6bc…`) và ảnh `app-rig-kt872` merge cuối **119/160** (385.544 B, sha `3025c661…`) — không

@@ -187,7 +187,8 @@ Log [`kt900-confirm-modal-render-20261222/`](../../agent/JOURNAL/kt900-confirm-m
    flake serial mất phím khi chạy riêng, T2 pass3 **16/16** (log lưu); workflow demo `roles`
    boot-hang T-INFRA rồi chẩn đoán riêng **6/6**.
 9. Serial log của launcher (`$LOGDIR/serial.desktop.log`) chứa token Local plaintext một lần + head
-    marker; người dùng đọc thủ công, launcher không relay/parse; phải bảo vệ/xoá tệp log, không
+    marker; người dùng đọc thủ công, launcher không relay/parse; **KT-902** đặt quyền thư mục log
+    mới 0700 và tệp log 0600 (kể cả tệp cũ được `chmod` lại); vẫn phải xoá tệp log sau khi dùng, không
     commit; `--display none` không có ghế Local để mint token.
 10. `procsrv wait <pid>` trả mã exit **cũ** nếu pid được cấp lại trước khi entry cũ bị xoá (harness
     `spawn.sh` đã đồng bộ `spawn #8` chờ `proc: recv exit` mới rồi mới `wait`; sản phẩm chưa xoá
