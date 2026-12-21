@@ -5,7 +5,7 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-22 07:10 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-906` DONE; T2 118/118 @c461d8f01; pass1 flake product-smp → pass2 xanh)
+## Trạng thái (2026-12-22 08:30 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-906` DONE; T2 118/118 @c461d8f01; nightly core 3/3 @0e5e617bf)
 
 - **M0–M4 ĐẠT; tag annotated `v0.1.0`**; **M5 báo cáo `KT-876` DONE** — ViScript **host-only Go /
   guest No-Go** (0 code sản phẩm; `agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`). **41 task v0.1**
@@ -161,6 +161,10 @@
   none` **54/54** (smp1/2/4/8 `timeouts=0`, smp8 `acks=315`), **pass2 118/118** (wall
   `1.745.703 ms`, dirty=0). 0 đổi sản phẩm/`spec`/ABI/kernel; 0 thêm bước T2. Journal:
   [`kt906-spawn-sync-20261222.md`](JOURNAL/kt906-spawn-sync-20261222.md).
+
+- **Nightly --core (2026-12-22 JST)**: **PASS 3/3** @`0e5e617bf` — L1-full 579 s, Miri 818 s, đột
+  biến 2979 s; `inputs=d83f3bda84fed44d`, `dirty=0`; evidence
+  [`nightly-20261221-220932-0e5e617bf/`](JOURNAL/nightly/nightly-20261221-220932-0e5e617bf/).
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa
