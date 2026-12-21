@@ -2,7 +2,7 @@
 # KT-902 — Bảo vệ log launcher chứa token Local (LOGDIR 0700, log 0600)
 
 **Ngày:** 2026-12-22 (JST) · **Người ghi:** Lead · **Trạng thái:** **DONE** (merge
-`07c10cbbb`; T1 PASS; **T2 118/118** @`07c10cbbb`) · **Phạm vi:**
+`07c10cbbb`; docs/evidence `e4ba2c88c`; T1 PASS; **T2 118/118** @`07c10cbbb`) · **Phạm vi:**
 `tools/uigw-desktop.sh`, `tools/test-uigw-desktop-log-perms.sh` (mới); **0 đổi**
 `spec/`/ABI/kernel/guest; không đổi harness/kỳ vọng T2.
 
