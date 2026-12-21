@@ -112,8 +112,9 @@ DONE, 1 BLOCKED** `KT-732` ngoài v0.1); nhu cầu kernel: [`../agent/DEMAND.md`
   bundle phát hành 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`); log gốc
   [`../agent/JOURNAL/kt880b-873-merge-20261221/`](../agent/JOURNAL/kt880b-873-merge-20261221/).
 - **Hậu v0.1.0**: `KT-893` (flake `spawn caps`), `KT-894` (flake `product-smp` TLB `timeouts=1`;
-  `IrqGuard` giữ `SIE=0` suốt drain IPI) và `KT-895` (Processes dùng tên state, trả `DEBT-1`)
-  DONE; nợ còn: `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist KT-862, ảnh gộp
+  `IrqGuard` giữ `SIE=0` suốt drain IPI), `KT-895` (Processes dùng tên state, trả `DEBT-1`) và
+  `KT-896` (`Invoke open` lặp phát `Upsert`, trả `DEBT-16`; `kt861` 17/17) DONE; nợ còn:
+  `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist KT-862, ảnh gộp
   IME + app chưa vừa heap termsrv 64 KiB, chưa có harness QEMU `kt873-*`, Password/URL/Number
   chưa có ô native, Web chưa `Surrounding`, workflow demo `roles` T-INFRA boot-hang rồi chẩn
   đoán riêng 6/6, serial log chứa token Local plaintext cần bảo vệ.

@@ -155,16 +155,18 @@ trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch
 (hết rerun build script mỗi lượt). Cổng cuối `@f8198e48`: T2 118/118, nightly core 3/3, soak 7/7, `check` PASS.
 
 **Kế hoạch v0.1 — bản v0.1.3 (`D2-387`..`D2-395`, 2026-12-19) — ĐÃ PHÁT HÀNH v0.1.0 (tag annotated `v0.1.0`, cycle5).**
-41 task (`KT-855..KT-892`, gồm `865b/866b/880b`) **41 DONE, 0 READY, 0 REVIEW**; toàn sổ 134 hàng
-**133 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1) sau `KT-873`/`KT-880b` (merge cycle5, sửa
+41 task (`KT-855..KT-892`, gồm `865b/866b/880b`) **41 DONE, 0 READY, 0 REVIEW**; toàn sổ 138 hàng
+**137 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1) sau `KT-873`/`KT-880b` (merge cycle5, sửa
 `028cc157e`/`83a08e1f9`), `KT-874` (docs guides + workflow demo), `KT-875` (đóng gói/release,
 log/hash/tag) và `KT-876` (báo cáo ViScript **host-only / guest No-Go**, 0 code sản phẩm). Xem
 [`../../agent/QUEUE.md`](../../agent/QUEUE.md) và [`../releases/v0.1.0.md`](../releases/v0.1.0.md).
 **M0–M4 ĐẠT**; M5 ViScript report-only: giữ ViScript ngoài guest (host client qua WS guest-direct,
 0 byte guest) — lý do/hạn chế trong [`../../agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`](../../agent/JOURNAL/kt876-viscript-go-nogo-20261221.md).
 - **Files/Processes/Editor/Notes (`KT-873`)**: Files `ListItem` trực tiếp con `Window "Files"` (bỏ
-  wrapper `List`); Processes nhãn `state=<tên>` (`KT-895` trả `DEBT-1`); Editor `EDITOR_MAX=4096`; `Alt+E/C/V/S`; host
-  `uigw-guest` 43 passed + integration (11,7,4,2,5); T2 pass3 `editor.sh` 15/15, `desktop.sh` 21/21.
+  wrapper `List`); Processes nhãn `state=<tên>` (`KT-895` trả `DEBT-1`); `Invoke open` lặp lại tệp
+  đã mở vẫn phát `Upsert` (`KT-896`, trả `DEBT-16`); Editor `EDITOR_MAX=4096`;
+  `Alt+E/C/V/S`; host `uigw-guest` 44 passed + integration (11,7,4,2,5,5); T2 pass3 `editor.sh`
+  15/15, `desktop.sh` 21/21.
 - **TextField native + Web boundary (`KT-880b`)**: node `TextField` readOnly/inputmode none, raw key
   `Input`, preedit/commit qua gateway (`SetValue`); host `text_field` 5/5, `ime` 11/11, `web_app` 2/2;
   `kt880b-textfield.sh` 14/14; IME Editor tin cậy (`dseq=0/daudit=0`, 21/21).
@@ -182,8 +184,9 @@ log/hash/tag) và `KT-876` (báo cáo ViScript **host-only / guest No-Go**, 0 co
 - **Workflow (`KT-874`)**: `tools/workflow-agent-demo.sh` chạy đủ 6 chặng một lượt: **5/6 xanh**;
   `roles` dính T-INFRA boot-hang (serial dừng ở `net: ifconfig`), chẩn đoán riêng **6/6** (không sửa
   harness/ngưỡng). Hậu v0.1.0: `KT-893` (flake `spawn caps`) và `KT-894` (flake `product-smp` TLB
-  `timeouts=1`; `IrqGuard` giữ `SIE=0` suốt drain IPI) và `KT-895` (Processes dùng tên state,
-  trả `DEBT-1`) DONE. Nợ công khai: `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist
+  `timeouts=1`; `IrqGuard` giữ `SIE=0` suốt drain IPI), `KT-895` (Processes dùng tên state,
+  trả `DEBT-1`) và `KT-896` (`Invoke open` lặp phát `Upsert`, trả `DEBT-16`; `kt861` 17/17) DONE.
+  Nợ công khai: `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist
   KT-862, ảnh gộp IME + app chưa vừa heap 64 KiB, chưa có harness `kt873-*`,
   Password/URL/Number chưa có ô native, Web chưa `Surrounding`; serial log chứa token plaintext cần
   bảo vệ/xoá. Log gốc: [`../../agent/JOURNAL/kt880b-873-merge-20261221/`](../../agent/JOURNAL/kt880b-873-merge-20261221/).
