@@ -865,9 +865,34 @@ impl Desktop {
             // để ảnh/scanout khớp trạng thái mà harness đọc từ marker.
             self.render_if_quiet(tick);
         }
+        // **`KT-899`** — Web/Agent `Invoke run` trên Terminal: gateway đã kiểm lease/policy và
+        // xếp byte lệnh; bơm xuống shell input y như phím gõ (partial ⇒ giữ phần còn lại).
+        self.flush_terminal_run(srv);
         self.flush_terminal_to_gateway();
         self.flush_gateway_out();
         tick_now
+    }
+
+    /// **`KT-899`** — bơm lệnh `run` đang chờ xuống `TermSrv::push_input`; `push_input` trả
+    /// số byte đã nhận (ring có thể đầy) ⇒ chỉ bỏ đúng số đó, phần còn lại thử lượt sau.
+    fn flush_terminal_run(&mut self, srv: &mut TermSrv) {
+        let mut chunk = [0u8; 32];
+        loop {
+            let n = {
+                let pending = self.gw.pending_terminal_run();
+                if pending.is_empty() {
+                    break;
+                }
+                let n = pending.len().min(chunk.len());
+                chunk[..n].copy_from_slice(&pending[..n]);
+                n
+            };
+            let accepted = srv.push_input(&chunk[..n]);
+            if accepted == 0 {
+                break;
+            }
+            self.gw.consume_terminal_run(accepted);
+        }
     }
 
     /// **`KT-884`** — một nhịp poll nguồn process thật (`PS_REQ_TERM` → `PS_REPLY` trên endpoint

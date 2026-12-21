@@ -17,8 +17,8 @@
 //   5  processes-refresh-shared: 4 lượt `ps` ⇒ state TCB đổi thật ⇒ cả 2 client nhận Upsert
 //      ListItem Processes (nhãn `pid=… state=<tên>` đổi), pid giữ nguyên, cùng cây/seq.
 //   6  terminal-real-shared: `echo parity-ok` qua phím ảo → shell thật → cả 2 client nhận
-//      Upsert Terminal có `parity-ok` (cùng cây/seq). Web **quan sát** Terminal thật; ghi chú
-//      hạn chế `run` của product desktop (Terminal node chỉ có `set_value`) ở log.
+//      Upsert Terminal có `parity-ok`; sau đó A `Invoke run` (`KT-899`) `echo web-run-ok` ⇒
+//      Ack + Upsert Terminal cả 2 + shell chạy thật (cùng cây/seq).
 //   7  confirm-local-only: A `delete hello.txt` ⇒ NeedsConfirmation(ticket), marker
 //      `confirm=pending`; không `ConfirmRequest` tới Web, không Remove, hello.txt còn.
 //   8  confirm-agent-forbidden: A gửi `Confirm` ⇒ Rejected Forbidden; phiếu còn, hello.txt còn.
@@ -31,11 +31,10 @@
 //  12  static-host-off-ws-alive: tắt host tĩnh ⇒ phiên WS A/B2 vẫn sống; A Invoke open notes.txt
 //      vẫn Ack + Upsert tới cả 2 (host không nằm trên luồng dữ liệu).
 //
-// Lưu ý (ghi nợ KT-861): trên `product-desktop`, `DesktopBackend` chỉ có `open/select/delete/save`
-// cho Files; Terminal node có `actions=["set_value"]` (không `run`) nên form lệnh của Web gửi
-// `Invoke run` sẽ bị `UnknownAction` — muốn Web gõ lệnh vào shell thật cần sửa guest/product code
-// (đóng băng `termsrv` theo D2-395; để KT-888). Harness chỉ chứng minh phần đã có thật: shell
-// chạy bằng phím native, cây Terminal thật broadcast/Upsert tới cả 2 Web client.
+// Lưu ý: `KT-899` đã nối `Invoke run` trên Terminal → hàng đợi lệnh của `DesktopBackend` →
+// `termsrv_qemu` `TermSrv::push_input`; check 6 chứng minh Web/Agent gõ được lệnh vào shell thật.
+// Shell chạy thật bằng phím native vẫn được kiểm trước đó; cây Terminal thật broadcast/Upsert
+// tới cả 2 Web client.
 'use strict';
 
 const fs = require('fs');
@@ -814,11 +813,48 @@ async function check6() {
     (ev) => ev.kind === 'Upsert' && ev.node.id === state.terminalId && textOf(ev.node).includes('parity-ok'),
     { since: markB, timeoutMs: 10000, what: 'Upsert Terminal (B) chứa parity-ok' }
   );
+  // **KT-899** — Web/Agent `Invoke run` trên Terminal: shell thật nhận lệnh qua `push_input`.
+  const runMarkA = a.events.length;
+  const runMarkB = b.events.length;
+  const runFrom = serialText().length;
+  const runAid = sendAction(a, {
+    kind: 'Invoke',
+    node: state.terminalId,
+    name: 'run',
+    arg: { kind: 'Text', value: 'echo web-run-ok' },
+  });
+  await waitEvent(a, { kind: 'Ack', action_id: runAid }, {
+    since: runMarkA,
+    timeoutMs: 7000,
+    what: 'Ack Invoke run Terminal A',
+  });
+  await waitSerial(/# shell: echo web-run-ok\r?\n/, {
+    from: runFrom,
+    timeoutMs: 10000,
+    what: 'shell echo web-run-ok',
+  });
+  const runUpA = await waitPred(
+    a,
+    (ev) =>
+      ev.kind === 'Upsert' &&
+      ev.node.id === state.terminalId &&
+      textOf(ev.node).includes('web-run-ok'),
+    { since: runMarkA, timeoutMs: 10000, what: 'Upsert Terminal (A) chứa web-run-ok' }
+  );
+  const runUpB = await waitPred(
+    b,
+    (ev) =>
+      ev.kind === 'Upsert' &&
+      ev.node.id === state.terminalId &&
+      textOf(ev.node).includes('web-run-ok'),
+    { since: runMarkB, timeoutMs: 10000, what: 'Upsert Terminal (B) chứa web-run-ok' }
+  );
   const seq = await waitTreeSame(a, b, 9000);
   const tail = textOf(a.state.nodes.get(state.terminalId)).slice(-140).replace(/\s+/g, ' ');
   return (
     `native 'echo parity-ok'+ret ⇒ shell thật; WS Upsert Terminal (node=${state.terminalId}) tới A seq=${upA.ev.seq} ` +
-    `& B seq=${upB.ev.seq}; cùng cây/seq=${seq}; terminal tail="${tail}"`
+    `& B seq=${upB.ev.seq}; A Invoke run 'echo web-run-ok' ⇒ Ack + shell chạy thật, Upsert tới A ` +
+    `seq=${runUpA.ev.seq} & B seq=${runUpB.ev.seq}; cùng cây/seq=${seq}; terminal tail="${tail}"`
   );
 }
 

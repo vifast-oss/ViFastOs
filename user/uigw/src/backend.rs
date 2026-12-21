@@ -25,6 +25,10 @@ use crate::text::{slice_to_string, MAX_TEXT};
 /// từ chối `busy` (fail-closed) thay vì ghi đè yêu cầu đã `Ack`.
 pub const PENDING_RESIZE_MAX: usize = 16;
 
+/// **`KT-899`** — trần byte lệnh `run` Web/Agent xếp chờ `termsrv` bơm vào shell (gồm `\n`).
+/// Hàng đợi cố định trong backend, **0 heap**; vượt trần ⇒ từ chối `too_long` (fail-closed).
+pub const MAX_TERMINAL_RUN: usize = 160;
+
 /// Backend desktop nhỏ cho guest.
 pub struct DesktopBackend {
     terminal: NodeId,
@@ -56,6 +60,9 @@ pub struct DesktopBackend {
     pub(crate) pending_resize: [(u32, u32); PENDING_RESIZE_MAX],
     pub(crate) pending_resize_head: u8,
     pub(crate) pending_resize_len: u8,
+    /// **`KT-899`** — byte lệnh `run` đã qua gateway, chờ `termsrv` `push_input` xuống shell.
+    pending_run: [u8; MAX_TERMINAL_RUN],
+    pending_run_len: u8,
 }
 
 impl DesktopBackend {
@@ -75,6 +82,8 @@ impl DesktopBackend {
             pending_resize: [(0, 0); PENDING_RESIZE_MAX],
             pending_resize_head: 0,
             pending_resize_len: 0,
+            pending_run: [0u8; MAX_TERMINAL_RUN],
+            pending_run_len: 0,
         }
     }
 
@@ -101,6 +110,46 @@ impl DesktopBackend {
     /// **`KT-841b`** — nút `Label "size"` (kích thước logic của terminal trong cây semantic).
     pub fn size_node_id(&self) -> NodeId {
         self.size_node
+    }
+
+    /// **`KT-899`** — byte lệnh `run` đang chờ (đọc, không clone); `termsrv` copy ra rồi
+    /// [`Self::consume_run`] theo số byte `push_input` đã nhận.
+    pub(crate) fn pending_run(&self) -> &[u8] {
+        &self.pending_run[..usize::from(self.pending_run_len)]
+    }
+
+    /// **`KT-899`** — bỏ `n` byte đầu đã bơm vào shell khỏi hàng đợi `run`.
+    pub(crate) fn consume_run(&mut self, n: usize) {
+        let len = usize::from(self.pending_run_len);
+        let n = n.min(len);
+        if n == 0 {
+            return;
+        }
+        self.pending_run.copy_within(n..len, 0);
+        self.pending_run_len = (len - n) as u8;
+    }
+
+    /// **`KT-899`** — nhận `Invoke run` trên node Terminal: xếp `cmd + '\n'` vào hàng đợi
+    /// cố định; node khác/arg sai/vượt trần ⇒ lỗi có tên (gateway trả `Rejected(App)`).
+    fn queue_terminal_run(&mut self, node: NodeId, arg: &Value) -> Result<String, String> {
+        if node != self.terminal {
+            return Err(String::from("unknown action"));
+        }
+        let Value::Text(cmd) = arg else {
+            return Err(String::from("InvalidArgument"));
+        };
+        if cmd.is_empty() {
+            return Err(String::from("InvalidArgument"));
+        }
+        let need = cmd.len() + 1;
+        let used = usize::from(self.pending_run_len);
+        if need > MAX_TERMINAL_RUN - used {
+            return Err(String::from("too_long"));
+        }
+        self.pending_run[used..used + cmd.len()].copy_from_slice(cmd.as_bytes());
+        self.pending_run[used + cmd.len()] = b'\n';
+        self.pending_run_len = (used + need) as u8;
+        Ok(String::from("run"))
     }
 
     /// **`KT-842`** — đọc tệp vào buffer caller (0 cấp phát) cho Editor.
@@ -890,7 +939,7 @@ impl AppBackend for DesktopBackend {
                 Role::Terminal,
                 Some("Terminal"),
                 Value::Text(String::from("ViFast desktop\n")),
-                &["set_value"],
+                &["run", "set_value"],
             )
             .unwrap_or(term_window);
         // **`KT-841b`** — nút kích thước logic (Label "size"), cấp một lần capacity 16 B.
@@ -911,6 +960,7 @@ impl AppBackend for DesktopBackend {
     ) -> Result<String, String> {
         match action {
             Action::Invoke { node, name, arg } => match name.as_str() {
+                "run" => self.queue_terminal_run(*node, arg),
                 "open" => self.open_node(tree, *node),
                 "select" => self.select_node(tree, *node),
                 "delete" | "remove" => self.delete_node(tree, *node),

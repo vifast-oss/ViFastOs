@@ -459,3 +459,158 @@ fn kt883_text_field_set_value_updates_node_with_bound() {
         "quá MAX_INPUT_TEXT_BYTES phải giữ giá trị cũ"
     );
 }
+
+/// **`KT-899`** — vế đỏ-trước: Agent (có lease) `Invoke run` trên node Terminal phải được
+/// gateway **Ack** (policy Agent đã cho `Terminal/run`), không bị `Rejected(App("unknown
+/// action"))` như khi `DesktopBackend` chỉ khai báo `set_value`. Test chỉ dùng API cũ nên
+/// chạy được trên mã nền để chứng minh đỏ.
+#[test]
+fn kt899_terminal_run_action_duoc_gateway_chap_nhan() {
+    let mut d = GuestDesktop::new();
+    let terminal = d
+        .nodes()
+        .iter()
+        .find(|n| n.role == Role::Terminal)
+        .expect("cây desktop phải có node Terminal")
+        .id;
+    d.send_remote_envelope(Envelope {
+        action_id: 1,
+        expected_version: None,
+        action: Action::Session(SessionOp::RequestWrite),
+    });
+    assert_eq!(d.lease_kind(), "agent", "Agent phải giữ writer lease");
+    d.send_remote_envelope(Envelope {
+        action_id: 2,
+        expected_version: None,
+        action: Action::Invoke {
+            node: terminal,
+            name: String::from("run"),
+            arg: Value::Text(String::from("echo web-run-ok")),
+        },
+    });
+    let bytes = d.drain_out();
+    let mut events = Vec::new();
+    for encoded in bytes.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let payload = frame::decode(encoded).expect("COBS hop le");
+        events.push(decode_event(&payload).expect("Event hop le"));
+    }
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Ack { action_id: 2, .. })),
+        "Agent Invoke run trên Terminal phải được Ack (nhận: {events:?})"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::Rejected { action_id: 2, .. })),
+        "Agent Invoke run không được bị Rejected (nhận: {events:?})"
+    );
+    assert_eq!(
+        d.pending_terminal_run(),
+        b"echo web-run-ok\n",
+        "run phải xếp lệnh + newline vào hàng đợi cho termsrv"
+    );
+    d.consume_terminal_run(5);
+    assert_eq!(d.pending_terminal_run(), b"web-run-ok\n");
+    d.consume_terminal_run(usize::MAX);
+    assert!(d.pending_terminal_run().is_empty());
+}
+
+/// **`KT-899`** — hàng đợi `run` cố định: lệnh vượt trần bị từ chối `too_long`, lệnh rỗng bị
+/// `InvalidArgument`, không ghi đè lệnh đang chờ; lệnh thứ hai hợp lệ được nối sau lệnh đầu.
+#[test]
+fn kt899_terminal_run_co_bien_va_khong_ghi_de() {
+    let mut d = GuestDesktop::new();
+    let terminal = d
+        .nodes()
+        .iter()
+        .find(|n| n.role == Role::Terminal)
+        .expect("cây desktop phải có node Terminal")
+        .id;
+    d.send_remote_envelope(Envelope {
+        action_id: 1,
+        expected_version: None,
+        action: Action::Session(SessionOp::RequestWrite),
+    });
+    d.send_remote_envelope(Envelope {
+        action_id: 2,
+        expected_version: None,
+        action: Action::Invoke {
+            node: terminal,
+            name: String::from("run"),
+            arg: Value::Text(String::from("echo first")),
+        },
+    });
+    let mut too_long = String::new();
+    for _ in 0..super::super::backend::MAX_TERMINAL_RUN {
+        too_long.push('x');
+    }
+    d.send_remote_envelope(Envelope {
+        action_id: 3,
+        expected_version: None,
+        action: Action::Invoke {
+            node: terminal,
+            name: String::from("run"),
+            arg: Value::Text(too_long),
+        },
+    });
+    d.send_remote_envelope(Envelope {
+        action_id: 4,
+        expected_version: None,
+        action: Action::Invoke {
+            node: terminal,
+            name: String::from("run"),
+            arg: Value::Text(String::from("echo second")),
+        },
+    });
+    d.send_remote_envelope(Envelope {
+        action_id: 5,
+        expected_version: None,
+        action: Action::Invoke {
+            node: terminal,
+            name: String::from("run"),
+            arg: Value::Text(String::new()),
+        },
+    });
+    let bytes = d.drain_out();
+    let mut events = Vec::new();
+    for encoded in bytes.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let payload = frame::decode(encoded).expect("COBS hop le");
+        events.push(decode_event(&payload).expect("Event hop le"));
+    }
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Rejected {
+                action_id: 3,
+                reason: RejectReason::App(msg)
+            } if msg == "too_long"
+        )),
+        "lệnh vượt trần phải bị Rejected(App(too_long)): {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Ack { action_id: 2, .. }))
+            && events
+                .iter()
+                .any(|e| matches!(e, Event::Ack { action_id: 4, .. })),
+        "hai lệnh hợp lệ phải được Ack: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Rejected {
+                action_id: 5,
+                reason: RejectReason::App(msg)
+            } if msg == "InvalidArgument"
+        )),
+        "lệnh rỗng phải bị Rejected(App(InvalidArgument)): {events:?}"
+    );
+    assert_eq!(
+        d.pending_terminal_run(),
+        b"echo first\necho second\n",
+        "lệnh thứ hai nối sau lệnh đầu, lệnh lỗi không ghi đè"
+    );
+}
