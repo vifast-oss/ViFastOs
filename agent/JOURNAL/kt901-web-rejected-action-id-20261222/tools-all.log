@@ -1,0 +1,274 @@
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/ViFastOs/tools/vifast-uigw)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.19s
+     Running unittests src/lib.rs (target/debug/build/vifast-uigw/ac4fd8b1b6b19c00/out/vifast_uigw-ac4fd8b1b6b19c00)
+
+running 17 tests
+test render::tests::wrap_chuoi_rong_la_rong ... ok
+test render::tests::wrap_bo_cr_va_xu_ly_crlf ... ok
+test net_guard::tests::nhan_loopback_v4_v6_localhost ... ok
+test net_guard::tests::tu_choi_non_loopback_kem_ly_do ... ok
+test render_png::tests::wrap_chuoi_rong_la_rong ... ok
+test net_guard::tests::tu_choi_cu_phap_hong ... ok
+test render_png::tests::wrap_bo_cr_va_xu_ly_crlf ... ok
+test render_png::tests::wrap_cols_0_kep_thanh_1_ky_tu_moi_dong ... ok
+test render::tests::wrap_cols_0_kep_thanh_1_ky_tu_moi_dong ... ok
+test render_png::tests::wrap_giu_hanh_vi_thuong ... ok
+test render_png::tests::wrap_max_lines_0_la_rong ... ok
+test render::tests::wrap_max_lines_0_la_rong ... ok
+test render::tests::wrap_giu_hanh_vi_thuong ... ok
+test server::tests::parse_actor_trung_key_va_gia_tri_la_giu_nguyen_ngu_nghia ... ok
+test ws::tests::frame_round_trip_masked_and_medium_len ... ok
+test ws::tests::rfc6455_accept_key_vector ... ok
+test ws::tests::handshake_khong_nuot_khung_dau_cung_goi_tcp ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running unittests src/main.rs (target/debug/build/vifast-uigw/604f739e7e59c915/out/vifast_uigw-604f739e7e59c915)
+
+running 11 tests
+test desktop_relay_cli::tests::parse_relay_actor_chi_nhan_remote_agent_va_cam_local ... ok
+test desktop_relay_cli::tests::dong_ws_giu_lease_phat_release_ngay ... ok
+test desktop_relay_cli::tests::heartbeat_cua_owner_lam_moi_dung_15s ... ok
+test desktop_relay_cli::tests::watchdog_nha_lease_dung_ttl_du_ws_khac_heartbeat ... ok
+test desktop_relay_cli::tests::local_preempt_xoa_owner_ws ... ok
+test desktop_relay_cli::tests::ws_bo_qua_query_role ... ok
+test hub_cli::tests::should_flush_theo_prompt_hoac_tran_thoi_gian ... ok
+test static_host_cli::tests::config_js_chua_ws_url_va_mode_guest_direct ... ok
+test static_host_cli::tests::ws_url_loopback_ws_khong_query_hop_le ... ok
+test static_host_cli::tests::ws_url_tu_choi_non_loopback_va_userinfo ... ok
+test static_host_cli::tests::ws_url_tu_choi_moi_query_ke_ca_role_token ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agent_follow.rs (target/debug/build/vifast-uigw/deb295f5ab040784/out/agent_follow-deb295f5ab040784)
+
+running 1 test
+test agent_follow_prints_snapshot_event ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.39s
+
+     Running tests/bridge.rs (target/debug/build/vifast-uigw/7a7437480f724b56/out/bridge-7a7437480f724b56)
+
+running 15 tests
+test ls_count_distinguishes_empty_from_unfinished ... ok
+test ls_entries_are_read_from_real_log_shape ... ok
+test parse_ps_table_stops_at_next_section ... ok
+test ls_entries_ignore_unfinished_listing ... ok
+test ingest_rejects_invalid_snapshot_without_touching_tree ... ok
+test frame_without_leading_nul_is_not_recovered ... ok
+test corrupt_frame_is_counted_not_fatal ... ok
+test back_to_back_frames_are_both_decoded ... ok
+test hex_scanner_survives_split_reads ... ok
+test ps_snapshot_builds_root_and_list_items ... ok
+test parse_ps_table_reads_entries ... ok
+test stats_line_is_machine_readable ... ok
+test hex_frame_line_from_console_is_decoded ... ok
+test snapshot_from_guest_reaches_client_mirror ... ok
+test text_and_frames_mixed_keep_both ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bridge_cli.rs (target/debug/build/vifast-uigw/b1cd0c25932317af/out/bridge_cli-b1cd0c25932317af)
+
+running 6 tests
+test cli_replays_frame_from_log_file ... ok
+test cli_frames_counts_real_guest_frame ... ok
+test cli_ps_cmd_boots_handshake_then_reads_table ... ok
+test cli_log_file_gets_console_text ... ok
+test cli_ps_cmd_keeps_suspended_flag ... ok
+test cli_no_frame_exits_3_with_no_link ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running tests/e2e.rs (target/debug/build/vifast-uigw/e1858c9f321dcc14/out/e2e-e1858c9f321dcc14)
+
+running 7 tests
+test web_index_khong_con_vai_local_tren_mang ... ok
+test web_index_co_viewport_va_media_responsive ... ok
+test js_decoder_matches_golden_v1 ... ok
+test agent_ws_client_destructive_confirm_flow ... ok
+test http_serves_web_assets ... ok
+test two_ws_clients_sync_and_reconnect_delta ... ok
+test hosted_tach_remote_agent_va_local_preempt ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running tests/hub.rs (target/debug/build/vifast-uigw/d4c95c8f563e25aa/out/hub-d4c95c8f563e25aa)
+
+running 26 tests
+test guest_files_reingest_does_not_leak_registry ... ok
+test console_text_lands_in_terminal_node ... ok
+test bridge_events_forwarded_to_server_keep_pid_data ... ok
+test guest_files_build_window_and_keep_terminal ... ok
+test guest_file_open_routes_to_cat_and_updates_preview ... ok
+test guest_snapshot_keeps_terminal_and_builds_processes_window ... ok
+test guest_snapshot_replaces_items_without_duplicating ... ok
+test console_scrollback_is_capped ... ok
+test agent_rate_limit_rejects_extra_actions ... ok
+test destructive_action_needs_local_confirmation_then_applies ... ok
+test health_endpoint_reports_live_counters ... ok
+test guest_files_window_is_cleared_when_listing_becomes_empty ... ok
+test remote_cannot_obtain_write_lease_but_local_can_write ... ok
+test client_resumes_with_last_seq_after_reconnect ... ok
+test guest_file_delete_routes_to_shell_command ... ok
+test audit_log_survives_hub_kill9_after_ack ... ok
+test server_ignores_invalid_event_but_keeps_serving ... ok
+test server_snapshot_from_console_reaches_ws_client ... ok
+test stale_last_seq_falls_back_to_snapshot ... ok
+test terminal_command_goes_to_console_sink_not_demo ... ok
+test two_clients_see_same_console_updates ... ok
+test reattach_outside_event_window_gets_snapshot ... ok
+test http_audit_route_since_cat_dung_phan_sau_moc ... ok
+test http_audit_route_serves_jsonl ... ok
+test audit_jsonl_lists_allowed_terminal_command ... ok
+test nhieu_client_ket_noi_roi_ngat_khong_de_rac_cache ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.36s
+
+     Running tests/hub_serial.rs (target/debug/build/vifast-uigw/b2cb4cb4bbb25a00/out/hub_serial-b2cb4cb4bbb25a00)
+
+running 1 test
+test hub_serial_flushes_browser_command_khi_khong_co_prompt_moi ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+
+     Running tests/kt741_fs_ui.rs (target/debug/build/vifast-uigw/7ecf2e7cef6b7a8c/out/kt741_fs_ui-7ecf2e7cef6b7a8c)
+
+running 8 tests
+test fs_reply_parser_listing_chunked ... ok
+test fs_reply_parser_read_hex_and_err ... ok
+test ket_qua_fs_co_cau_truc_cap_nhat_cay_cho_client_khac ... ok
+test khong_co_fs_sink_thi_duong_shell_cu_giu_nguyen ... ok
+test open_thu_muc_va_tep_di_duong_fs_co_cau_truc ... ok
+test thao_tac_list_va_muc_dung_fs_co_cau_truc ... ok
+test save_noi_dung_dai_xuong_dong_qua_fs_khong_bi_gioi_han_shell ... ok
+test hai_client_dong_bo_danh_sach_tep_tu_fs_co_cau_truc ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/kt822_fs.rs (target/debug/build/vifast-uigw/2a79ea049fcde2b4/out/kt822_fs-2a79ea049fcde2b4)
+
+running 13 tests
+test parse_cat_captures_da_chunk_va_bo_prompt ... ok
+test parse_cwd_theo_dau_vet_shell_va_bo_dong_loi ... ok
+test join_va_parent_path_guest ... ok
+test parse_ls_listing_kem_path_va_phan_biet_rong ... ok
+test muc_tep_co_save_rename_va_khong_phai_thu_muc ... ok
+test g4_agent_delete_save_rename_create_qua_needs_confirmation ... ok
+test mo_thu_muc_gui_cd_va_ls_khong_phai_cat ... ok
+test write_chua_xuong_dong_bi_tu_choi ... ok
+test write_vuot_max_line_bi_tu_choi_khong_gui_gi ... ok
+test write_tieng_viet_tinh_dung_byte_utf8 ... ok
+test guest_list_co_up_mkdir_create ... ok
+test rename_gui_mv_va_chan_ten_la ... ok
+test hub_bat_cat_da_chunk_va_cwd_day_du ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.24s
+
+     Running tests/kt866b_audit_verify.rs (target/debug/build/vifast-uigw/2f6bb86f4b776c26/out/kt866b_audit_verify-2f6bb86f4b776c26)
+
+running 12 tests
+test aud18_marker_gia_sai_tag_bi_bo_va_cat_that_van_truncated ... ok
+test aud13_rollback_prefix_cu_la_rollback ... ok
+test aud28_marker_cu_van_khop_va_head_moi_khong_lam_vo ... ok
+test aud23b_loi_dung_va_io_exit1_json_error ... ok
+test aud12_cat_duoi_co_anchor_la_truncated ... ok
+test aud14_ghi_lai_toan_bo_chuoi_hop_le_voi_anchor_cu_la_tamper ... ok
+test aud19_tag_khong_ro_trong_json_va_audit_log ... ok
+test aud17_unanchored_tail_va_torn_tach_biet ... ok
+test aud10_legacy_va_chuoi_tuong_thich_voi_format_v1 ... ok
+test aud11_sua_xoa_trao_chen_giua_deu_la_tamper ... ok
+test aud27_hai_boot_anchor_ben_va_khong_cap_nhat_khi_fail ... ok
+test aud23_cli_du_trang_thai_exit_code_va_json ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/kt867_bind_guard.rs (target/debug/build/vifast-uigw/1bf9f64c4536d5db/out/kt867_bind_guard-1bf9f64c4536d5db)
+
+running 6 tests
+test static_chap_nhan_loopback_v4_localhost_v6 ... ok
+test serve_tu_choi_non_loopback_truoc_khi_bind ... ok
+test relay_tu_choi_non_loopback_truoc_khi_bind ... ok
+test hub_tu_choi_non_loopback_truoc_khi_bind ... ok
+test static_tu_choi_non_loopback_truoc_khi_bind ... ok
+test static_tu_choi_bind_khong_hop_le_va_khong_phai_loopback ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+     Running tests/live_workspace.rs (target/debug/build/vifast-uigw/c6d6a12709088fd9/out/live_workspace-c6d6a12709088fd9)
+
+running 6 tests
+test append_console_bo_khung_ps_frame_hex_khoi_terminal ... ok
+test append_console_loc_bang_poll_noi_bo_theo_co_hub ... ok
+test hosted_server_live_cay_sach_va_lenh_di_ve_sink ... ok
+test hub_serial_mac_dinh_dung_live_workspace_khong_tep_demo ... ok
+test hub_demo_workspace_giu_tep_demo ... ok
+test hub_live_an_bang_poll_nhung_hien_lenh_nguoi_dung ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+
+     Running tests/relay_roles.rs (target/debug/build/vifast-uigw/4d6c33365209388d/out/relay_roles-4d6c33365209388d)
+
+running 1 test
+test relay_chi_nhan_remote_agent_va_tu_choi_local_role_la_truoc_upgrade ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/render.rs (target/debug/build/vifast-uigw/64f9165cc3f15fe7/out/render-64f9165cc3f15fe7)
+
+running 13 tests
+test svg_handles_empty_tree ... ok
+test svg_contains_windows_and_text ... ok
+test png_zlib_stored_stream_is_decodable ... ok
+test svg_renders_guest_window_and_escapes_label ... ok
+test svg_handles_many_windows_without_panic ... ok
+test png_raster_has_pixels_where_text_is_drawn ... ok
+test png_has_valid_chunks_and_dimensions ... ok
+test png_raster_tieng_viet_va_cjk_co_muc_that ... ok
+test cli_render_from_log_without_qemu ... ok
+test cli_render_png_by_extension ... ok
+test cli_render_writes_svg_from_live_hub ... ok
+test png_handles_many_windows_without_panic ... ok
+test cli_render_scale_doubles_png_dimensions ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests/static_host.rs (target/debug/build/vifast-uigw/9fb967d7bfb5f47b/out/static_host-9fb967d7bfb5f47b)
+
+running 3 tests
+test static_loopback_guard_khong_mo_cong_khac ... ok
+test static_tu_choi_ws_url_query_role_token_va_non_loopback ... ok
+test static_chi_phuc_vu_file_tinh_va_config_guest_direct ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/system.rs (target/debug/build/vifast-uigw/eb40e172a84cdf1b/out/system-eb40e172a84cdf1b)
+
+running 10 tests
+test parse_system_text_doc_du_nam_lenh_that_cua_shell ... ok
+test parse_system_text_giu_gia_tri_tot_va_khong_doan_khi_loi ... ok
+test system_window_co_du_label_va_nut_dieu_khien ... ok
+test append_console_an_ket_qua_poll_system_khi_khong_co_lenh_nguoi_dung ... ok
+test kill_tu_processes_local_goi_thang_agent_phai_cho_xac_nhan ... ok
+test nut_system_gui_lenh_that_vao_guest_va_refresh_gui_bon_lenh_poll ... ok
+test ingest_system_text_cap_nhat_nhan_uname_uptime_date_ram_disk ... ok
+test apps_tu_files_guest_loc_elf_va_spawn_gui_lenh ... ok
+test agent_bam_nut_nguon_phai_cho_local_duyet_roi_moi_gui_lenh ... ok
+test hub_poll_system_uname_mot_lan_va_cap_nhat_nhan_khong_lot_terminal ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.36s
+
+     Running tests/web_app.rs (target/debug/build/vifast-uigw/8fec11c65b44d364/out/web_app-8fec11c65b44d364)
+
+running 2 tests
+test web_index_co_a11y_toi_thieu ... ok
+test web_app_harness_node ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+   Doc-tests vifast_uigw
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

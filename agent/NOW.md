@@ -5,12 +5,12 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-22 01:30 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-900` DONE; T2 118/118 @5cbb511f3)
+## Trạng thái (2026-12-22 02:20 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-901` DONE; T2 118/118 @5cbb511f3; T1 main KT-901 PASS)
 
 - **M0–M4 ĐẠT; tag annotated `v0.1.0`**; **M5 báo cáo `KT-876` DONE** — ViScript **host-only Go /
   guest No-Go** (0 code sản phẩm; `agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`). **41 task v0.1**
   (`KT-855..KT-892`, gồm `865b/866b/880b`): **41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ
-  **142 hàng — 141 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897`/`KT-898`/`KT-899`/`KT-900` hậu v0.1.0 DONE). Luôn
+  **143 hàng — 142 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897`/`KT-898`/`KT-899`/`KT-900`/`KT-901` hậu v0.1.0 DONE). Luôn
   đọc `QUEUE.md`.
 - **Cycle5 DONE**: `KT-873` Files/Processes/Editor/Notes trên SDK; `KT-880b` TextField native +
   Web boundary; sửa hồi quy `b9b7d5d9b`/`3c0d20989`/`028cc157e`/`83a08e1f9` (Files ListItem con trực
@@ -109,6 +109,15 @@
   `1.725.705 ms`) — log
   [`t2-pass3-pass.log`](JOURNAL/kt900-confirm-modal-render-20261222/t2-pass3-pass.log). Journal:
   [`kt900-confirm-modal-render-20261222.md`](JOURNAL/kt900-confirm-modal-render-20261222.md).
+- **Hậu v0.1.0 — `KT-901` DONE (2026-12-22 JST)**: Web TextField chỉ bỏ draft lạc quan khi
+  `Rejected` đúng `action_id` SetValue của ô đó (`fieldSetAid` theo node; `Rejected` action khác
+  giữ draft; đúng action mới bỏ draft + hiển thị lại node). Harness Node thêm case **P**
+  (đỏ-trước `webapp-case-P FAIL` → xanh `A..P`); host `web_app` 2 passed, tools tests xanh, T0
+  **PASS** `1 crate`, `check` PASS `252.876 ms`; T1 trên main **PASS** `registered=119 ran=79
+  skipped=40 failed=0`, wall `655.118 ms` — log
+  [`t1-pass.log`](JOURNAL/kt901-web-rejected-action-id-20261222/t1-pass.log). Không cần T2 theo
+  `D2-371` (chỉ Web client trong `tools/vifast-uigw`; 0 đổi guest/kernel/ABI). Journal:
+  [`kt901-web-rejected-action-id-20261222.md`](JOURNAL/kt901-web-rejected-action-id-20261222.md).
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa

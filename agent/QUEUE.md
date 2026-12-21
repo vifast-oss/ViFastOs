@@ -11,8 +11,8 @@ Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-k
 stack boot/DM-21b→DM-21, §4.6 trả lời KT-869, §6.4 bản đồ harness/cổng). **41 task v0.1** (`KT-855..KT-892`,
 gồm `KT-865b/866b/880b`): **41 DONE** (KT-855..KT-892, thêm KT-873, KT-874, KT-875, KT-876, KT-880b),
 **0 READY, 0 REVIEW, 0 BLOCKED**;
-`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **142 hàng — 141 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
-(sau `KT-900` hậu v0.1.0).
+`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **143 hàng — 142 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
+(sau `KT-901` hậu v0.1.0).
 
 **Hậu v0.1.0 — `KT-893` DONE (2026-12-21):** sửa flake `spawn caps` 203/202: thêm `spawn_caps=`
 phạm vi spawn (cap `slot=None` hoặc trong CNode gốc) vào evidence pool/reap, harness so
@@ -106,6 +106,16 @@ riêng 16/16), **pass3 118/118** @`5cbb511f3` (wall `1.725.705 ms`;
 [`kt900-confirm-modal-render-20261222.md`](JOURNAL/kt900-confirm-modal-render-20261222.md) + log
 [`kt900-confirm-modal-render-20261222/`](JOURNAL/kt900-confirm-modal-render-20261222/). `DEBT-12`
 **đã đóng hoàn toàn**; `DEBT-15` ghi nhận flake TLB còn tái diễn; `DEBT-11`/`DEBT-14` vẫn mở.
+
+**Hậu v0.1.0 — `KT-901` DONE (2026-12-22 JST):** Web TextField chỉ bỏ draft lạc quan khi
+`Rejected` đúng `action_id` SetValue của node (`fieldSetAid` theo node; `Rejected` action khác
+giữ draft; đúng action mới bỏ draft + hiển thị lại node). Harness Node thêm case P (đỏ-trước
+`webapp-case-P FAIL` → xanh `A..P`), host `web_app` 2 passed, tools tests xanh, T0 **PASS**
+`1 crate`, `check` PASS `252.876 ms`; T1 trên main **PASS** `registered=119 ran=79 skipped=40
+failed=0` (wall `655.118 ms`). Theo `D2-371` không cần T2 (chỉ Web client trong
+`tools/vifast-uigw`, 0 đổi guest/kernel/ABI). Journal:
+[`kt901-web-rejected-action-id-20261222.md`](JOURNAL/kt901-web-rejected-action-id-20261222.md) +
+log [`kt901-web-rejected-action-id-20261222/`](JOURNAL/kt901-web-rejected-action-id-20261222/).
 
 **Cổng cuối v0.1.0** (cùng inputs `bc6049c82e72db3b`, dirty=0; log gốc
 [`kt880b-873-merge-20261221/`](JOURNAL/kt880b-873-merge-20261221/)): T2 `gate --fast` **118/118**
@@ -231,6 +241,7 @@ không thêm bước T2 nếu chưa duyệt; đợt cập nhật này **0 code/`
 | KT-898 | **P1** Ổn định host test T1/L0: `agent_follow` hết race `sleep(500 ms)` bằng chờ `Attach` thật; dọn lint test `uigw` để T0 xanh | KT-897 | 1 h | DONE | **DONE 2026-12-21**: `Gateway::attached_clients` + `HostedServer::attached_clients`, `agent_follow` poll `Attach` trước ingest Snapshot (giữ nguyên assertion); lint `assert_eq!(…, true)` → `assert!(…)`; T0 **PASS** `3 crate`; tools tests xanh (`agent_follow` 1/1), stress 18 lượt song song `fails=0`; 0 đổi hành vi/harness/ABI/`spec`/kernel; journal `kt898-host-tests-20261221.md` |
 | KT-899 | **P1** Web Terminal `run` (một phần `DEBT-12`): Terminal action `run` → hàng đợi backend → `termsrv_qemu` bơm shell input; policy/lease/audit giữ nguyên; test host + `kt861` check6 chứng minh shell thật | KT-898 | 3 h | DONE | **DONE 2026-12-22 JST**: `DesktopBackend` hàng đợi cố định 160 B + `pending/consume_run`; `GuestDesktop::pending/consume_terminal_run`; `termsrv_qemu::Desktop::flush_terminal_run` chunk 32 B vào `TermSrv::push_input`; Terminal actions `["run","set_value"]`; đỏ-trước host `Rejected UnknownAction` + ảnh cũ `kt861` timeout Ack; xanh host **46 lib + 11/7/4/2/5/5**, `kt861` **17/17** (heap `36376/65536`, ELF **124/160**), `tools` xanh, `check` PASS `260.714 ms`; T2 pass1 flake `desktop-sync` h05 phân loại riêng → **pass2 118/118** @`9709e3981`; 0 đổi ABI/`spec`/kernel, 0 thêm bước T2; journal `kt899-web-terminal-run-20261221.md` |
 | KT-900 | **P1** Modal Confirm native vẽ ngay cho phiếu Web/Agent (đóng nốt `DEBT-12`): `after_ws_feed` render khi `ui.confirm` mở; `kt861` check7 bỏ workaround echo, chờ marker render | KT-899 | 2 h | DONE | **DONE 2026-12-22 JST**: `after_ws_feed` `render_now()` + marker `desktop: confirm=open panel=<tên> index=<n>` khi modal mở từ gateway; `kt861` check7 bỏ `echo kt861-render-1`; đỏ-trước ảnh KT-899 check7 timeout (7/17 đỏ cascade), xanh **17/17** (heap `36320/65536`, ELF **124/160**), host **46 lib + 11/7/4/2/5/5**, `check` PASS `263.455 ms`; T2 pass1 flake `product-smp` smp8 `timeouts=1`, pass2 flake `desktop-sync` h05 (chạy riêng 16/16), **pass3 118/118** @`5cbb511f3`; 0 đổi ABI/`spec`/kernel, 0 thêm bước T2; journal `kt900-confirm-modal-render-20261222.md` |
+| KT-901 | **P2** Web TextField: `Rejected` chỉ bỏ draft lạc quan khi đúng `action_id` SetValue của ô (nợ `KT-880b` §4.4); harness Node + host test | KT-900 | 1 h | DONE | **DONE 2026-12-22 JST**: `fieldSetAid` map node→action_id; `applyFieldText`/Replace ghi aid; `Rejected` chỉ xoá draft của node khớp aid (action khác giữ draft); dọn aid ở Upsert/Remove/Snapshot; harness case **P** (đỏ-trước `webapp-case-P FAIL` → `webapp-ok A..P`), `web_app` 2 passed, tools tests xanh, T0 PASS 1 crate, `check` PASS `252.876 ms`, T1 **PASS** `registered=119 ran=79 skipped=40 failed=0` (wall `655.118 ms`); 0 đổi guest/kernel/ABI, không cần T2 theo `D2-371`; journal `kt901-web-rejected-action-id-20261222.md` |
 
 ## Chặng U5 — Mạng OS tự chủ (`D2-379`: `KT-841b`, `KT-844a`, `KT-844b`, `KT-845`, `KT-846a`, `KT-846b`)
 

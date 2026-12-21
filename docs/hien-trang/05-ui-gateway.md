@@ -175,7 +175,9 @@ log/hash/tag) và `KT-876` (báo cáo ViScript **host-only / guest No-Go**, 0 co
   15/15, `desktop.sh` 21/21.
 - **TextField native + Web boundary (`KT-880b`)**: node `TextField` readOnly/inputmode none, raw key
   `Input`, preedit/commit qua gateway (`SetValue`); host `text_field` 5/5, `ime` 11/11, `web_app` 2/2;
-  `kt880b-textfield.sh` 14/14; IME Editor tin cậy (`dseq=0/daudit=0`, 21/21).
+  `kt880b-textfield.sh` 14/14; IME Editor tin cậy (`dseq=0/daudit=0`, 21/21). **`KT-901`** Web
+  TextField chỉ bỏ draft lạc quan khi `Rejected` đúng `action_id` SetValue của ô (`fieldSetAid`
+  theo node); harness Node case P + T1 main PASS; 0 đổi guest/ABI.
 - **Cổng cuối (cây sạch, inputs `bc6049c82e72db3b` không đổi)**: T2 `gate --fast` **118/118**
   `@83a08e1f9488` (wall 1.708.445 ms, dirty=0; pass2 đỏ 2 flake T-INFRA `product-smp`/`spawn caps`
   rồi pass3 xanh, log giữ); nightly --core **3/3** `@81b293585` (L1 565 s, Miri 786 s, đột biến
