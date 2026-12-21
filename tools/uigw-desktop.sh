@@ -24,6 +24,11 @@
 #   ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|cocoa|none]
 #                           [--web-port 8787] [--ws-port <p>] [--build] [--no-seed]
 set -euo pipefail
+#
+# **KT-902** — log của launcher chứa token Local plaintext một lần; mọi tệp do launcher tạo
+# (LOGDIR mới, serial/qemu/static log) phải chỉ chủ sở hữu đọc. `umask 077` tạo mới 0600/0700;
+# các tệp cũ được `chmod 600` ngay trước khi mở lại (xem dưới).
+umask 077
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../bin/lib/os-root.sh
@@ -49,8 +54,9 @@ uigw-desktop — KT-859/875: QEMU product-desktop + host tĩnh; Web nối WS gue
 
   Token Local: trên ghế native bấm Alt+P (Agent) | Alt+O (Remote) | Alt+T (Remote ngắn) |
   Alt+R (thu hồi); đọc dòng "# [LOCAL] pair mint ... token=vf1_..." trong tệp serial log
-  $VIFAST_OS_LOG_DIR/serial.desktop.log (mặc định $TMPDIR/vifast-uigw-desktop) rồi dán token
-  vào ô Token của Web. Launcher chỉ ghi serial ra tệp log; không parse/relay token.
+  $VIFAST_OS_LOG_DIR/serial.desktop.log (mặc định $TMPDIR/vifast-uigw-desktop; quyền 0600,
+  thư mục mới 0700 — KT-902) rồi dán token vào ô Token của Web. Launcher chỉ ghi serial ra
+  tệp log; không parse/relay token.
 EOF
 }
 
@@ -195,9 +201,12 @@ esac
 
 # QEMU: hostfwd loopback 127.0.0.1:$WS_PORT → guest:8080 (WS guest trong ảnh). Serial guest chỉ
 # ghi ra tệp log cục bộ (người dùng đọc token Local thủ công; KHÔNG nối vào Web/host tĩnh/relay);
-# vẫn -monitor none. Tệp mới mỗi lần chạy (xoá/tạo trước khi QEMU mở).
+# vẫn -monitor none. Tệp mới mỗi lần chạy (xoá/tạo trước khi QEMU mở); quyền 0600 (KT-902).
 : >"$SERIAL_LOG"
+chmod 600 "$SERIAL_LOG"
 echo "uigw-desktop: serial log $SERIAL_LOG (ghi khi QEMU chạy; mỗi lần chạy tạo tệp mới)" >&2
+: >"$QEMU_LOG"
+chmod 600 "$QEMU_LOG"
 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
   -kernel "$IMAGE" -cpu rv64 -m 128M -smp 1 -no-reboot \
   -drive "file=$DISK,if=none,id=d0,format=raw" \
@@ -213,6 +222,7 @@ QEMU_PID=$!
 
 # Host tĩnh: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`, không state/relay.
 : >"$STATIC_LOG"
+chmod 600 "$STATIC_LOG"
 "$UIGW_BIN" static --bind "$BIND" --ws-url "$WS_URL" >>"$STATIC_LOG" 2>&1 &
 STATIC_PID=$!
 ready=0
