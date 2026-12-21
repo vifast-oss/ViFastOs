@@ -7,7 +7,8 @@
 // Lên (..), tạo thư mục/tệp, đổi tên, lưu qua node ngữ nghĩa; Rejected::App hiện lỗi) và
 // L (KT-860: cửa sổ/ứng dụng mới tự hiện; mọi Role + action generic điều khiển được),
 // N (KT-883: cây fixture dùng chung Web/Native `test/fixtures/kt883-tree.tsv`),
-// O (KT-880b: TextField IME guest), P (KT-901: Rejected chỉ bỏ draft đúng action_id).
+// O (KT-880b: TextField IME guest), P (KT-901: Rejected chỉ bỏ draft đúng action_id),
+// Q (KT-903: TextField chèn/xoá tại con trỏ — click, Arrow/Home/End, Backspace).
 'use strict';
 
 const fs = require('fs');
@@ -1547,6 +1548,99 @@ function caseP() {
   );
 }
 
+// **KT-903** — TextField Web chèn/xoá tại con trỏ giữa chuỗi: click đặt con trỏ theo
+// `selectionStart`; ArrowLeft/Right/Home/End đổi con trỏ cục bộ (vẫn gửi RawKey); Commit/
+// PassThrough chèn tại con trỏ; Backspace xoá code point ngay trước con trỏ.
+function caseQ() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, {
+    kind: 'Snapshot',
+    seq: 30,
+    root: 1,
+    nodes: [
+      node(1, null, 'Root', null, null, [], [2], 0),
+      node(2, 1, 'Window', 'Text', null, [], [3], 0),
+      node(3, 2, 'TextField', 'note', { kind: 'Text', value: 'ViFastOs' }, ['set_value'], [], 0),
+    ],
+  });
+  let input = h.el('ui-field-3');
+  assert.ok(input, 'TextField node phải render input id=ui-field-3');
+  input.focus();
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Focus', session: 9, node: 3, field_kind: 3 },
+  });
+
+  // (1) Click giữa chuỗi (browser cập nhật selectionStart); Commit chèn đúng tại con trỏ.
+  input.selectionStart = 2;
+  input.selectionEnd = 2;
+  assert.strictEqual(typeof input.onclick, 'function', 'input phải có onclick theo dõi con trỏ');
+  input.onclick({});
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Commit', session: 9, node: 3, text: 'X' },
+  });
+  input = h.el('ui-field-3');
+  assert.strictEqual(input.value, 'ViXFastOs', 'Commit phải chèn tại con trỏ giữa chuỗi');
+  assert.strictEqual(input.selectionStart, 3, 'con trỏ sau Commit phải sau ký tự vừa chèn');
+
+  // (2) ArrowRight đổi con trỏ 3 → 4, vẫn gửi RawKey (guest chốt preedit như cũ).
+  let before = ws.sent.length;
+  let pd = 0;
+  input.onkeydown({
+    code: 'ArrowRight', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+    repeat: false, preventDefault: () => { pd++; },
+  });
+  assert.strictEqual(pd, 1, 'ArrowRight trong ô phải preventDefault');
+  const keys = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(keys.length, 1);
+  assert.strictEqual(keys[0].action.kind, 'Input');
+  assert.strictEqual(keys[0].action.input.kind, 'RawKey');
+  assert.strictEqual(keys[0].action.input.key, 106);
+  assert.strictEqual(input.selectionStart, 4, 'ArrowRight phải đổi con trỏ cục bộ');
+
+  // (3) PassThrough ' ' chèn tại con trỏ 4 → 'ViXF astOs'; Backspace xoá đúng dấu cách.
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'PassThrough', session: 9, node: 3, key: 57, modifiers: 0, phase: 0, text: ' ' },
+  });
+  input = h.el('ui-field-3');
+  assert.strictEqual(input.value, 'ViXF astOs', 'PassThrough phải chèn tại con trỏ');
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'PassThrough', session: 9, node: 3, key: 14, modifiers: 0, phase: 0, text: '\u0008' },
+  });
+  input = h.el('ui-field-3');
+  assert.strictEqual(input.value, 'ViXFastOs', 'Backspace phải xoá ký tự ngay trước con trỏ');
+
+  // (4) Home → 0, gõ '>' đầu chuỗi; End → cuối, gõ '!' cuối chuỗi.
+  let pdh = 0;
+  input.onkeydown({
+    code: 'Home', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+    repeat: false, preventDefault: () => { pdh++; },
+  });
+  assert.strictEqual(pdh, 1);
+  assert.strictEqual(input.selectionStart, 0, 'Home phải đưa con trỏ về đầu');
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'PassThrough', session: 9, node: 3, key: 57, modifiers: 0, phase: 0, text: '>' },
+  });
+  input = h.el('ui-field-3');
+  assert.strictEqual(input.value, '>ViXFastOs', 'gõ ở đầu chuỗi');
+  input.onkeydown({
+    code: 'End', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+    repeat: false, preventDefault: () => {},
+  });
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'PassThrough', session: 9, node: 3, key: 57, modifiers: 0, phase: 0, text: '!' },
+  });
+  input = h.el('ui-field-3');
+  assert.strictEqual(input.value, '>ViXFastOs!', 'End rồi gõ phải thêm ở cuối chuỗi');
+}
+
 function emitRawKey(input, code) {
   let pd = 0;
   input.onkeydown({ code, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, preventDefault: () => { pd++; } });
@@ -1571,6 +1665,7 @@ const cases = [
   ['N', caseN],
   ['O', caseO],
   ['P', caseP],
+  ['Q', caseQ],
 ];
 
 (async () => {
@@ -1588,5 +1683,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J K L M N O P');
+  console.log('webapp-ok A B C D E F G H I J K L M N O P Q');
 })();
