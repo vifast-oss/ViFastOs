@@ -1,0 +1,3 @@
+--- T2 pre-flight: TỪ CHỐI — đĩa trống 3 GiB < 5 GiB (D2-248).
+    dọn: bash tools/wt.sh prune   (hoặc xoá target-task của task đã merge)
+v2 gate --fast: FAIL

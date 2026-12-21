@@ -1,0 +1,24 @@
+webapp-case-A ok
+webapp-case-B ok
+webapp-case-C ok
+webapp-case-D ok
+webapp-case-E ok
+webapp-case-F ok
+webapp-case-G ok
+webapp-case-H ok
+webapp-case-I ok
+webapp-case-J ok
+webapp-case-K ok
+webapp-case-L ok
+webapp-case-M ok
+webapp-case-N ok
+webapp-case-O ok
+webapp-case-P ok
+webapp-case-Q ok
+webapp-case-R FAIL: AssertionError [ERR_ASSERTION]: đầu vùng chọn phải giữ tại 2
+
+4 !== 2
+
+    at caseR (/Users/mps/dvchd/wt-kt904-web-selection/tools/vifast-uigw/tests/web_app_harness.js:1688:10)
+    at /Users/mps/dvchd/wt-kt904-web-selection/tools/vifast-uigw/tests/web_app_harness.js:1764:13
+webapp-failed count=1
