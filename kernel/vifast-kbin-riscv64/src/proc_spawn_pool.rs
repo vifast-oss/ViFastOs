@@ -152,6 +152,30 @@ fn code_of_kerror(error: KError) -> u64 {
     }
 }
 
+/// **`KT-893`** — số cap sống **thuộc phạm vi spawn**: cap không nằm trong CNode nào (VSpace/
+/// Frame của loader) hoặc nằm trong CNode gốc (TCB/SC của pool). Tổng `live_cap_count` toàn
+/// cục không dùng làm thước đo rò của harness được: `termsrv` giữ cap `Frame` đệm của client
+/// trong receive-window (CNode riêng, ô 13) suốt lúc `shell` chờ `get`; cap đó là hợp lệ và
+/// được `CNode.Delete` khi request hoàn tất (bằng chứng `KT-893`), nên lúc reap có thể thấy
+/// `caps` +1 ngoài phạm vi spawn.
+fn spawn_scope_caps(root: ObjId) -> usize {
+    core_bridge::with_machine(|m| {
+        let mut n = 0usize;
+        for c in m.cap_table() {
+            if c.alive {
+                let in_scope = match c.slot {
+                    None => true,
+                    Some(slot) => slot.cnode == root,
+                };
+                if in_scope {
+                    n += 1;
+                }
+            }
+        }
+        n
+    })
+}
+
 /// Tạo 4 arena con **4 KiB** (Untyped **core**, `size_bits=12`) từ cap Untyped ô 0 của ảnh — 0
 /// VM Untyped mới (`counts.untypeds` vẫn 6/6). Trả `false` ⇒ đã in lý do có tên, không nửa đường.
 fn init_pool(pool: &mut Pool, us: SlotRef, root: ObjId, untyped: CapId) -> bool {
@@ -177,16 +201,18 @@ fn init_pool(pool: &mut Pool, us: SlotRef, root: ObjId, untyped: CapId) -> bool 
     pool.root = root;
     let prime = prime_object_slots(untyped);
     let counts = vifast_plat_riscv64::obj::layer().counts();
+    let spawn_caps = spawn_scope_caps(root);
     let core_used = core_bridge::with_machine(|m| m.total_used());
     let check = vifast_plat_riscv64::obj::layer().check_objmem().is_ok();
     let mut w = PlatformWriter(&Riscv64Virt);
     let _ = writeln!(
         w,
-        "# product spawn pool: slots={} va=7,8,9,10 tcb_slots=15,16,17,19 sc_slots=26,27,29,40 arena_slots=54,55,56,57 prime={} objects={} caps={} mappings={} vspaces={} frames={} page_tables={} core_used={} check={}",
+        "# product spawn pool: slots={} va=7,8,9,10 tcb_slots=15,16,17,19 sc_slots=26,27,29,40 arena_slots=54,55,56,57 prime={} objects={} caps={} spawn_caps={} mappings={} vspaces={} frames={} page_tables={} core_used={} check={}",
         POOL,
         prime,
         counts.objects,
         counts.caps,
+        spawn_caps,
         counts.mappings,
         counts.vspaces,
         counts.frames,
@@ -426,12 +452,13 @@ fn reap(platform: &Riscv64Virt, pool: &mut Pool, index: usize, entry: Entry) {
     entry.task.loaded.release();
     let _ = core_bridge::with_machine(|m| m.revoke(pool.root, Some(entry.arena_slot)));
     let counts = vifast_plat_riscv64::obj::layer().counts();
+    let spawn_caps = spawn_scope_caps(pool.root);
     let core_used = core_bridge::with_machine(|m| m.total_used());
     let check = vifast_plat_riscv64::obj::layer().check_objmem().is_ok();
     let mut w = PlatformWriter(platform);
     let _ = writeln!(
         w,
-        "# product spawn reap: pid={} va_slot={} tcb_slot={} sc_slot={} arena_slot={} inactive={} objects={} caps={} mappings={} vspaces={} frames={} page_tables={} core_used={} check={}",
+        "# product spawn reap: pid={} va_slot={} tcb_slot={} sc_slot={} arena_slot={} inactive={} objects={} caps={} spawn_caps={} mappings={} vspaces={} frames={} page_tables={} core_used={} check={}",
         entry.tcb,
         entry.va_slot,
         entry.tcb_slot,
@@ -440,6 +467,7 @@ fn reap(platform: &Riscv64Virt, pool: &mut Pool, index: usize, entry: Entry) {
         inactive,
         counts.objects,
         counts.caps,
+        spawn_caps,
         counts.mappings,
         counts.vspaces,
         counts.frames,
