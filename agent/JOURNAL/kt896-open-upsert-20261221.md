@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # KT-896 — `Invoke open` lặp phát `Upsert` (đóng `DEBT-16`, KT-861 17/17)
 
-**Ngày:** 2026-12-21 (JST) · **Người ghi:** Lead · **Trạng thái:** **DONE** (branch
-`task/kt896-open-upsert`, merge sau) · **Phạm vi:** `user/uigw/src/{backend,elm_desktop}.rs` +
+**Ngày:** 2026-12-21 (JST) · **Người ghi:** Lead · **Trạng thái:** **DONE** (merge `14eefab2a`)
+· **Phạm vi:** `user/uigw/src/{backend,elm_desktop}.rs` +
 1 test host; **0 sửa harness/kỳ vọng**, 0 `spec/`/ABI/kernel; ELF vẫn **124/160**.
 
 ## 1. Nguyên nhân `DEBT-16`
@@ -52,8 +52,8 @@
   nguyên nên 17/17 là bằng chứng hành vi sản phẩm. (Lượt trước khi commit cũng 17/17, log
   `/tmp/kt896-kt861.log`, build `dirty=3`.)
 - `ELF` vẫn 124/160 (0 trang thêm); **`check`** trên cây staged branch: **PASS** (258.529 ms; log
-  [`check-pass.log`](kt896-open-upsert-20261221/check-pass.log)); sau merge chạy lại trên main
-  (ghi ở commit chốt sổ).
+  [`check-pass.log`](kt896-open-upsert-20261221/check-pass.log)); **`check`** trên main sau merge:
+  **PASS** (194.058 ms; log [`check-pass-main.log`](kt896-open-upsert-20261221/check-pass-main.log)).
 
 ## 5. Nợ / ghi chú
 
