@@ -9,13 +9,13 @@
 //      `/proto.js`; `/ws`, `/audit`, `/health` ⇒ 404.
 //   2  two-clients-same-tree-real: 2 Web client (Agent(2), ClientId khác) Attach ⇒ cùng
 //      Snapshot/seq/cây; Window Terminal/Files/Processes; Files có tệp thật đã seed; Processes
-//      có đúng 3 ListItem `pid=… state=<0..=10>` (nguồn `PS_REPLY` thật).
+//      có đúng 3 ListItem `pid=… state=<tên>` (nguồn `PS_REPLY` thật).
 //   3  files-real-open-sync: A xin lease (Lease tới cả 2); A Invoke `open notes.txt` ⇒ Ack chỉ
 //      tới A + Upsert value `real-notes-content` (đọc `fs.vidl` thật) broadcast tới cả 2.
 //   4  processes-real-ps-crosscheck: gõ `ps` thật bằng phím ảo (monitor `sendkey`) → shell in
 //      `# shell: ps n=3` + pid; tập pid khớp tập pid Window Processes mà Web thấy.
 //   5  processes-refresh-shared: 4 lượt `ps` ⇒ state TCB đổi thật ⇒ cả 2 client nhận Upsert
-//      ListItem Processes (nhãn `pid=… state=…` đổi), pid giữ nguyên, cùng cây/seq.
+//      ListItem Processes (nhãn `pid=… state=<tên>` đổi), pid giữ nguyên, cùng cây/seq.
 //   6  terminal-real-shared: `echo parity-ok` qua phím ảo → shell thật → cả 2 client nhận
 //      Upsert Terminal có `parity-ok` (cùng cây/seq). Web **quan sát** Terminal thật; ghi chú
 //      hạn chế `run` của product desktop (Terminal node chỉ có `set_value`) ở log.
@@ -426,7 +426,11 @@ async function waitProcesses(c, minCount, timeoutMs) {
     const items = processItems(c);
     const ok =
       items.length >= minCount &&
-      items.every((n) => /^pid=\d+ state=(10|[0-9])$/.test(n.label || ''));
+      items.every((n) =>
+        /^pid=\d+ state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead)$/.test(
+          n.label || ''
+        )
+      );
     if (ok) return items;
     if (Date.now() >= deadline) {
       throw new Error(
@@ -490,7 +494,9 @@ function collectProcChanges(c, mark, init) {
       !ev.node ||
       ev.node.role !== 'ListItem' ||
       ev.node.parent !== state.procWinId ||
-      !/^pid=\d+ state=(10|[0-9])$/.test(ev.node.label || '')
+      !/^pid=\d+ state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead)$/.test(
+        ev.node.label || ''
+      )
     ) {
       continue;
     }
@@ -737,7 +743,7 @@ async function check4() {
   if (procs.length !== 3) throw new Error(`Processes phải còn 3 mục, nhận ${procs.length}`);
   return (
     `shell ps (phím ảo monitor 'ps') n=${parsed.n} pid=[${norm(parsed.pids)}] = WS Window Processes pid=[${norm(wsPids)}]; ` +
-    `3 ListItem pid=… state=<0..=10>; 2 client cùng cây/seq=${seq}`
+    `3 ListItem pid=… state=<tên>; 2 client cùng cây/seq=${seq}`
   );
 }
 
@@ -773,7 +779,11 @@ async function check5() {
     throw new Error(`pid Processes đổi: [${initPids.join(' ')}] → [${pidsAfter.join(' ')}]`);
   }
   for (const p of processItems(a)) {
-    if (!/^pid=\d+ state=(10|[0-9])$/.test(p.label || '')) {
+    if (
+      !/^pid=\d+ state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead)$/.test(
+        p.label || ''
+      )
+    ) {
       throw new Error(`nhãn Processes sai dạng: ${p.label}`);
     }
   }

@@ -11,7 +11,7 @@
 #      loopback agent id=2), `/app.js`, `/proto.js`; `/ws`, `/audit`, `/health` ⇒ 404.
 #   3. two-clients-same-tree-real: 2 Web client Agent(2) khác ClientId ⇒ cùng Snapshot/cây/seq;
 #      Window Terminal/Files/Processes; Files thật `hello.txt/notes.txt/z-alpha.txt`; Processes
-#      đúng 3 ListItem `pid=… state=<0..=10>`; Terminal thật (`shell>`).
+#      đúng 3 ListItem `pid=… state=<tên>`; Terminal thật (`shell>`).
 #   4. files-real-open-sync: A xin lease (broadcast 2 client); A `Invoke open notes.txt` ⇒ Ack
 #      chỉ tới A + Upsert `real-notes-content` (đọc `fs.vidl` thật) tới cả 2.
 #   5. processes-real-ps-crosscheck: phím ảo `ps` → shell thật in `# shell: ps n=3` + pid; tập

@@ -201,7 +201,9 @@ async function main() {
           ev.node &&
           ev.node.role === 'ListItem' &&
           typeof ev.node.label === 'string' &&
-          /^pid=[0-9]+ state=[0-9]+$/.test(ev.node.label)
+          /^pid=[0-9]+ state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead)$/.test(
+            ev.node.label
+          )
         ) {
           if (seen.get(ev.node.id) !== ev.node.label) {
             seen.set(ev.node.id, ev.node.label);
