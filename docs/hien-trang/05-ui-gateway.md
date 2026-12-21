@@ -123,7 +123,9 @@ và [`agent/JOURNAL/kt835-files-that-20261218.md`](../../agent/JOURNAL/kt835-fil
 **`KT-899`** nối `Invoke run` trên node Terminal (`actions=["run","set_value"]`): Web/Agent gửi lệnh
 → hàng đợi `DesktopBackend` (160 B) → `termsrv_qemu` `TermSrv::push_input`; `kt861` check6 chứng
 minh shell chạy thật `echo web-run-ok` và cả 2 client nhận Upsert (17/17; heap `36376/65536`,
-ELF `124/160`); modal Confirm native vẫn cần render mark (phần còn lại của `DEBT-12`).
+ELF `124/160`); `KT-900` vẽ modal Confirm native ngay khi phiếu Web mở (`after_ws_feed`
+`render_now` + marker `desktop: confirm=open`; check7 bỏ workaround echo; heap `36320/65536`,
+ELF `124/160`), đóng hoàn toàn `DEBT-12`.
 
 **Phạm vi trung thực**: **`KT-742`** nối audit bền qua [`fs.vidl`](../../spec/protocols/fs.vidl) (endpoint 31 +
 Frame 32; `audit-persist.sh` 10/10 qua 2 boot); **`KT-835`** nối panel Files vào cùng client (list/open/delete

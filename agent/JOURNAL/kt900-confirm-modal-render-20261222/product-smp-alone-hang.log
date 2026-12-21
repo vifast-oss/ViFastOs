@@ -1,0 +1,2 @@
+# product-smp: image=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 features=product-smp elf=33120 B
+not ok 1 - smp1: boot không tới '# product halt:' (treo/PANIC?)

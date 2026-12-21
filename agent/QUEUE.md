@@ -11,8 +11,8 @@ Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-k
 stack boot/DM-21b→DM-21, §4.6 trả lời KT-869, §6.4 bản đồ harness/cổng). **41 task v0.1** (`KT-855..KT-892`,
 gồm `KT-865b/866b/880b`): **41 DONE** (KT-855..KT-892, thêm KT-873, KT-874, KT-875, KT-876, KT-880b),
 **0 READY, 0 REVIEW, 0 BLOCKED**;
-`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **141 hàng — 140 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
-(sau `KT-899` hậu v0.1.0).
+`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **142 hàng — 141 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
+(sau `KT-900` hậu v0.1.0).
 
 **Hậu v0.1.0 — `KT-893` DONE (2026-12-21):** sửa flake `spawn caps` 203/202: thêm `spawn_caps=`
 phạm vi spawn (cap `slot=None` hoặc trong CNode gốc) vào evidence pool/reap, harness so
@@ -93,6 +93,19 @@ check15 h05 (T-INFRA, phân loại riêng 1 đỏ/1 xanh + ảnh cũ 16/16) → 
 Journal: [`kt899-web-terminal-run-20261221.md`](JOURNAL/kt899-web-terminal-run-20261221.md) + log
 [`kt899-web-terminal-run-20261221/`](JOURNAL/kt899-web-terminal-run-20261221/). `DEBT-12` vẫn còn
 phần modal Confirm native cần render mark; `DEBT-11`/`DEBT-14` vẫn mở.
+
+**Hậu v0.1.0 — `KT-900` DONE (2026-12-22 JST):** đóng nốt `DEBT-12`: `after_ws_feed` phát hiện
+`ui.confirm` chuyển `None → Some` sau `sync_confirm_from_gateway` thì `render_now()` ngay + marker
+`desktop: confirm=open panel=<tên> index=<n>`; `kt861` check7 bỏ workaround `echo kt861-render-1`
+và chờ marker modal vẽ ngay. Đỏ-trước ảnh KT-899: check7 timeout `desktop: confirm=open` (7/17 đỏ
+do cascade); xanh `kt861` **17/17** (heap `36320/65536`, ELF **124/160**), host **46 lib +
+11/7/4/2/5/5**, `check` PASS `263.455 ms`. T2: pass1 flake `product-smp` smp8 `timeouts=1`
+(T-INFRA/`DEBT-15` tái diễn, pass2/pass3 xanh), pass2 flake `desktop-sync` h05 (T-INFRA, chạy
+riêng 16/16), **pass3 118/118** @`5cbb511f3` (wall `1.725.705 ms`;
+`build-inputs=d83f3bda84fed44d`, `kernel-inputs=096650bb570d662d`, dirty=0). Journal:
+[`kt900-confirm-modal-render-20261222.md`](JOURNAL/kt900-confirm-modal-render-20261222.md) + log
+[`kt900-confirm-modal-render-20261222/`](JOURNAL/kt900-confirm-modal-render-20261222/). `DEBT-12`
+**đã đóng hoàn toàn**; `DEBT-15` ghi nhận flake TLB còn tái diễn; `DEBT-11`/`DEBT-14` vẫn mở.
 
 **Cổng cuối v0.1.0** (cùng inputs `bc6049c82e72db3b`, dirty=0; log gốc
 [`kt880b-873-merge-20261221/`](JOURNAL/kt880b-873-merge-20261221/)): T2 `gate --fast` **118/118**
@@ -217,6 +230,7 @@ không thêm bước T2 nếu chưa duyệt; đợt cập nhật này **0 code/`
 | KT-897 | **P0** Tái hiện/đóng lỗi heap termsrv: `kt861` 4/5 đỏ `alloc fail size=1560` ngay sau `confirm=pending`; sửa đỉnh heap tạm của refresh Processes mà không nới ngưỡng/heap/freelist | KT-896 | 2 h | DONE | **DONE 2026-12-21**: fast-path `DesktopElm::set_processes_in_place` + `refresh_processes` (thêm/gỡ vẫn qua Elm); đỏ-trước 5 lượt `kt861` 4 đỏ OOM → xanh **14/14 lượt** `kt861` 17/17 (clean heap 36032/65536, ELF 124/160, 406.024 B, sha 8822bb18ec489426), host **44+34**, `kt884` **15/15**, `kt872` **35/35+31/31**; 0 sửa harness/kỳ vọng, 0 ABI/`spec`/kernel; `DEBT-11` vẫn mở; journal `kt897-heap-oom-20261221.md` |
 | KT-898 | **P1** Ổn định host test T1/L0: `agent_follow` hết race `sleep(500 ms)` bằng chờ `Attach` thật; dọn lint test `uigw` để T0 xanh | KT-897 | 1 h | DONE | **DONE 2026-12-21**: `Gateway::attached_clients` + `HostedServer::attached_clients`, `agent_follow` poll `Attach` trước ingest Snapshot (giữ nguyên assertion); lint `assert_eq!(…, true)` → `assert!(…)`; T0 **PASS** `3 crate`; tools tests xanh (`agent_follow` 1/1), stress 18 lượt song song `fails=0`; 0 đổi hành vi/harness/ABI/`spec`/kernel; journal `kt898-host-tests-20261221.md` |
 | KT-899 | **P1** Web Terminal `run` (một phần `DEBT-12`): Terminal action `run` → hàng đợi backend → `termsrv_qemu` bơm shell input; policy/lease/audit giữ nguyên; test host + `kt861` check6 chứng minh shell thật | KT-898 | 3 h | DONE | **DONE 2026-12-22 JST**: `DesktopBackend` hàng đợi cố định 160 B + `pending/consume_run`; `GuestDesktop::pending/consume_terminal_run`; `termsrv_qemu::Desktop::flush_terminal_run` chunk 32 B vào `TermSrv::push_input`; Terminal actions `["run","set_value"]`; đỏ-trước host `Rejected UnknownAction` + ảnh cũ `kt861` timeout Ack; xanh host **46 lib + 11/7/4/2/5/5**, `kt861` **17/17** (heap `36376/65536`, ELF **124/160**), `tools` xanh, `check` PASS `260.714 ms`; T2 pass1 flake `desktop-sync` h05 phân loại riêng → **pass2 118/118** @`9709e3981`; 0 đổi ABI/`spec`/kernel, 0 thêm bước T2; journal `kt899-web-terminal-run-20261221.md` |
+| KT-900 | **P1** Modal Confirm native vẽ ngay cho phiếu Web/Agent (đóng nốt `DEBT-12`): `after_ws_feed` render khi `ui.confirm` mở; `kt861` check7 bỏ workaround echo, chờ marker render | KT-899 | 2 h | DONE | **DONE 2026-12-22 JST**: `after_ws_feed` `render_now()` + marker `desktop: confirm=open panel=<tên> index=<n>` khi modal mở từ gateway; `kt861` check7 bỏ `echo kt861-render-1`; đỏ-trước ảnh KT-899 check7 timeout (7/17 đỏ cascade), xanh **17/17** (heap `36320/65536`, ELF **124/160**), host **46 lib + 11/7/4/2/5/5**, `check` PASS `263.455 ms`; T2 pass1 flake `product-smp` smp8 `timeouts=1`, pass2 flake `desktop-sync` h05 (chạy riêng 16/16), **pass3 118/118** @`5cbb511f3`; 0 đổi ABI/`spec`/kernel, 0 thêm bước T2; journal `kt900-confirm-modal-render-20261222.md` |
 
 ## Chặng U5 — Mạng OS tự chủ (`D2-379`: `KT-841b`, `KT-844a`, `KT-844b`, `KT-845`, `KT-846a`, `KT-846b`)
 

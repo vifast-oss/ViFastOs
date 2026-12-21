@@ -154,6 +154,17 @@ ABI/`spec`/kernel, 0 thêm bước T2. Log
 [`kt899-web-terminal-run-20261221/`](../../agent/JOURNAL/kt899-web-terminal-run-20261221/).
 `DEBT-12` còn phần modal Confirm native cần render mark; `DEBT-11` vẫn mở.
 
+**Hậu v0.1.0 — `KT-900` DONE (2026-12-22 JST):** đóng nốt `DEBT-12`: phiếu `NeedsConfirmation`
+từ Web/Agent mở modal native **ngay** trong `after_ws_feed` (`render_now()` + marker
+`desktop: confirm=open panel=<tên> index=<n>`), không chờ `render_if_quiet` hay output shell;
+`kt861` check7 bỏ workaround `echo kt861-render-1` và chờ marker render. Đỏ-trước ảnh KT-899
+check7 timeout (7/17 đỏ cascade); xanh **17/17** (heap `36320/65536`, ELF **124/160**), host
+**46 lib + 11/7/4/2/5/5**, `check` PASS `263.455 ms`; T2 pass1 flake `product-smp` smp8
+`timeouts=1` (T-INFRA/`DEBT-15` tái diễn; pass2/pass3 xanh), pass2 flake `desktop-sync` h05
+(chạy riêng 16/16), **pass3 118/118** `@5cbb511f3`; 0 đổi ABI/`spec`/kernel, 0 thêm bước T2.
+Log [`kt900-confirm-modal-render-20261222/`](../../agent/JOURNAL/kt900-confirm-modal-render-20261222/).
+`DEBT-12` **đã đóng**; `DEBT-11`/`DEBT-14`/`DEBT-15` vẫn mở.
+
 1. Ảnh gộp IME + app chưa vừa heap termsrv 64 KiB (stub IME ZST/self-test ở `app-rig-kt872*`;
    ảnh thường/app-rig giữ IME thật + cây Elm).
 2. `freelist` KT-862 phiên 2 (app dùng bump 96 KiB); `rt_freelist` chưa điều tra xong (KT-897
