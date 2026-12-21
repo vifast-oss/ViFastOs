@@ -120,7 +120,8 @@ DONE, 1 BLOCKED** `KT-732` ngoài v0.1); nhu cầu kernel: [`../agent/DEMAND.md`
   `DEBT-12`) DONE; `KT-901` (Web TextField chỉ bỏ draft khi `Rejected` đúng `action_id`) DONE;
   `KT-902` (bảo vệ quyền log launcher chứa token Local) DONE; `KT-903` (Web TextField chèn/xoá
   tại con trỏ) DONE; `KT-904` (Web TextField vùng chọn) DONE; `KT-905` (Web TextField Tab/Shift+Tab
-  giữa các ô) DONE; nợ còn:
+  giữa các ô) DONE; `KT-906` (`spawn.sh` đồng bộ `spawn #1` chờ `proc: recv exit` + `reap` trước
+  khi kiểm/`wait`, hết TAP 26/27 oan dưới tải T2) DONE; nợ còn:
   `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist KT-862, ảnh gộp
   IME + app chưa vừa heap termsrv 64 KiB, chưa có harness QEMU `kt873-*`, Password/URL/Number
   chưa có ô native, Web chưa `Surrounding` (đã chèn/xoá tại con trỏ/vùng chọn — KT-903/904; Tab focus — KT-905), workflow demo `roles` T-INFRA boot-hang rồi chẩn

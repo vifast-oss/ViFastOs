@@ -194,8 +194,9 @@ Log [`kt900-confirm-modal-render-20261222/`](../../agent/JOURNAL/kt900-confirm-m
     mới 0700 và tệp log 0600 (kể cả tệp cũ được `chmod` lại); vẫn phải xoá tệp log sau khi dùng, không
     commit; `--display none` không có ghế Local để mint token.
 10. `procsrv wait <pid>` trả mã exit **cũ** nếu pid được cấp lại trước khi entry cũ bị xoá (harness
-    `spawn.sh` đã đồng bộ `spawn #8` chờ `proc: recv exit` mới rồi mới `wait`; sản phẩm chưa xoá
-    entry cũ lúc spawn). Xem `agent/JOURNAL/kt893-spawn-caps-20261221.md` §5.
+    `spawn.sh` đã đồng bộ `spawn #8` (`KT-893`) và `spawn #1` (`KT-906`) chờ `proc: recv exit` +
+    `reap` mới rồi mới kiểm/`wait`; sản phẩm chưa xoá entry cũ lúc spawn). Xem
+    `agent/JOURNAL/kt893-spawn-caps-20261221.md` §5 và `kt906-spawn-sync-20261222.md`.
 11. Drain IPI/timer của `aarch64`/`x86_64` chưa được soi/đo sau `KT-894` (guard `SIE=0` chỉ áp cho
     đường `vifast-plat-riscv64::ipi::drain_hart_current`); flake TLB riscv64 đã đóng ở `KT-894`
     (đoạn trên). Nếu timeout TLB tái diễn trên nền khác cần mở task riêng.
