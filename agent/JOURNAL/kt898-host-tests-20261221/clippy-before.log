@@ -1,0 +1,27 @@
+    Checking vifast-ui-proto v0.1.0 (/Users/mps/dvchd/ViFastOs/lib/vifast-ui-proto)
+    Checking vifast-idl v0.1.0 (/Users/mps/dvchd/ViFastOs/lib/vifast-idl)
+    Checking arrayvec v0.7.8 (/Users/mps/dvchd/ViFastOs/vendor/arrayvec)
+    Checking vi-syllable v0.1.3 (/Users/mps/dvchd/ViFastOs/lib/vifastkey/vi-syllable)
+    Checking vifast-net v0.1.0 (/Users/mps/dvchd/ViFastOs/lib/vifast-net)
+    Checking vifast-termsrv v0.1.0 (/Users/mps/dvchd/ViFastOs/user/termsrv)
+    Checking vfk-core v0.1.3 (/Users/mps/dvchd/ViFastOs/lib/vifastkey/vfk-core)
+    Checking vifast-gateway-core v0.1.0 (/Users/mps/dvchd/ViFastOs/lib/vifast-gateway-core)
+    Checking vifast-ui-elm v0.1.0 (/Users/mps/dvchd/ViFastOs/lib/vifast-ui-elm)
+    Checking vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/ViFastOs/user/uigw)
+error: used `assert_eq!` with a literal bool
+   --> uigw/tests/kt866b_audit_head.rs:195:5
+    |
+195 |     assert_eq!(store.recovery().torn_tail, true);
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#bool_assert_comparison
+    = note: `-D clippy::bool-assert-comparison` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::bool_assert_comparison)]`
+help: replace it with `assert!(..)`
+    |
+195 -     assert_eq!(store.recovery().torn_tail, true);
+195 +     assert!(store.recovery().torn_tail);
+    |
+
+error: could not compile `vifast-uigw-guest` (test "kt866b_audit_head") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

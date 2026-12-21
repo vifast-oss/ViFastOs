@@ -1,0 +1,634 @@
+== v2 t0 — TẦNG T0 (KHÔNG phải cổng; T1 = gate --dev, T2 = gate --fast) ==
+# T0 chỉ để bắt lỗi sớm: fmt + clippy + cargo test trên crate bị chạm.
+--- T0: fmt (cargo fmt --all --check)
+--- T0: clippy -p vifast-gateway-core (lib/vifast-gateway-core/Cargo.toml)
+    Checking vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-ui-proto)
+    Checking vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-gateway-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.29s
+--- T0: test -p vifast-gateway-core
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-gateway-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.38s
+     Running unittests src/lib.rs (target/debug/build/vifast-gateway-core/332e794b51d5743e/out/vifast_gateway_core-332e794b51d5743e)
+
+running 11 tests
+test policy::tests::agent_mkdir_non_destructive_duoc_phep_tren_list ... ok
+test policy::tests::agent_bam_nut_app_mau_go_sleep_duoc_phep ... ok
+test policy::tests::agent_reboot_shutdown_poweroff_qua_button_va_terminal_can_xac_nhan ... ok
+test policy::tests::agent_up_va_mkdir_non_destructive_duoc_phep_tren_list ... ok
+test policy::tests::agent_mv_write_truncate_can_xac_nhan_va_lenh_lanh_giu_allow ... ok
+test policy::tests::kill_tren_item_tien_trinh_can_xac_nhan_voi_agent_va_remote_dieu_khien ... ok
+test policy::tests::local_van_goi_thang_reboot_shutdown ... ok
+test policy::tests::khong_doi_hanh_vi_cac_lenh_khac ... ok
+test policy::tests::remote_control_reboot_shutdown_can_xac_nhan_va_remote_chi_doc_bi_chan ... ok
+test policy::tests::save_rename_create_tren_file_manager_can_xac_nhan_voi_agent_va_remote ... ok
+test sha256::tests::sha256_vectors_fips_180_4 ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/app_lifecycle.rs (target/debug/build/vifast-gateway-core/0219224f0065fe60/out/app_lifecycle-0219224f0065fe60)
+
+running 6 tests
+test mot_app_song_va_register_thu_hai_bi_tu_choi ... ok
+test register_patch_close_restart_va_event_seq_lien_tuc ... ok
+test close_va_revoke_don_sach_focus_preedit_va_khong_hoi_sinh ... ok
+test patch_cung_tinh_la_liveness ... ok
+test heartbeat_va_timeout_50_tick_go_subtree_focus_preedit_pending ... ok
+test audit_app_vao_vfau_co_chuoi_hash_va_ma_reject_moi ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/app_scope.rs (target/debug/build/vifast-gateway-core/f1c457a03204f13c/out/app_scope-f1c457a03204f13c)
+
+running 9 tests
+test manifest_bad_khong_cap_instance_va_dong_kenh ... ok
+test truong_qua_tran_va_action_khong_khai_bi_tu_choi ... ok
+test patch_atomic_mot_op_loi_khong_ap_phan_nao ... ok
+test actor_app_khong_phai_client_va_policy_deny ... ok
+test rate_limit_theo_instance_va_cua_so_reset ... ok
+test quota_nodes_va_bytes_tu_choi_toan_bo ... ok
+test hai_app_khong_cham_nhau_va_app_id_trung_bi_tu_choi ... ok
+test field_kind_va_role_va_version_bat_bien ... ok
+test cross_subtree_upsert_remove_parent_bi_chan_truoc_khi_ap ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/app_threat.rs (target/debug/build/vifast-gateway-core/19cb6284bc743e52/out/app_threat-19cb6284bc743e52)
+
+running 5 tests
+test app_khong_the_tu_tao_confirm_hay_goi_action_he_thong_qua_protocol ... ok
+test audit_sink_loi_thi_patch_khong_ap_va_register_fail_closed ... ok
+test confirm_cua_node_app_chi_local_duyet_va_bi_huy_khi_app_chet ... ok
+test focus_commit_surrounding_chi_toi_app_so_huu ... ok
+test action_done_pending_va_dedupe_msg_id_va_gioi_han ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/audit_store.rs (target/debug/build/vifast-gateway-core/034302131f7c1b60/out/audit_store-034302131f7c1b60)
+
+running 14 tests
+test bo_cuc_khung_va_crc_phu_header_payload ... ok
+test crc32_vector_chuan ... ok
+test chain_links_across_records_and_reports_tail_hash ... ok
+test chain_detects_middle_payload_tamper_even_with_valid_crc ... ok
+test ban_ghi_voi_moi_truong_cuc_dai_van_duoi_max_record ... ok
+test chain_detects_deleted_middle_record ... ok
+test file_len_rat_lon_duoc_xu_ly_an_toan_khong_cap_phat ... ok
+test encode_buffer_nho_tra_buffer_too_small_khong_ghi_tran ... ok
+test rac_giua_hai_ban_ghi_duoc_resync ... ok
+test file_rong_va_toan_rac_cho_next_seq_1 ... ok
+test tamper_payload_header_crc_len_bi_loai_khong_panic ... ok
+test summary_dai_bi_cat_theo_bien_utf8_va_bat_flag ... ok
+test torn_tail_va_append_seq_tai_eof_duoc_quet_lai ... ok
+test round_trip_du_actor_outcome_node_va_truong ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/g4_lease_confirm.rs (target/debug/build/vifast-gateway-core/4792dfe27ef1a942/out/g4_lease_confirm-4792dfe27ef1a942)
+
+running 6 tests
+test attach_last_seq_replays_backend_text_delta ... ok
+test apply_backend_text_increments_seq_and_delivers_upsert ... ok
+test agent_cannot_self_approve_confirm ... ok
+test remote_va_agent_tach_actor_va_local_preempt_lease ... ok
+test agent_propose_local_approve_audits_chain ... ok
+test local_and_remote_without_lease_cannot_mutate_directly ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/input_ime.rs (target/debug/build/vifast-gateway-core/13d31c78c2e8da50/out/input_ime-13d31c78c2e8da50)
+
+running 11 tests
+test focus_tao_session_va_field_kind_tu_gateway ... ok
+test khong_co_engine_van_go_duoc_va_ime_tat_khong_goi_engine ... ok
+test focus_mat_va_node_xoa_huy_preedit_khong_commit ... ok
+test surrounding_va_replace_hop_dong ... ok
+test preedit_commit_mot_lan_khong_vao_cay_seq_audit ... ok
+test blur_va_toggle_off_huy_preedit ... ok
+test raw_key_can_lease_va_state_rieng_tung_client ... ok
+test preedit_tu_dong_chot_o_bien_va_khong_mat_phim ... ok
+test hang_doi_co_bien_va_loi_co_ten_co_dem ... ok
+test password_url_number_khong_compose ... ok
+test burst_200_pass_through_khong_mat_va_keycode_la ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt741.rs (target/debug/build/vifast-gateway-core/9998563b13f3ca8d/out/kt741-9998563b13f3ca8d)
+
+running 3 tests
+test doc_thieu_khong_tao_tep_va_gioi_han_duong_dan_fail_closed ... ok
+test kt842_read_file_into_caller_buffer ... ok
+test files_service_roundtrip_qua_muoi_method_fs_vidl ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt841b_resize.rs (target/debug/build/vifast-gateway-core/feffa1e3affd35d3/out/kt841b_resize-feffa1e3affd35d3)
+
+running 7 tests
+test thieu_terminal_va_chua_attach ... ok
+test remote_readonly_va_remote_control ... ok
+test handle_resize_duong_nong_tra_event ... ok
+test local_preempt_lease_va_agent_mat_lease ... ok
+test agent_resize_can_lease_va_khong_lease_bi_tu_choi ... ok
+test bien_sai_va_expected_version ... ok
+test resize_200_lan_on_dinh_heap_va_idempotent_mot_o ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt845_lease_timeout.rs (target/debug/build/vifast-gateway-core/6c2514ae1961b9c4/out/kt845_lease_timeout-6c2514ae1961b9c4)
+
+running 4 tests
+test heartbeat_cua_nguoi_giu_gia_han_dung_ttl ... ok
+test disconnect_thu_hoi_lease_ngay ... ok
+test lease_timeout_doc_lap_tung_client ... ok
+test local_preempt_lease_bat_ky_luc_nao ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt865_auth.rs (target/debug/build/vifast-gateway-core/36639a61c3cc2ec8/out/kt865_auth-36639a61c3cc2ec8)
+
+running 9 tests
+test auth02_token_gia_va_trung_entropy_bi_tu_choi ... ok
+test auth01_mint_token_dinh_dang_actor_va_resolve ... ok
+test crypto_sha256_va_hmac_theo_vector_nist_rfc4231 ... ok
+test auth07_audit_loi_fail_closed_khong_cap_token_va_khong_lo_secret ... ok
+test auth06_chi_local_mint_va_khong_mint_qua_action ... ok
+test auth09_scope_tu_token_va_confirm_chi_local ... ok
+test auth05_thu_hoi_kep_ket_noi_va_audit ... ok
+test auth04_het_han_dong_ket_noi_nha_lease_huy_confirm_va_audit ... ok
+test auth12_rng_vang_registry_day_va_ttl_sai_fail_closed ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt866_policy_audit.rs (target/debug/build/vifast-gateway-core/034340603ae337cb/out/kt866_policy_audit-034340603ae337cb)
+
+running 15 tests
+test aud07_boot_read_only_tu_choi_ghi_truoc_backend_doc_van_duoc ... ok
+test aud06_release_write_phai_audit_lease_release ... ok
+test aud06_lease_het_tll_phai_audit_lease_expire ... ok
+test aud03_resize_duoc_chap_nhan_phai_co_audit_allowed ... ok
+test aud06_aud22_preempt_lease_huy_confirm_va_audit ... ok
+test aud06_disconnect_owner_phai_audit_lease_disconnect ... ok
+test aud03_resize_co_sink_ghi_sink_khong_giu_ram ... ok
+test aud04_moi_ma_tu_choi_co_entry_audit ... ok
+test aud05_focus_session_va_backend_text_khong_them_audit ... ok
+test aud07_audit_read_only_chan_input_raw_key_va_giu_focus ... ok
+test aud08_sink_loi_runtime_khong_ack_va_chan_ghi_ke_tiep_truoc_backend ... ok
+test aud22_confirm_het_han_bi_huy_khong_thuc_thi ... ok
+test aud22_confirm_huy_khi_requester_disconnect ... ok
+test aud26_summary_toi_thieu_khong_noi_dung_secret ... ok
+test aud09_scan_tinh_gateway_moi_backend_handle_qua_policy ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt866b_audit_head.rs (target/debug/build/vifast-gateway-core/0e6af7f8c38e2694/out/kt866b_audit_head-0e6af7f8c38e2694)
+
+running 9 tests
+test head_marker_cuc_dai_van_du_224_b ... ok
+test chain_hash_dung_crypto_sha256_va_genesis ... ok
+test extractor_pin_marker_dau_tien_va_khong_co_thi_none ... ok
+test extractor_pin_tag_dau_tien_va_bo_marker_gia_khac_tag ... ok
+test head_rong_la_seq0_genesis_len0 ... ok
+test head_marker_roundtrip_dung_dinh_dang_va_parse_lai ... ok
+test parse_head_tu_choi_sai_dinh_dang ... ok
+test legacy_van_doc_duoc_va_khong_lam_doi_tail_hash ... ok
+test recover_bao_valid_end_cho_head_va_torn_tail ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vifast_gateway_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+--- T0: clippy -p vifast-uigw (tools/vifast-uigw/Cargo.toml)
+    Checking vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-virtio)
+    Checking vifast-gateway-hosted v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-gateway-hosted)
+    Checking vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/tools/vifast-uigw)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.73s
+--- T0: test -p vifast-uigw
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running unittests src/lib.rs (target/debug/build/vifast-uigw/ac4fd8b1b6b19c00/out/vifast_uigw-ac4fd8b1b6b19c00)
+
+running 17 tests
+test render::tests::wrap_max_lines_0_la_rong ... ok
+test render_png::tests::wrap_cols_0_kep_thanh_1_ky_tu_moi_dong ... ok
+test render::tests::wrap_cols_0_kep_thanh_1_ky_tu_moi_dong ... ok
+test net_guard::tests::nhan_loopback_v4_v6_localhost ... ok
+test net_guard::tests::tu_choi_cu_phap_hong ... ok
+test render_png::tests::wrap_bo_cr_va_xu_ly_crlf ... ok
+test render_png::tests::wrap_giu_hanh_vi_thuong ... ok
+test render_png::tests::wrap_chuoi_rong_la_rong ... ok
+test render::tests::wrap_chuoi_rong_la_rong ... ok
+test render::tests::wrap_giu_hanh_vi_thuong ... ok
+test render::tests::wrap_bo_cr_va_xu_ly_crlf ... ok
+test net_guard::tests::tu_choi_non_loopback_kem_ly_do ... ok
+test render_png::tests::wrap_max_lines_0_la_rong ... ok
+test server::tests::parse_actor_trung_key_va_gia_tri_la_giu_nguyen_ngu_nghia ... ok
+test ws::tests::frame_round_trip_masked_and_medium_len ... ok
+test ws::tests::rfc6455_accept_key_vector ... ok
+test ws::tests::handshake_khong_nuot_khung_dau_cung_goi_tcp ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/main.rs (target/debug/build/vifast-uigw/604f739e7e59c915/out/vifast_uigw-604f739e7e59c915)
+
+running 11 tests
+test hub_cli::tests::should_flush_theo_prompt_hoac_tran_thoi_gian ... ok
+test desktop_relay_cli::tests::ws_bo_qua_query_role ... ok
+test desktop_relay_cli::tests::parse_relay_actor_chi_nhan_remote_agent_va_cam_local ... ok
+test static_host_cli::tests::config_js_chua_ws_url_va_mode_guest_direct ... ok
+test static_host_cli::tests::ws_url_tu_choi_non_loopback_va_userinfo ... ok
+test static_host_cli::tests::ws_url_loopback_ws_khong_query_hop_le ... ok
+test static_host_cli::tests::ws_url_tu_choi_moi_query_ke_ca_role_token ... ok
+test desktop_relay_cli::tests::local_preempt_xoa_owner_ws ... ok
+test desktop_relay_cli::tests::dong_ws_giu_lease_phat_release_ngay ... ok
+test desktop_relay_cli::tests::watchdog_nha_lease_dung_ttl_du_ws_khac_heartbeat ... ok
+test desktop_relay_cli::tests::heartbeat_cua_owner_lam_moi_dung_15s ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agent_follow.rs (target/debug/build/vifast-uigw/deb295f5ab040784/out/agent_follow-deb295f5ab040784)
+
+running 1 test
+test agent_follow_prints_snapshot_event ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.20s
+
+     Running tests/bridge.rs (target/debug/build/vifast-uigw/7a7437480f724b56/out/bridge-7a7437480f724b56)
+
+running 15 tests
+test ls_count_distinguishes_empty_from_unfinished ... ok
+test ps_snapshot_builds_root_and_list_items ... ok
+test ls_entries_are_read_from_real_log_shape ... ok
+test parse_ps_table_stops_at_next_section ... ok
+test parse_ps_table_reads_entries ... ok
+test hex_scanner_survives_split_reads ... ok
+test ls_entries_ignore_unfinished_listing ... ok
+test ingest_rejects_invalid_snapshot_without_touching_tree ... ok
+test frame_without_leading_nul_is_not_recovered ... ok
+test back_to_back_frames_are_both_decoded ... ok
+test stats_line_is_machine_readable ... ok
+test corrupt_frame_is_counted_not_fatal ... ok
+test text_and_frames_mixed_keep_both ... ok
+test hex_frame_line_from_console_is_decoded ... ok
+test snapshot_from_guest_reaches_client_mirror ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bridge_cli.rs (target/debug/build/vifast-uigw/b1cd0c25932317af/out/bridge_cli-b1cd0c25932317af)
+
+running 6 tests
+test cli_replays_frame_from_log_file ... ok
+test cli_no_frame_exits_3_with_no_link ... ok
+test cli_ps_cmd_boots_handshake_then_reads_table ... ok
+test cli_frames_counts_real_guest_frame ... ok
+test cli_ps_cmd_keeps_suspended_flag ... ok
+test cli_log_file_gets_console_text ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+     Running tests/e2e.rs (target/debug/build/vifast-uigw/e1858c9f321dcc14/out/e2e-e1858c9f321dcc14)
+
+running 7 tests
+test web_index_khong_con_vai_local_tren_mang ... ok
+test web_index_co_viewport_va_media_responsive ... ok
+test agent_ws_client_destructive_confirm_flow ... ok
+test js_decoder_matches_golden_v1 ... ok
+test two_ws_clients_sync_and_reconnect_delta ... ok
+test http_serves_web_assets ... ok
+test hosted_tach_remote_agent_va_local_preempt ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests/hub.rs (target/debug/build/vifast-uigw/d4c95c8f563e25aa/out/hub-d4c95c8f563e25aa)
+
+running 26 tests
+test guest_files_reingest_does_not_leak_registry ... ok
+test guest_files_build_window_and_keep_terminal ... ok
+test console_text_lands_in_terminal_node ... ok
+test guest_files_window_is_cleared_when_listing_becomes_empty ... ok
+test guest_file_delete_routes_to_shell_command ... ok
+test guest_file_open_routes_to_cat_and_updates_preview ... ok
+test guest_snapshot_keeps_terminal_and_builds_processes_window ... ok
+test guest_snapshot_replaces_items_without_duplicating ... ok
+test console_scrollback_is_capped ... ok
+test agent_rate_limit_rejects_extra_actions ... ok
+test bridge_events_forwarded_to_server_keep_pid_data ... ok
+test health_endpoint_reports_live_counters ... ok
+test client_resumes_with_last_seq_after_reconnect ... ok
+test destructive_action_needs_local_confirmation_then_applies ... ok
+test server_snapshot_from_console_reaches_ws_client ... ok
+test terminal_command_goes_to_console_sink_not_demo ... ok
+test server_ignores_invalid_event_but_keeps_serving ... ok
+test audit_log_survives_hub_kill9_after_ack ... ok
+test remote_cannot_obtain_write_lease_but_local_can_write ... ok
+test reattach_outside_event_window_gets_snapshot ... ok
+test stale_last_seq_falls_back_to_snapshot ... ok
+test two_clients_see_same_console_updates ... ok
+test http_audit_route_since_cat_dung_phan_sau_moc ... ok
+test http_audit_route_serves_jsonl ... ok
+test nhieu_client_ket_noi_roi_ngat_khong_de_rac_cache ... ok
+test audit_jsonl_lists_allowed_terminal_command ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.55s
+
+     Running tests/hub_serial.rs (target/debug/build/vifast-uigw/b2cb4cb4bbb25a00/out/hub_serial-b2cb4cb4bbb25a00)
+
+running 1 test
+test hub_serial_flushes_browser_command_khi_khong_co_prompt_moi ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+
+     Running tests/kt741_fs_ui.rs (target/debug/build/vifast-uigw/7ecf2e7cef6b7a8c/out/kt741_fs_ui-7ecf2e7cef6b7a8c)
+
+running 8 tests
+test fs_reply_parser_read_hex_and_err ... ok
+test fs_reply_parser_listing_chunked ... ok
+test save_noi_dung_dai_xuong_dong_qua_fs_khong_bi_gioi_han_shell ... ok
+test khong_co_fs_sink_thi_duong_shell_cu_giu_nguyen ... ok
+test open_thu_muc_va_tep_di_duong_fs_co_cau_truc ... ok
+test ket_qua_fs_co_cau_truc_cap_nhat_cay_cho_client_khac ... ok
+test thao_tac_list_va_muc_dung_fs_co_cau_truc ... ok
+test hai_client_dong_bo_danh_sach_tep_tu_fs_co_cau_truc ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests/kt822_fs.rs (target/debug/build/vifast-uigw/2a79ea049fcde2b4/out/kt822_fs-2a79ea049fcde2b4)
+
+running 13 tests
+test parse_cat_captures_da_chunk_va_bo_prompt ... ok
+test join_va_parent_path_guest ... ok
+test parse_cwd_theo_dau_vet_shell_va_bo_dong_loi ... ok
+test parse_ls_listing_kem_path_va_phan_biet_rong ... ok
+test muc_tep_co_save_rename_va_khong_phai_thu_muc ... ok
+test mo_thu_muc_gui_cd_va_ls_khong_phai_cat ... ok
+test write_vuot_max_line_bi_tu_choi_khong_gui_gi ... ok
+test g4_agent_delete_save_rename_create_qua_needs_confirmation ... ok
+test write_chua_xuong_dong_bi_tu_choi ... ok
+test write_tieng_viet_tinh_dung_byte_utf8 ... ok
+test guest_list_co_up_mkdir_create ... ok
+test rename_gui_mv_va_chan_ten_la ... ok
+test hub_bat_cat_da_chunk_va_cwd_day_du ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.31s
+
+     Running tests/kt866b_audit_verify.rs (target/debug/build/vifast-uigw/2f6bb86f4b776c26/out/kt866b_audit_verify-2f6bb86f4b776c26)
+
+running 12 tests
+test aud18_marker_gia_sai_tag_bi_bo_va_cat_that_van_truncated ... ok
+test aud23b_loi_dung_va_io_exit1_json_error ... ok
+test aud12_cat_duoi_co_anchor_la_truncated ... ok
+test aud14_ghi_lai_toan_bo_chuoi_hop_le_voi_anchor_cu_la_tamper ... ok
+test aud13_rollback_prefix_cu_la_rollback ... ok
+test aud28_marker_cu_van_khop_va_head_moi_khong_lam_vo ... ok
+test aud19_tag_khong_ro_trong_json_va_audit_log ... ok
+test aud10_legacy_va_chuoi_tuong_thich_voi_format_v1 ... ok
+test aud11_sua_xoa_trao_chen_giua_deu_la_tamper ... ok
+test aud17_unanchored_tail_va_torn_tach_biet ... ok
+test aud27_hai_boot_anchor_ben_va_khong_cap_nhat_khi_fail ... ok
+test aud23_cli_du_trang_thai_exit_code_va_json ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/kt867_bind_guard.rs (target/debug/build/vifast-uigw/1bf9f64c4536d5db/out/kt867_bind_guard-1bf9f64c4536d5db)
+
+running 6 tests
+test static_chap_nhan_loopback_v4_localhost_v6 ... ok
+test static_tu_choi_non_loopback_truoc_khi_bind ... ok
+test relay_tu_choi_non_loopback_truoc_khi_bind ... ok
+test hub_tu_choi_non_loopback_truoc_khi_bind ... ok
+test serve_tu_choi_non_loopback_truoc_khi_bind ... ok
+test static_tu_choi_bind_khong_hop_le_va_khong_phai_loopback ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+
+     Running tests/live_workspace.rs (target/debug/build/vifast-uigw/c6d6a12709088fd9/out/live_workspace-c6d6a12709088fd9)
+
+running 6 tests
+test append_console_bo_khung_ps_frame_hex_khoi_terminal ... ok
+test append_console_loc_bang_poll_noi_bo_theo_co_hub ... ok
+test hub_demo_workspace_giu_tep_demo ... ok
+test hub_serial_mac_dinh_dung_live_workspace_khong_tep_demo ... ok
+test hosted_server_live_cay_sach_va_lenh_di_ve_sink ... ok
+test hub_live_an_bang_poll_nhung_hien_lenh_nguoi_dung ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+     Running tests/relay_roles.rs (target/debug/build/vifast-uigw/4d6c33365209388d/out/relay_roles-4d6c33365209388d)
+
+running 1 test
+test relay_chi_nhan_remote_agent_va_tu_choi_local_role_la_truoc_upgrade ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/render.rs (target/debug/build/vifast-uigw/64f9165cc3f15fe7/out/render-64f9165cc3f15fe7)
+
+running 13 tests
+test svg_handles_empty_tree ... ok
+test svg_contains_windows_and_text ... ok
+test png_zlib_stored_stream_is_decodable ... ok
+test svg_renders_guest_window_and_escapes_label ... ok
+test svg_handles_many_windows_without_panic ... ok
+test png_raster_has_pixels_where_text_is_drawn ... ok
+test png_has_valid_chunks_and_dimensions ... ok
+test cli_render_from_log_without_qemu ... ok
+test png_raster_tieng_viet_va_cjk_co_muc_that ... ok
+test cli_render_png_by_extension ... ok
+test png_handles_many_windows_without_panic ... ok
+test cli_render_writes_svg_from_live_hub ... ok
+test cli_render_scale_doubles_png_dimensions ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running tests/static_host.rs (target/debug/build/vifast-uigw/9fb967d7bfb5f47b/out/static_host-9fb967d7bfb5f47b)
+
+running 3 tests
+test static_loopback_guard_khong_mo_cong_khac ... ok
+test static_tu_choi_ws_url_query_role_token_va_non_loopback ... ok
+test static_chi_phuc_vu_file_tinh_va_config_guest_direct ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/system.rs (target/debug/build/vifast-uigw/eb40e172a84cdf1b/out/system-eb40e172a84cdf1b)
+
+running 10 tests
+test parse_system_text_giu_gia_tri_tot_va_khong_doan_khi_loi ... ok
+test parse_system_text_doc_du_nam_lenh_that_cua_shell ... ok
+test system_window_co_du_label_va_nut_dieu_khien ... ok
+test append_console_an_ket_qua_poll_system_khi_khong_co_lenh_nguoi_dung ... ok
+test ingest_system_text_cap_nhat_nhan_uname_uptime_date_ram_disk ... ok
+test apps_tu_files_guest_loc_elf_va_spawn_gui_lenh ... ok
+test kill_tu_processes_local_goi_thang_agent_phai_cho_xac_nhan ... ok
+test nut_system_gui_lenh_that_vao_guest_va_refresh_gui_bon_lenh_poll ... ok
+test agent_bam_nut_nguon_phai_cho_local_duyet_roi_moi_gui_lenh ... ok
+test hub_poll_system_uname_mot_lan_va_cap_nhat_nhan_khong_lot_terminal ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s
+
+     Running tests/web_app.rs (target/debug/build/vifast-uigw/8fec11c65b44d364/out/web_app-8fec11c65b44d364)
+
+running 2 tests
+test web_index_co_a11y_toi_thieu ... ok
+test web_app_harness_node ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+
+   Doc-tests vifast_uigw
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+--- T0: clippy -p vifast-uigw-guest (user/uigw/Cargo.toml)
+    Checking vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-ui-proto)
+    Checking vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-idl)
+    Checking vi-syllable v0.1.3 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifastkey/vi-syllable)
+    Checking arrayvec v0.7.8 (/Users/mps/dvchd/wt-kt898-host-tests/vendor/arrayvec)
+    Checking vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-net)
+    Checking vfk-core v0.1.3 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifastkey/vfk-core)
+    Checking vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/user/termsrv)
+    Checking vifast-ui-elm v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-ui-elm)
+    Checking vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-gateway-core)
+    Checking vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/user/uigw)
+    Finished `dev` profile [optimized] target(s) in 1.32s
+--- T0: test -p vifast-uigw-guest
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-ui-proto)
+   Compiling arrayvec v0.7.8 (/Users/mps/dvchd/wt-kt898-host-tests/vendor/arrayvec)
+   Compiling vi-syllable v0.1.3 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifastkey/vi-syllable)
+   Compiling vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-idl)
+   Compiling vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-net)
+   Compiling vfk-core v0.1.3 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifastkey/vfk-core)
+   Compiling vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/user/termsrv)
+   Compiling vifast-ui-elm v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-ui-elm)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/lib/vifast-gateway-core)
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt898-host-tests/user/uigw)
+    Finished `test` profile [optimized] target(s) in 8.54s
+     Running unittests src/lib.rs (user/target/debug/build/vifast-uigw-guest/2f3cf78cbb6ab34b/out/vifast_uigw_guest-2f3cf78cbb6ab34b)
+
+running 44 tests
+test audit_fs::tests::read_error_during_recover_yields_empty_recovery_not_panic ... ok
+test audit_fs::tests::sync_error_keeps_seq_and_retry_overwrites_same_record ... ok
+test audit_fs::tests::empty_file_starts_seq_one_and_appends_durably ... ok
+test audit_fs::tests::torn_tail_is_reported_and_append_stays_at_eof ... ok
+test audit_fs::tests::recovery_handles_files_larger_than_io_chunk ... ok
+test audit_fs::tests::tamper_middle_record_returns_tamper_on_open ... ok
+test audit_fs::tests::write_error_counts_fail_and_keeps_seq ... ok
+test files_fs::tests::kt842_audit_log_blocked_on_every_path ... ok
+test audit_fs::tests::reopen_recovers_next_seq_and_appends_without_gap ... ok
+test files_fs::tests::kt842_write_read_roundtrip_and_bounds ... ok
+test files_fs::tests::kt843_generation_doi_khi_ghi_de_cung_size ... ok
+test files_fs::tests::list_root_hides_system_and_oversized_entries ... ok
+test files_fs::tests::kt843_list_root_into_tai_dung_bo_dem ... ok
+test files_fs::tests::preview_reads_real_content ... ok
+test files_fs::tests::preview_truncates_large_file ... ok
+test files_fs::tests::remove_unlinks_real_file_and_protects_audit_log ... ok
+test tests::audit::aud22_guest_confirm_het_ttl_khong_thuc_thi ... ok
+test tests::desktop::kt841b_pending_resize_xep_hang_nhieu_frame ... ok
+test tests::audit::aud07_audit_read_only_chan_local_save_truoc_backend ... ok
+test tests::backend::real_files_backend_lists_opens_and_deletes ... ok
+test tests::audit::aud02_local_save_duoc_audit_va_khong_lo_noi_dung ... ok
+test tests::audit::aud09_scan_tinh_khong_con_ghi_truc_tiep_ngoai_cong ... ok
+test tests::desktop::kt842_agent_save_requires_confirm_then_writes ... ok
+test tests::audit::aud08_sink_loi_runtime_khong_ack_va_chuyen_read_only ... ok
+test tests::desktop::kt883_product_tree_has_fourth_window_with_text_field_node ... ok
+test tests::audit::aud26_agent_save_confirm_summary_khong_lo_noi_dung_va_key_khong_lo_secret ... ok
+test tests::desktop::kt883_text_field_set_value_updates_node_with_bound ... ok
+test tests::desktop::terminal_sync_updates_seq_and_delivers_delta ... ok
+test tests::desktop::kt841b_size_node_va_resize_qua_gateway ... ok
+test tests::editor::kt842_editor_caps_at_512_without_splitting_utf8 ... ok
+test tests::editor::kt842_editor_copy_paste_and_browse_copy ... ok
+test tests::editor::kt842_local_editor_open_edit_save_truncate_and_reject_bad_files ... ok
+test tests::editor::kt842_editor_ten_cycles_keep_capacity_and_pointer ... ok
+test tests::elm_desktop::kt873_files_refresh_keyed_stable_ids ... ok
+test tests::elm_desktop::kt873_editor_4k_open_save_audit_and_meta ... ok
+test tests::files_watch::kt843_editor_save_bao_missing_khi_tep_bi_xoa ... ok
+test tests::elm_desktop::kt896_open_repeat_emits_upsert ... ok
+test tests::elm_desktop::kt873_notes_processes_keyed_and_named_state ... ok
+test tests::elm_desktop::kt873_files_subfolder_create_rename_audit ... ok
+test tests::proc_panel::kt884_ps_reply_giai_ma_pid_state_that ... ok
+test tests::files_watch::kt843_poll_chi_refresh_khi_generation_doi ... ok
+test tests::proc_panel::kt884_refresh_processes_tao_node_that_va_cap_nhat ... ok
+test tests::elm_desktop::kt873_file_prompt_create_and_rename ... ok
+test tests::long_lived::kt863_long_lived_terminal_sync_cycles_stay_bounded ... ok
+
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ime.rs (user/target/debug/build/vifast-uigw-guest/7dcd8715f1ecfc93/out/ime-7dcd8715f1ecfc93)
+
+running 11 tests
+test engine_replace_va_ignore_giu_hop_dong ... ok
+test huy_preedit_khi_mat_focus_doi_cua_so_tat_toggle ... ok
+test backspace_sua_tu_va_khong_mat_phim ... ok
+test tab_va_phim_tat_huy_preedit ... ok
+test toggle_alt_i_cycle_va_khong_dung_alt_pairing ... ok
+test telex_tieengss_backspace_thanh_tieng ... ok
+test telex_tieng_viet_preedit_commit ... ok
+test bien_24_phim_tu_chot_khong_mat_phim ... ok
+test vni_tieng_viet_preedit_commit ... ok
+test password_url_number_khong_compose ... ok
+test conformance_adapter_subset ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt865_ws_auth.rs (user/target/debug/build/vifast-uigw-guest/a4e9641a59779b11/out/kt865_ws_auth-a4e9641a59779b11)
+
+running 7 tests
+test auth06_audit_mint_revoke_khong_lo_token ... ok
+test auth05_rng_thieu_fail_closed_va_audit_pair_denied ... ok
+test auth04_chi_local_mint_va_token_khong_bao_gio_la_local ... ok
+test auth01_ws_token_hello_actor_tu_token_va_scope ... ok
+test auth03_ws_token_het_han_va_thu_hoi_dong_ket_noi ... ok
+test auth07_remote_readonly_token_scope ... ok
+test auth02_ws_token_gia_va_query_bi_tu_choi ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt865b_ws_auth.rs (user/target/debug/build/vifast-uigw-guest/139e93ab52d0ac00/out/kt865b_ws_auth-139e93ab52d0ac00)
+
+running 4 tests
+test ws02_query_moi_dang_va_legacy_role_bi_tu_choi ... ok
+test ws01_bearer_va_subprotocol_101_echo_actor_tu_token ... ok
+test ws03_header_trung_xung_dot_la_bi_tu_choi_truoc_101 ... ok
+test ws04_token_gia_het_han_thu_hoi_va_agent1_reserve ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt866b_audit_head.rs (user/target/debug/build/vifast-uigw-guest/e6c8be9482b60636/out/kt866b_audit_head-e6c8be9482b60636)
+
+running 2 tests
+test head_tien_sau_append_va_dung_lai_khi_sync_hoac_write_loi ... ok
+test torn_tail_luc_mo_dung_valid_end_cho_head_va_append_sau_torn_noi_chuoi_dung ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/text_field.rs (user/target/debug/build/vifast-uigw-guest/bdc0d09fbb0cba26/out/text_field-bdc0d09fbb0cba26)
+
+running 5 tests
+test textfield_replace_theo_surrounding_hop_dong ... ok
+test web_password_url_number_khong_compose_tren_textfield ... ok
+test guest_set_text_field_value_ghi_node_qua_gateway_setvalue ... ok
+test ime_service_text_field_telex_va_cancel_khi_doi_field ... ok
+test web_raw_key_preedit_commit_mot_lan_tren_textfield_engine_vifastkey ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ws_guest.rs (user/target/debug/build/vifast-uigw-guest/f78a5cec3f41ad74/out/ws_guest-f78a5cec3f41ad74)
+
+running 5 tests
+test kt846b_encode_event_into_khop_encode_event ... ok
+test kt846b_handshake_role_gate_va_accept ... ok
+test kt846b_toi_da_3_client_va_tai_dung_slot ... ok
+test kt846b_khung_ping_pong_phan_manh_close_loi ... ok
+test kt846b_hai_client_routing_lease_close_local ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vifast_uigw_guest
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+v2 t0: PASS (3 crate; **T0** — KHÔNG phải cổng; cổng = gate --dev (T1) / gate --fast (T2))

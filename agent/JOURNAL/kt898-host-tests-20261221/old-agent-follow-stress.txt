@@ -1,0 +1,2 @@
+KT-898 old agent_follow stress (pre-fix main target): binary=/Users/mps/dvchd/ViFastOs/target/debug/build/vifast-uigw/640f5c92945cfcaa/out/agent_follow-640f5c92945cfcaa
+runs=24 fails=0
