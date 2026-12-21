@@ -1,0 +1,19 @@
+TAP version 13
+# kt884-processes.sh: hostfwd 127.0.0.1:54401 → guest:8080; log /tmp/kt897-kt884/serial.log
+ok 1 - boot: kernel cấp ep::PS (ô 33) + reply riêng (ô 34) cho termsrv (không dùng chung ep::REPLY)
+ok 2 - trần trang: termsrv_desktop.elf 116 PT_LOAD + 7 stack + 1 IPC = 124/160 (≤ 160, KT-888/DM-21 profile-general; không nới thêm)
+ok 3 - shell u-mode lên + WS guest-direct listener 8080 sẵn sàng
+ok 4 - Web (WS guest-direct): Snapshot Window Processes có đúng 3 ListItem pid/state
+ok 5 - mọi state trong panel là tên TCB kernel đọc được (bảng proc_state_name/ps_frame)
+ok 6 - shell ps (phím ảo monitor): n=3 (3 dịch vụ nền)
+ok 7 - pid panel Processes (Web) = pid shell ps thật (49 51 53 )
+ok 8 - refresh thật: WS nhận 4 PROCCHANGE (Upsert ListItem Processes) khi state TCB đổi; pid giữ 49 51 53 
+ok 9 - refresh đổi state thật: 2 nhãn pid=… state=… khác nhau được ghi nhận (không phải fixture)
+ok 10 - Web sau refresh: Snapshot vẫn đúng 3 mục, pid khớp (49 51 53 ), state tên hợp lệ
+ok 11 - Native: screendump đạt desktop_ppm.py --processes (panel Processes có mực chữ hàng mục)
+ok 12 - heap desktop: 32152/65536 (< 60000, cap 65536 không nới)
+ok 13 - 0 'alloc fail', 0 'PANIC' trên serial
+ok 14 - 0 parse ps: nguồn termsrv/uigw + ELF termsrv_desktop không chứa 'ps n='/'# shell: ps'
+ok 15 - halt: shell_exit=0 (thoát sạch sau refresh Processes)
+1..15
+# kt884-processes.sh: 15/15 ca xanh — log: /tmp/kt897-kt884/serial.log

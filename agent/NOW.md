@@ -5,12 +5,12 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-21 19:00 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-896` DONE)
+## Trạng thái (2026-12-21 20:05 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`..`KT-897` DONE)
 
 - **M0–M4 ĐẠT; tag annotated `v0.1.0`**; **M5 báo cáo `KT-876` DONE** — ViScript **host-only Go /
   guest No-Go** (0 code sản phẩm; `agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`). **41 task v0.1**
   (`KT-855..KT-892`, gồm `865b/866b/880b`): **41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ
-  **138 hàng — 137 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896` hậu v0.1.0 DONE). Luôn
+  **139 hàng — 138 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894`/`KT-895`/`KT-896`/`KT-897` hậu v0.1.0 DONE). Luôn
   đọc `QUEUE.md`.
 - **Cycle5 DONE**: `KT-873` Files/Processes/Editor/Notes trên SDK; `KT-880b` TextField native +
   Web boundary; sửa hồi quy `b9b7d5d9b`/`3c0d20989`/`028cc157e`/`83a08e1f9` (Files ListItem con trực
@@ -60,6 +60,15 @@
   `kt884` **15/15**, `kt872` **35/35 + 31/31**; 0 đổi ABI/`spec`/kernel. Journal:
   [`kt896-open-upsert-20261221.md`](JOURNAL/kt896-open-upsert-20261221.md) + log
   [`JOURNAL/kt896-open-upsert-20261221/`](JOURNAL/kt896-open-upsert-20261221/).
+- **Hậu v0.1.0 — `KT-897` DONE (2026-12-21)**: `kt861` stress 5 lượt lộ **4 đỏ** `alloc fail
+  size=1560` ngay sau `confirm=pending` (heap 64 KiB phân mảnh vì mỗi nhịp process refresh dựng
+  view/render toàn cây ~10 KiB). Sửa fast-path `DesktopElm::set_processes_in_place` +
+  `refresh_processes` cập nhật nhãn tại chỗ khi số mục không đổi (thêm/gỡ vẫn qua Elm);
+  **không nới heap/ngưỡng, không sửa `freelist`/harness**; host **44+34**; **14/14 lượt**
+  `kt861` 17/17 (clean heap 36032/65536, ELF 124/160, 406.024 B, sha `8822bb18ec489426`),
+  `kt884` 15/15, `kt872` 35/35 + 31/31; 0 đổi ABI/`spec`/kernel. Journal:
+  [`kt897-heap-oom-20261221.md`](JOURNAL/kt897-heap-oom-20261221.md) + log
+  [`JOURNAL/kt897-heap-oom-20261221/`](JOURNAL/kt897-heap-oom-20261221/). `DEBT-11` vẫn mở.
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa
@@ -72,7 +81,7 @@
   riêng chẩn đoán `desktop-actor-roles.sh` **6/6** (không sửa harness/ngưỡng, không chạy lại demo).
 - **Nợ công khai**: `procsrv wait` trả mã cũ khi pid tái dùng (KT-893 chỉ đồng bộ harness, chưa sửa sản phẩm;
   `DEBT-14`); `desktop-sync` từng flake serial mất phím (T2 pass3 16/16); freelist KT-862; ảnh gộp IME + app
-  chưa vừa heap 64 KiB; chưa có harness QEMU `kt873-*`; Password/URL/Number chưa có ô native; Web
+  chưa vừa heap 64 KiB (KT-897 bỏ một đỉnh heap tái hiện được, `DEBT-11` vẫn mở); chưa có harness QEMU `kt873-*`; Password/URL/Number chưa có ô native; Web
   chưa `Surrounding`; serial log chứa token Local plaintext một lần cần bảo vệ/xoá.
 - **Bước kế tiếp (hậu phát hành)**: cân nhắc `DEBT-14` (`procsrv wait` mã cũ khi pid tái dùng);
   chưa soi đường drain IPI các nền khác; nếu mở guest ViScript phải có Demand Ticket riêng +

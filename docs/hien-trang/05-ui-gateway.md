@@ -185,7 +185,9 @@ log/hash/tag) và `KT-876` (báo cáo ViScript **host-only / guest No-Go**, 0 co
   `roles` dính T-INFRA boot-hang (serial dừng ở `net: ifconfig`), chẩn đoán riêng **6/6** (không sửa
   harness/ngưỡng). Hậu v0.1.0: `KT-893` (flake `spawn caps`) và `KT-894` (flake `product-smp` TLB
   `timeouts=1`; `IrqGuard` giữ `SIE=0` suốt drain IPI), `KT-895` (Processes dùng tên state,
-  trả `DEBT-1`) và `KT-896` (`Invoke open` lặp phát `Upsert`, trả `DEBT-16`; `kt861` 17/17) DONE.
+  trả `DEBT-1`), `KT-896` (`Invoke open` lặp phát `Upsert`, trả `DEBT-16`; `kt861` 17/17) và
+  `KT-897` (bỏ đỉnh heap view toàn cây khi refresh Processes: `kt861` 4/5 đỏ OOM → 14/14 xanh;
+  không nới heap/ngưỡng) DONE.
   Nợ công khai: `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist
   KT-862, ảnh gộp IME + app chưa vừa heap 64 KiB, chưa có harness `kt873-*`,
   Password/URL/Number chưa có ô native, Web chưa `Surrounding`; serial log chứa token plaintext cần
