@@ -5,12 +5,12 @@
 > Bản đầy đủ trước đợt dọn 2026-12-18 lưu ở tag **`docs-archive-2026-12-18`**
 > (`git show docs-archive-2026-12-18:agent/NOW.md`).
 
-## Trạng thái (2026-12-21 15:40 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893` DONE)
+## Trạng thái (2026-12-21 17:40 JST — v0.1.0 ĐÃ PHÁT HÀNH + hậu v0.1.0 `KT-893`/`KT-894` DONE)
 
 - **M0–M4 ĐẠT; tag annotated `v0.1.0`**; **M5 báo cáo `KT-876` DONE** — ViScript **host-only Go /
   guest No-Go** (0 code sản phẩm; `agent/JOURNAL/kt876-viscript-go-nogo-20261221.md`). **41 task v0.1**
   (`KT-855..KT-892`, gồm `865b/866b/880b`): **41 DONE, 0 READY, 0 REVIEW, 0 BLOCKED**; toàn sổ
-  **135 hàng — 134 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893` hậu v0.1.0 DONE). Luôn
+  **136 hàng — 135 DONE, 1 BLOCKED** (`KT-732`, ngoài v0.1; thêm `KT-893`/`KT-894` hậu v0.1.0 DONE). Luôn
   đọc `QUEUE.md`.
 - **Cycle5 DONE**: `KT-873` Files/Processes/Editor/Notes trên SDK; `KT-880b` TextField native +
   Web boundary; sửa hồi quy `b9b7d5d9b`/`3c0d20989`/`028cc157e`/`83a08e1f9` (Files ListItem con trực
@@ -33,6 +33,18 @@
   evidence nightly **24 lượt** pass trong repo. Journal:
   [`kt893-spawn-caps-20261221.md`](JOURNAL/kt893-spawn-caps-20261221.md) + log
   [`JOURNAL/kt893-spawn-caps-20261221/`](JOURNAL/kt893-spawn-caps-20261221/).
+- **Hậu v0.1.0 — `KT-894` DONE (2026-12-21)**: đóng flake `product-smp` TLB `timeouts=1` (mất
+  1 ack ở một hart phụ): timer S-mode chen giữa lúc drain IPI đã tiêu kind `TlbFlush` và lúc
+  `handle_kinds` công bố `ACKED`, trap vào `with_machine` chờ BKL mà shooter đang giữ. Sửa
+  `IrqGuard` giữ `SIE = 0` suốt `drain_hart_current` (không chờ BKL trong drain); hook ktest
+  đỏ-trước TAP 65 (`# drain: hits=… irq_enabled=… restored=… ok=…`), giữ TAP 71. T2 pass1
+  **118/118** `@f8f2c9792` (product-smp 56/56 `timeouts=0`, spawn 93/93; inputs
+  `6031af112109cc4a`, wall 1.687.175 ms); nightly --core **3/3** (L1 591 s, Miri 809 s, đột biến
+  2983 s); `check` PASS. Journal:
+  [`kt894-tlb-drain-20261221.md`](JOURNAL/kt894-tlb-drain-20261221.md) + log
+  [`JOURNAL/kt894-tlb-drain-20261221/`](JOURNAL/kt894-tlb-drain-20261221/).
+  Nightly `--soak` hậu KT-894: **7/7** `@44e5f76c6` (164/372/501/503/9/6/10 s; inputs
+  `6031af112109cc4a`), evidence `JOURNAL/nightly/nightly-20261221-084555-44e5f76c6/`.
 - **ELF & release**: `termsrv_desktop.elf` merge **124/160** (406.024 B, sha `259db6bc…`,
   PT_LOAD=116; M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle `artifacts/release-v0.1.0/` 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`; đĩa
@@ -44,13 +56,14 @@
   textfield-ime 14/14, audit 34/34); `roles` T-INFRA boot-hang (serial dừng `net: ifconfig`), chạy
   riêng chẩn đoán `desktop-actor-roles.sh` **6/6** (không sửa harness/ngưỡng, không chạy lại demo).
 - **Nợ công khai**: `procsrv wait` trả mã cũ khi pid tái dùng (KT-893 chỉ đồng bộ harness, chưa
-  sửa sản phẩm); flake `product-smp` TLB timeout (T-INFRA, `DM-09`, đang mở); `desktop-sync` từng
-  flake serial mất phím (T2 pass3 16/16); `DEBT-1` tên state; freelist KT-862; ảnh gộp IME + app
+  sửa sản phẩm; `DEBT-14`); `desktop-sync` từng flake serial mất phím (T2 pass3 16/16); `DEBT-1`
+  tên state; freelist KT-862; ảnh gộp IME + app
   chưa vừa heap 64 KiB; chưa có harness QEMU `kt873-*`; Password/URL/Number chưa có ô native; Web
   chưa `Surrounding`; serial log chứa token Local plaintext một lần cần bảo vệ/xoá.
-- **Bước kế tiếp (hậu phát hành)**: sửa flake `product-smp` TLB (điều tra drain IPI và timer chen
-  giữa tiêu kind ↔ ack) + rà nợ `docs/guides/limits.md` §5; nếu mở guest ViScript phải có Demand
-  Ticket riêng + no_std/WASI + số heap/trang + allowlist (xem báo cáo KT-876).
+- **Bước kế tiếp (hậu phát hành)**: rà nợ `docs/guides/limits.md` §5; trả `DEBT-1` (tên state
+  Processes) và cân nhắc `DEBT-14` (`procsrv wait` mã cũ khi pid tái dùng);
+  chưa soi đường drain IPI các nền khác; nếu mở guest ViScript phải có Demand Ticket riêng +
+  no_std/WASI + số heap/trang + allowlist (xem báo cáo KT-876).
 
 ## Điểm vào & lệnh hay dùng
 
