@@ -178,6 +178,14 @@ log/hash/tag) và `KT-876` (báo cáo ViScript **host-only / guest No-Go**, 0 co
   `kt880b-textfield.sh` 14/14; IME Editor tin cậy (`dseq=0/daudit=0`, 21/21). **`KT-901`** Web
   TextField chỉ bỏ draft lạc quan khi `Rejected` đúng `action_id` SetValue của ô (`fieldSetAid`
   theo node); harness Node case P + T1 main PASS; 0 đổi guest/ABI.
+- **Hậu v0.1.0 (`KT-902`..`KT-906`)**: `KT-902` log launcher `$VIFAST_OS_LOG_DIR` mới 0700, tệp
+  serial/qemu/static 0600 kể cả tệp cũ; `KT-903` Web TextField chèn/xoá tại con trỏ (click,
+  Arrow/Home/End, Backspace), `KT-904` vùng chọn (Shift+Arrow/kéo chuột, Shift+End, Commit thay
+  vùng chọn), `KT-905` Tab/Shift+Tab chuyển focus giữa các ô (harness Node case Q/R/S); `KT-906`
+  `spawn.sh` đồng bộ `spawn #1` chờ `proc: recv exit` + `reap` trước khi kiểm/`wait`. **T2
+  118/118** @`c461d8f01` (pass1 flake `product-smp` smp8 boot-hang, chạy riêng 54/54), **nightly
+  --core 3/3** @`0e5e617bf` (L1 579 s, Miri 818 s, đột biến 2979 s), `check` PASS; 0 đổi guest/
+  `spec`/ABI/kernel.
 - **Cổng cuối (cây sạch, inputs `bc6049c82e72db3b` không đổi)**: T2 `gate --fast` **118/118**
   `@83a08e1f9488` (wall 1.708.445 ms, dirty=0; pass2 đỏ 2 flake T-INFRA `product-smp`/`spawn caps`
   rồi pass3 xanh, log giữ); nightly --core **3/3** `@81b293585` (L1 565 s, Miri 786 s, đột biến
