@@ -332,6 +332,21 @@ wait_g() {
     return 1
 }
 
+# `wait_count_gt <regex> <cũ> [số nhịp]` — chờ số dòng khớp regex **tăng** quá `<cũ>`.
+# Dùng cho pid tái dùng ở `spawn #8`: các dòng cũ (`exit`/`recv exit`/`reap` pid 140) đã có
+# sẵn trong log nên `wait_g`/`wait_shell` toàn log sẽ khớp oan; đếm delta mới phân biệt được.
+wait_count_gt() {
+    local n=0 c limit="${3:-$GSTEP}"
+    while [ "$n" -lt "$limit" ]; do
+        c="$(gen_count "$1")"
+        if [ "${c:-0}" -gt "$2" ]; then return 0; fi
+        kill -0 "$GQPID" 2>/dev/null || return 1
+        sleep 0.1
+        n=$((n + 1))
+    done
+    return 1
+}
+
 # `spawn_g <đối-số>` — gửi `spawn`, chờ **dòng kernel** mới (`# product spawn: path=… pid=N` hoặc
 # `# product spawn: err=C`), đọc pid/mã từ đó (dòng kernel liền mạch). In `pid` / `err:<mã>` / rỗng.
 spawn_g() {
@@ -572,20 +587,40 @@ if printf '%s' "$GP6" | grep -qE '^[0-9]+$'; then kill_g "$GP6"; fi
 send_line 'ps'
 wait_shell 'ps-frame n=3 ' || true
 check_shell "sau kill hết con: ps n=3 (chỉ 3 dịch vụ nền)" 'ps n=3$'
+# `spawn #8` dùng lại pid 140: ghi số dòng `exit`/`recv exit` code=0 hiện có trước khi spawn
+# để chờ **sự kiện mới** thay vì khớp dòng cũ của spawn #1.
+PRE_EXIT0="$(gen_count '# product spawn exit: pid=[0-9][0-9]* stop=exit code=0')"
+PRE_PROC0="$(gen_count '# proc: recv exit pid=[0-9][0-9]* code=0')"
 GP7="$(spawn_g '/hello.elf')"
 if printf '%s' "$GP7" | grep -qE '^[0-9]+$'; then
     good "spawn #8 sau khi pool rỗng: pid=$GP7 (ô 0 tái dùng)"
     check "spawn #8: pool 0 va_slot=7 tcb_slot=15 sc_slot=26" "$GLOG" \
         "# product spawn: path=/hello\\.elf pid=$GP7 tcb=$GP7 va_slot=7 tcb_slot=15 sc_slot=26 pool=0 "
-    wait_g "# product spawn exit: pid=$GP7 stop=exit code=0\$" "$GSTEP" || true
+    # Chờ đúng `Exit` mới của spawn #8, rồi chờ `procsrv` đã tiêu `FAULT_EXIT` (dòng
+    # `# proc: recv exit ... code=0` mới): lúc đó `wait` mới chắc trả 0, không trả mã cũ 137.
+    wait_count_gt "# product spawn exit: pid=$GP7 stop=exit code=0" "$PRE_EXIT0" "$GSTEP" || true
+    wait_count_gt "# proc: recv exit pid=$GP7 code=0" "$PRE_PROC0" "$GSTEP" || true
     send_line "wait $GP7"
-    wait_shell "wait pid=$GP7 code=0\$" "$GSTEP" || true
-    check_shell "spawn #8: wait code=0 sau chuỗi kill/reap" "wait pid=$GP7 code=0\$"
+    # Đồng bộ đầu ra shell sau `wait` (không dựa vào dòng `wait pid=140 code=0` cũ của spawn #1).
+    send_line 'echo wait-sync-kt893'
+    wait_shell 'echo wait-sync-kt893' "$GSTEP" || true
+    LAST_WAIT="$(gclean | LC_ALL=C grep -a -E '^# shell: wait pid=' | tail -1)"
+    if printf '%s\n' "$LAST_WAIT" | LC_ALL=C grep -a -qE "^# shell: wait pid=$GP7 code=0\$"; then
+        good "spawn #8: wait code=0 sau chuỗi kill/reap"
+    else
+        bad "spawn #8: wait code=0 sau chuỗi kill/reap (nhận '$LAST_WAIT')"
+    fi
 else
     bad "spawn #8: shell không trả pid (nhận '$GP7')"
 fi
 
 # ---- 8) không rò: đường cơ sở `# product spawn pool:` == dòng reap cuối; 7 reap check=1
+# `spawn_caps` (không phải `caps` toàn cục): khi `shell` chờ input, `termsrv` giữ cap `Frame`
+# đệm của client trong receive-window CNode riêng (ô 13) — hợp lệ, xoá khi request xong — nên
+# `caps` toàn cục lệch ±1 ngoài phạm vi spawn (bằng chứng `KT-893`). `spawn_caps` chỉ đếm cap
+# không nằm trong CNode nào (VSpace/Frame loader) hoặc trong CNode gốc (TCB/SC pool).
+# Chờ đủ 7 dòng reap (pid tái dùng ở spawn #8 làm `wait_shell` cũ khớp oan trước khi reap in).
+wait_count_gt '# product spawn reap: ' 6 "$GSTEP" || true
 check "pool: đường cơ sở in check=1" "$GLOG" '# product spawn pool: slots=4 .* check=1$'
 if [ "$(gen_count '# product spawn reap: ')" -eq 7 ] &&
     [ "$(gen_count '# product spawn reap: .* inactive=1 .* check=1$')" -eq 7 ]; then
@@ -596,7 +631,7 @@ fi
 POOL_LINE="$(LC_ALL=C grep -a -E '# product spawn pool: ' "$GLOG" | head -1)"
 LAST_REAP="$(LC_ALL=C grep -a -E '# product spawn reap: ' "$GLOG" | tail -1)"
 leak_ok=1
-for k in objects caps mappings vspaces frames page_tables core_used; do
+for k in objects mappings vspaces frames page_tables core_used spawn_caps; do
     a="$(printf '%s\n' "$POOL_LINE" | sed -n "s/.* $k=\([0-9][0-9]*\).*/\1/p" | head -1)"
     b="$(printf '%s\n' "$LAST_REAP" | sed -n "s/.* $k=\([0-9][0-9]*\).*/\1/p" | head -1)"
     if [ -z "$a" ] || [ "$a" != "$b" ]; then
@@ -605,7 +640,7 @@ for k in objects caps mappings vspaces frames page_tables core_used; do
     fi
 done
 if [ "$leak_ok" = 1 ]; then
-    good "không rò: objects/caps/mappings/vspaces/frames/page_tables/core_used sau reap = đường cơ sở"
+    good "không rò: objects/caps(spawn)/mappings/vspaces/frames/page_tables/core_used sau reap = đường cơ sở"
 else
     bad "rò tài nguyên: số đo reap cuối khác đường cơ sở"
 fi
