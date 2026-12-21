@@ -7,7 +7,7 @@
 #   1. kernel cấp cap cho termsrv: `# product term: proc ps ep=33 reply=34 caps=1`;
 #   2. trần trang: `termsrv_desktop.elf` ≤ 152 PT_LOAD + 7 stack + 1 IPC = 160/160 (KT-888/DM-21; giữ 7+1);
 #   3. Web WS guest-direct Attach ⇒ Snapshot Window `Processes` có đúng 3 `ListItem`
-#      `pid=<pid> state=<mã>` (mã TCB 0..=10; `proc_state_name` là bảng tên host-test/đối chiếu);
+#      `pid=<pid> state=<tên>` (tên TCB đọc được, cùng bảng `proc_state_name`/shell `ps`);
 #   4. đối chiếu nguồn thật: gõ `ps` qua bàn phím ảo (monitor `sendkey`) → tập pid trong
 #      `# shell: ps n=3` + `  pid=… state=…` **trùng** tập pid mà panel Processes hiển thị;
 #   5. refresh thật: giữ WS (`--watch-ms`), gõ `ps` vài lượt ⇒ state TCB của shell/procsrv đổi
@@ -347,19 +347,19 @@ PYEOF
     WS_TOKEN="$(ws_mint_token "$SOCK" "$LOG" agent 8000)" || die "không mint được token Agent qua Local (Alt+P; xem $LOG)"
     local snap1="$LOGDIR/snap1.txt" ws1=0 snap_pids=""
     if ws_wait_snapshot "$snap1" 3 &&
-        LC_ALL=C grep -aqE '^PROCITEM i=2 pid=[0-9]+ state=[0-9]+$' "$snap1"; then
+        LC_ALL=C grep -aqE '^PROCITEM i=2 pid=[0-9]+ state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead)$' "$snap1"; then
         ws1=1
         good "Web (WS guest-direct): Snapshot Window Processes có đúng 3 ListItem pid/state"
     else
-        bad "Snapshot WS thiếu Window Processes/3 PROCITEM dạng pid=N state=M (xem $snap1)"
+        bad "Snapshot WS thiếu Window Processes/3 PROCITEM dạng pid=N state=<tên> (xem $snap1)"
     fi
     snap_pids="$(LC_ALL=C grep -aE '^PROCITEM i=[0-9]+ pid=' "$snap1" |
         sed -n 's/^PROCITEM i=[0-9]* pid=\([0-9][0-9]*\) state=.*/\1/p' | sort -n | tr '\n' ' ')"
     if [ "$ws1" = 1 ] &&
-        ! LC_ALL=C grep -aE '^PROCITEM ' "$snap1" | LC_ALL=C grep -avE 'pid=[0-9]+ state=([0-9]|10)$'; then
-        good "mọi state trong panel là mã TCB kernel 0..=10 (bảng proc_state_name/ps_frame)"
+        ! LC_ALL=C grep -aE '^PROCITEM ' "$snap1" | LC_ALL=C grep -avE 'pid=[0-9]+ state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead)$'; then
+        good "mọi state trong panel là tên TCB kernel đọc được (bảng proc_state_name/ps_frame)"
     else
-        bad "có PROCITEM với state ngoài 0..=10 hoặc thiếu (xem $snap1)"
+        bad "có PROCITEM với state không phải tên TCB hợp lệ hoặc thiếu (xem $snap1)"
     fi
 
     # ---- 4) đối chiếu nguồn thật: shell `ps` (phím ảo monitor) ---------------------------
@@ -409,7 +409,7 @@ PYEOF
         wait "$wpid" 2>/dev/null || true
         wchanges="$(LC_ALL=C grep -a -c '^PROCCHANGE ' "$watch" 2>/dev/null || true)"
         wdistinct="$(LC_ALL=C grep -aE '^PROCCHANGE ' "$watch" 2>/dev/null |
-            sed -n 's/.*\(pid=[0-9][0-9]* state=[0-9][0-9]*\)$/\1/p' | sort -u | wc -l | tr -d ' ')"
+            sed -n 's/.*\(pid=[0-9][0-9]* state=[A-Za-z][A-Za-z]*\)$/\1/p' | sort -u | wc -l | tr -d ' ')"
         wpidstable="$(LC_ALL=C grep -aE '^PROCITEM ' "$watch" 2>/dev/null |
             sed -n 's/^PROCITEM i=[0-9]* pid=\([0-9][0-9]*\) state=.*/\1/p' | sort -n | tr '\n' ' ')"
         wtry=$((wtry + 1))
@@ -432,8 +432,8 @@ PYEOF
     fi
     if [ "$(LC_ALL=C grep -a -c '^PROCITEM ' "$snap2" 2>/dev/null || true)" = 3 ] &&
         [ "$snap2_pids" = "$snap_pids" ] &&
-        LC_ALL=C grep -aqE '^PROCITEM i=[0-9]+ pid=[0-9]+ state=([0-9]|10)$' "$snap2"; then
-        good "Web sau refresh: Snapshot vẫn đúng 3 mục, pid khớp ($snap_pids), state mã hợp lệ"
+        LC_ALL=C grep -aqE '^PROCITEM i=[0-9]+ pid=[0-9]+ state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead)$' "$snap2"; then
+        good "Web sau refresh: Snapshot vẫn đúng 3 mục, pid khớp ($snap_pids), state tên hợp lệ"
     else
         bad "Snapshot WS sau refresh sai (xem $snap2)"
     fi

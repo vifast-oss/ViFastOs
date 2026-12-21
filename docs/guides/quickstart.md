@@ -120,9 +120,8 @@ Nguồn: [`kt865b-ws-auth-20261220.md`](../../agent/JOURNAL/kt865b-ws-auth-20261
   Trong Editor, IME preedit/commit hoãn đồng bộ metadata Label `editor` tới **sau** marker `ime:`
   (cycle5 `028cc157e`) ⇒ marker preedit/commit giữ `dseq=0`/`daudit=0`.
 - **Processes**: danh sách tiến trình thật từ `PS_REPLY` (không parse console), tối đa 8 mục;
-  nhãn `pid=<pid> state=<mã 0..=10>` (`format_proc_label`; cycle5 `028cc157e` giữ mã số để khớp
-  harness KT-872/KT-884). Bảng tên state `proc_state_name`/`format_proc_label_named` chỉ ở
-  host-test — nợ DEBT-1, chưa link vào ELF. Mọi action ghi (nếu policy cho phép) đi qua
+  nhãn `pid=<pid> state=<tên>` (`format_proc_label`; `KT-895` trả `DEBT-1`), cùng bảng tên với
+  shell `ps` (`Ready`, `BlockedOnReply`, `Inactive`, …). Mọi action ghi (nếu policy cho phép) đi qua
   gateway/lease/Confirm/audit như trên.
 - **Text / TextField — Notes** (cửa sổ 4, node `TextField "note"`, giá trị mặc định `ViFastOs`):
   gõ bằng IME native (mục 6); commit ghi node qua gateway `SetValue` (lease/policy/audit/Upsert),

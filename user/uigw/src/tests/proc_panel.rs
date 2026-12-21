@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **`KT-884`** — test host cho nguồn **process thật**: giải mã `PS_REPLY` (bảng TCB kernel
-//! trả cho `PS_REQ`, cùng định dạng shell `ps` đọc), định dạng nhãn `pid=… state=…`, và
+//! trả cho `PS_REQ`, cùng định dạng shell `ps` đọc), định dạng nhãn `pid=… state=<tên>`, và
 //! refresh panel Processes trong cây Gateway (Web/remote nhận `Upsert`, Native đọc cùng cây).
 //! Nhãn mục đọc thẳng cây Gateway (`processes_window_id` + `ListItem`).
 //!
@@ -96,11 +96,20 @@ fn kt884_ps_reply_giai_ma_pid_state_that() {
     assert_eq!(proc_state_name(1), "Ready");
     assert_eq!(proc_state_name(2), "Running");
     assert_eq!(proc_state_name(15), "Unknown");
-    // Nhãn hiển thị 0 cấp phát: `pid=` + mã state kernel 0..=10 (tên đầy đủ ở proc_state_name).
+    // Nhãn hiển thị 0 cấp phát: `pid=` + tên state đọc được (cùng bảng shell `ps`).
     let mut buf = [0u8; 48];
-    assert_eq!(format_proc_label(&entries[0], &mut buf), "pid=49 state=4");
-    assert_eq!(format_proc_label(&entries[1], &mut buf), "pid=51 state=5");
-    assert_eq!(format_proc_label(&entries[2], &mut buf), "pid=53 state=0");
+    assert_eq!(
+        format_proc_label(&entries[0], &mut buf),
+        "pid=49 state=BlockedOnRecv"
+    );
+    assert_eq!(
+        format_proc_label(&entries[1], &mut buf),
+        "pid=51 state=BlockedOnReply"
+    );
+    assert_eq!(
+        format_proc_label(&entries[2], &mut buf),
+        "pid=53 state=Inactive"
+    );
     // Bảng rỗng (chưa có TCB nào) ⇒ 0 mục, không bịa.
     let (empty, n0) = decode_ps_reply(&[0u64; 4]);
     assert_eq!(n0, 0);
@@ -124,7 +133,7 @@ fn item_ids(d: &GuestDesktop) -> Vec<u32> {
 
 /// **`KT-884`** — vế đỏ-trước: `refresh_processes` dựng ListItem dưới Window Processes từ mục
 /// thật, chỉ sửa cây khi dữ liệu đổi (cùng dữ liệu ⇒ 0 `seq`/0 khung), dựng lại mục khi state
-/// đổi, thêm/gỡ khi process xuất hiện/biến mất, và kẹp ≤ 8 ô. Nhãn dùng mã state 0..=10.
+/// đổi, thêm/gỡ khi process xuất hiện/biến mất, và kẹp ≤ 8 ô. Nhãn dùng tên state.
 #[test]
 fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     let mut d = GuestDesktop::new();
@@ -139,9 +148,9 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(
         labels(&d),
         vec![
-            String::from("pid=49 state=4"),
-            String::from("pid=51 state=5"),
-            String::from("pid=53 state=0")
+            String::from("pid=49 state=BlockedOnRecv"),
+            String::from("pid=51 state=BlockedOnReply"),
+            String::from("pid=53 state=Inactive")
         ]
     );
     assert!(d.seq() > seq0, "mutation cây phải tăng seq Gateway");
@@ -169,9 +178,9 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(
         labels(&d),
         vec![
-            String::from("pid=49 state=4"),
-            String::from("pid=51 state=1"),
-            String::from("pid=53 state=0")
+            String::from("pid=49 state=BlockedOnRecv"),
+            String::from("pid=51 state=Ready"),
+            String::from("pid=53 state=Inactive")
         ]
     );
     assert_eq!(
@@ -194,7 +203,7 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(d.process_count(), 4);
     assert_eq!(
         labels(&d).last().map(String::as_str),
-        Some("pid=61 state=1")
+        Some("pid=61 state=Ready")
     );
     let ids1 = item_ids(&d);
     assert_eq!(
@@ -214,7 +223,7 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(d.process_count(), 3);
     assert_eq!(
         labels(&d).last().map(String::as_str),
-        Some("pid=53 state=0")
+        Some("pid=53 state=Inactive")
     );
     assert_eq!(
         item_ids(&d),
@@ -246,7 +255,7 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(d.process_count(), PS_PANEL_MAX);
     assert_eq!(
         labels(&d).last().map(String::as_str),
-        Some("pid=107 state=1")
+        Some("pid=107 state=Ready")
     );
     assert_eq!(labels(&d).len(), PS_PANEL_MAX, "không có mục thứ 9");
 }

@@ -206,7 +206,15 @@ function processLabel(c) {
   const w = processesWindow(c);
   if (!w) return null;
   for (const n of c.state.nodes.values()) {
-    if (n.role === 'ListItem' && n.parent === w.id && new RegExp('^pid=' + APP_PID + ' state=[0-9]+$').test(n.label || '')) {
+    if (
+      n.role === 'ListItem' &&
+      n.parent === w.id &&
+      new RegExp(
+        '^pid=' +
+          APP_PID +
+          ' state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead)$'
+      ).test(n.label || '')
+    ) {
       return n.label;
     }
   }
@@ -338,12 +346,12 @@ async function main() {
       const label = await waitFor(
         () => {
           const l = processLabel(c);
-          return l && / state=0$/.test(l) ? l : null;
+          return l && / state=Inactive$/.test(l) ? l : null;
         },
-        'Processes cập nhật state=0 (Inactive) của app sau fault',
+        'Processes cập nhật state=Inactive của app sau fault',
         8000
       );
-      return `Processes vẫn thấy app pid thật sau fault, state chuyển 1→0: ${label}`;
+      return `Processes vẫn thấy app pid thật sau fault, state chuyển Ready→Inactive: ${label}`;
     });
   }
   c.sock.close();

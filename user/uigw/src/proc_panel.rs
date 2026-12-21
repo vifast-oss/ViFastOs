@@ -20,9 +20,9 @@
 //!   `update_node` tại chỗ khi nhãn đổi (1 `Upsert`), thêm khi `n` tăng, gỡ từ cuối khi `n`
 //!   giảm; y nguyên ⇒ 0 cấp phát/0 `seq`/0 khung. Tối đa 8 node (free-list thu hồi).
 //! - Không giữ `Vec`/buffer process riêng: nhãn định dạng vào bộ đệm stack 48 B.
-//! - **Trần trang `termsrv_desktop.elf` 96/96 (0 dự phòng)**: nhãn dùng **mã state** kernel
-//!   0..=10 (`state=<mã>`) thay vì tên đầy đủ — bảng tên `proc_state_name` (~248 B rodata) chỉ
-//!   nằm ở host-test/đối chiếu, không link vào ELF; xem `build_desktop.rs` (ICF + KT-884).
+//! - **Tên state trong production (`KT-895`, trả `DEBT-1`)**: nhãn dùng bảng tên [`proc_state_name`]
+//!   (tối đa `BlockedOnNotification` = 20 B; 48 B đủ), cùng bảng shell `ps`; không còn dùng mã số
+//!   0..=10 trong panel. Bảng tên đã được link vào `termsrv_desktop.elf`.
 
 use alloc::string::String;
 use vifast_gateway_core::store::TreeStore;
@@ -35,8 +35,8 @@ use crate::{DesktopBackend, GuestDesktop};
 /// Đây là biên của **dữ liệu nguồn**, không phải hằng cấu hình được nới.
 pub const PS_PANEL_MAX: usize = 8;
 
-/// Cỡ bộ đệm stack cho một nhãn process (`pid=` + 10 chữ số + ` state=` + 2 chữ số = 23 B;
-/// 48 B dư, giữ biên cũ cho API).
+/// Cỡ bộ đệm stack cho một nhãn process (`pid=` + 10 chữ số + ` state=` + tên dài nhất
+/// `BlockedOnNotification` 20 B = 41 B; 48 B dư, giữ biên cũ cho API).
 pub const PROC_LABEL_BUF: usize = 48;
 
 /// Một mục process thật đọc từ `PS_REPLY` (không chứa tên/đường dẫn — kernel không có).
@@ -60,7 +60,7 @@ impl ProcEntry {
 }
 
 /// Tên trạng thái TCB — **cùng bảng** với `shell::state_name` (một ngữ nghĩa, hai chỗ đọc
-/// cùng một chỉ số kernel). Host-test/đối chiếu; production dùng mã số để giữ trần trang.
+/// cùng một chỉ số kernel). Production dùng tên trong nhãn Processes (`KT-895`).
 pub fn proc_state_name(state: u8) -> &'static str {
     match state {
         0 => "Inactive",
@@ -130,24 +130,11 @@ fn push_u32(buf: &mut [u8; PROC_LABEL_BUF], at: usize, mut value: u32) -> usize 
     }
 }
 
-/// Nhãn hiển thị cho một mục process (`pid=<pid> state=<mã 0..=10>`), 0 cấp phát.
-/// Bộ đệm quá nhỏ ⇒ cắt ở biên (không panic). Cờ `suspended` vẫn được giải mã trong
-/// [`ProcEntry`] nhưng không in vào nhãn (trần trang).
+/// Nhãn hiển thị cho một mục process (`pid=<pid> state=<tên>`), 0 cấp phát.
+/// Tên lấy từ [`proc_state_name`] (cùng bảng shell `ps`; `KT-895` trả `DEBT-1`). Bộ đệm quá
+/// nhỏ ⇒ cắt ở biên (không panic). Cờ `suspended` vẫn được giải mã trong [`ProcEntry`] nhưng
+/// không in vào nhãn.
 pub fn format_proc_label<'a>(entry: &ProcEntry, buf: &'a mut [u8; PROC_LABEL_BUF]) -> &'a str {
-    let mut len = 0usize;
-    len = push_bytes(buf, len, b"pid=");
-    len = push_u32(buf, len, entry.pid);
-    len = push_bytes(buf, len, b" state=");
-    len = push_u32(buf, len, entry.state as u32);
-    core::str::from_utf8(buf.get(..len).unwrap_or(&[])).unwrap_or("")
-}
-
-/// **`KT-873`** (`DEBT-1`) — nhãn hiển thị đọc được: `pid=<pid> state=<tên>` (tên trong
-/// [`proc_state_name`], tối đa `BlockedOnNotification` = 20 B; 48 B đủ). 0 cấp phát.
-pub fn format_proc_label_named<'a>(
-    entry: &ProcEntry,
-    buf: &'a mut [u8; PROC_LABEL_BUF],
-) -> &'a str {
     let mut len = 0usize;
     len = push_bytes(buf, len, b"pid=");
     len = push_u32(buf, len, entry.pid);
@@ -156,13 +143,21 @@ pub fn format_proc_label_named<'a>(
     core::str::from_utf8(buf.get(..len).unwrap_or(&[])).unwrap_or("")
 }
 
+/// **`KT-873`** — bí danh tương thích của [`format_proc_label`] (nay cũng trả tên; `KT-895`).
+pub fn format_proc_label_named<'a>(
+    entry: &ProcEntry,
+    buf: &'a mut [u8; PROC_LABEL_BUF],
+) -> &'a str {
+    format_proc_label(entry, buf)
+}
+
 impl DesktopBackend {
     /// **`KT-884`** — **keyed diff theo thứ tự mục** (NodeId ổn định) cho Window Processes từ
     /// `entries[..n]` (kẹp `PS_PANEL_MAX`): mục thứ i đã có ⇒ so nhãn, đổi mới `update_node` tại
     /// chỗ (1 `Upsert`); chưa có ⇒ `add_node`; `n` giảm ⇒ gỡ từ cuối (`Remove`). Cùng dữ liệu ⇒
     /// `false` (0 mutation/0 cấp phát/0 sự kiện EventLog). Trả `true` nếu cây đổi.
     /// **`KT-873`** — mục Processes qua SDK Elm: dựng `Vec<ProcRow>` (nhãn `pid=<pid>
-    /// state=<tên>` — trả `DEBT-1`), so state hiện tại; giống ⇒ 0 op/0 `seq`; khác ⇒
+    /// state=<tên>` — `KT-895` trả `DEBT-1`), so state hiện tại; giống ⇒ 0 op/0 `seq`; khác ⇒
     /// `Msg::Processes` → keyed diff (mục đổi nhãn = 1 `Upsert` giữ `NodeId`; thêm/gỡ = +1
     /// `Upsert`/`Remove` cho mục + 1 `Upsert` cha do children đổi).
     pub(crate) fn refresh_processes(
@@ -219,7 +214,6 @@ impl DesktopBackend {
         let mut rows: alloc::vec::Vec<ProcRow> = alloc::vec::Vec::with_capacity(n);
         for entry in entries.iter().take(n) {
             let mut buf = [0u8; PROC_LABEL_BUF];
-            // DEBT-1 giữ nợ: harness KT-872/kt884 khớp `state=<số>` (không sửa kỳ vọng cũ).
             let label = format_proc_label(entry, &mut buf);
             rows.push(ProcRow {
                 pid: entry.pid,
