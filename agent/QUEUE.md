@@ -11,8 +11,8 @@ Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-k
 stack boot/DM-21b→DM-21, §4.6 trả lời KT-869, §6.4 bản đồ harness/cổng). **41 task v0.1** (`KT-855..KT-892`,
 gồm `KT-865b/866b/880b`): **41 DONE** (KT-855..KT-892, thêm KT-873, KT-874, KT-875, KT-876, KT-880b),
 **0 READY, 0 REVIEW, 0 BLOCKED**;
-`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **146 hàng — 145 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
-(sau `KT-904` hậu v0.1.0).
+`KT-732` BLOCKED (ngoài v0.1). Snapshot toàn sổ: **147 hàng — 146 DONE, 0 READY, 0 REVIEW, 1 BLOCKED**
+(sau `KT-905` hậu v0.1.0).
 
 **Hậu v0.1.0 — `KT-893` DONE (2026-12-21):** sửa flake `spawn caps` 203/202: thêm `spawn_caps=`
 phạm vi spawn (cap `slot=None` hoặc trong CNode gốc) vào evidence pool/reap, harness so
@@ -147,6 +147,14 @@ spawn` TAP 26/27 (chạy riêng **93/93**), **pass2 118/118** (wall `1.735.861 m
 Journal: [`kt904-web-selection-20261222.md`](JOURNAL/kt904-web-selection-20261222.md) + log
 [`kt904-web-selection-20261222/`](JOURNAL/kt904-web-selection-20261222/).
 
+**Hậu v0.1.0 — `KT-905` DONE (2026-12-22 JST):** Web TextField Tab/Shift+Tab chuyển focus giữa
+các ô TextField đang render (`focusAdjacentTextField`; có ô đích ⇒ `preventDefault` + không gửi
+`RawKey`; một ô giữ đường cũ). Harness Node thêm case S (đỏ-trước `Tab phải focus ô TextField kế`
+→ `webapp-ok A..S`), `web_app` 2 passed, `check` PASS `268.649 ms`, T1 **PASS** `119/79/40/0`
+(wall `655.624 ms`); chưa chuyển focus cửa sổ/panel; T2 gần nhất `118/118` @`f31a3a561` (KT-904).
+Journal: [`kt905-web-focus-20261222.md`](JOURNAL/kt905-web-focus-20261222.md) + log
+[`kt905-web-focus-20261222/`](JOURNAL/kt905-web-focus-20261222/).
+
 **Cổng cuối v0.1.0** (cùng inputs `bc6049c82e72db3b`, dirty=0; log gốc
 [`kt880b-873-merge-20261221/`](JOURNAL/kt880b-873-merge-20261221/)): T2 `gate --fast` **118/118**
 `@83a08e1f9488` (wall 1.708.445 ms; pass2 đỏ 2 flake T-INFRA `product-smp`/`spawn caps` rồi pass3
@@ -275,6 +283,7 @@ không thêm bước T2 nếu chưa duyệt; đợt cập nhật này **0 code/`
 | KT-902 | **P2** Bảo vệ log launcher chứa token Local: LOGDIR mới 0700, serial/qemu/static 0600 (kể cả tệp cũ); test quyền shell | KT-901 | 1 h | DONE | **DONE 2026-12-22 JST**: `tools/uigw-desktop.sh` `umask 077` + `chmod 600` trước khi ghi; `tools/test-uigw-desktop-log-perms.sh` (đỏ-trước `LOGDIR 755` → xanh); `check` PASS `268.957 ms`; T1 **PASS** (wall `711.398 ms`); **T2 pass1 118/118** @`07c10cbbb` (wall `1.716.994 ms`, dirty=0, 0 flake); 0 đổi guest/kernel/ABI; journal `kt902-launcher-log-perms-20261222.md` |
 | KT-903 | **P2** Web TextField chèn/xoá tại con trỏ giữa chuỗi (click, Arrow/Home/End, Backspace); harness Node case Q | KT-902 | 1.5 h | DONE | **DONE 2026-12-22 JST**: `caret` UTF-16 + `setSelectionRange`; click đọc `selectionStart`; Arrow/Home/End đổi caret cục bộ vẫn gửi `RawKey`; Commit/PassThrough chèn tại caret, Backspace xoá code point trước caret; `syncFieldDisplay` giữ selection; harness case **Q** (đỏ-trước `thiếu onclick` → xanh `A..Q`), `web_app` 2 passed, `check` PASS `254.825 ms`, T1 **PASS** (wall `644.742 ms`); vẫn chưa `Surrounding`/vùng chọn; 0 đổi guest/kernel/ABI, không cần T2 mới theo `D2-371`; journal `kt903-web-cursor-20261222.md` |
 | KT-904 | **P2** Web TextField vùng chọn (Shift+Arrow/Shift+End/kéo chuột, Commit thay vùng chọn, Backspace xoá vùng chọn); harness Node case R | KT-903 | 1.5 h | DONE | **DONE 2026-12-22 JST**: `fieldFocus.anchor` + `fieldSelectionAt`/`setInputSelection`; Arrow/Home/End có Shift mở rộng vùng chọn, không Shift thu gọn; Commit/PassThrough thay vùng chọn; Backspace xoá vùng chọn; `Replace` bỏ anchor; harness case **R** (đỏ-trước `đầu vùng chọn phải giữ tại 2` → xanh `A..R`), `web_app` 2 passed, `check` PASS `267.906 ms`, T1 **PASS** (wall `633.019 ms`), T2 pass2 **118/118** @`f31a3a561` (pass1 flake spawn TAP 26/27, chạy riêng 93/93; lần đầu pre-flight đĩa <5GiB); vẫn chưa `Surrounding`/chuyển focus; 0 đổi guest/kernel/ABI; journal `kt904-web-selection-20261222.md` |
+| KT-905 | **P2** Web TextField Tab/Shift+Tab chuyển focus giữa các ô TextField; harness Node case S | KT-904 | 1 h | DONE | **DONE 2026-12-22 JST**: `focusAdjacentTextField` vòng theo `orderedNodes`; Tab/Shift+Tab có ô đích ⇒ `preventDefault`, `Blur`+`Focus`, không `RawKey`; một ô giữ đường cũ; harness case **S** (đỏ-trước `Tab phải focus ô TextField kế` → xanh `A..S`), `web_app` 2 passed, `check` PASS `268.649 ms`, T1 **PASS** (wall `655.624 ms`); chưa chuyển focus cửa sổ/panel; 0 đổi guest/kernel/ABI; journal `kt905-web-focus-20261222.md` |
 
 ## Chặng U5 — Mạng OS tự chủ (`D2-379`: `KT-841b`, `KT-844a`, `KT-844b`, `KT-845`, `KT-846a`, `KT-846b`)
 

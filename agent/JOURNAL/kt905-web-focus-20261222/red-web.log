@@ -1,0 +1,45 @@
+webapp-case-A ok
+webapp-case-B ok
+webapp-case-C ok
+webapp-case-D ok
+webapp-case-E ok
+webapp-case-F ok
+webapp-case-G ok
+webapp-case-H ok
+webapp-case-I ok
+webapp-case-J ok
+webapp-case-K ok
+webapp-case-L ok
+webapp-case-M ok
+webapp-case-N ok
+webapp-case-O ok
+webapp-case-P ok
+webapp-case-Q ok
+webapp-case-R ok
+webapp-case-S FAIL: AssertionError [ERR_ASSERTION]: Tab phải focus ô TextField kế
++ actual - expected
+... Skipped lines
+
+  FakeElement {
+    _html: '',
++   _id: 'ui-field-3',
+-   _id: 'ui-field-4',
+    _onId: [Function (anonymous)],
+    _text: '',
+    attributes: {
++     'aria-label': 'a',
+-     'aria-label': 'b',
+      'data-ime': 'guest',
+      autocomplete: 'off',
+      inputmode: 'none',
+      readonly: '',
+      spellcheck: 'false'
+...
+    type: 'text',
++   value: 'a'
+-   value: 'b'
+  }
+
+    at caseS (/Users/mps/dvchd/wt-kt905-web-focus/tools/vifast-uigw/tests/web_app_harness.js:1773:10)
+    at /Users/mps/dvchd/wt-kt905-web-focus/tools/vifast-uigw/tests/web_app_harness.js:1826:13
+webapp-failed count=1

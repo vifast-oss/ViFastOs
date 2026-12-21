@@ -1,0 +1,14 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt905-web-focus/lib/vifast-ui-proto)
+   Compiling vifast-virtio v0.1.0 (/Users/mps/dvchd/wt-kt905-web-focus/lib/vifast-virtio)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt905-web-focus/lib/vifast-gateway-core)
+   Compiling vifast-gateway-hosted v0.1.0 (/Users/mps/dvchd/wt-kt905-web-focus/lib/vifast-gateway-hosted)
+   Compiling vifast-uigw v0.1.0 (/Users/mps/dvchd/wt-kt905-web-focus/tools/vifast-uigw)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.81s
+     Running tests/web_app.rs (target/debug/build/vifast-uigw/8fec11c65b44d364/out/web_app-8fec11c65b44d364)
+
+running 2 tests
+test web_index_co_a11y_toi_thieu ... ok
+test web_app_harness_node ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+

@@ -140,7 +140,7 @@ TLS dev preview: [`edge-tls-dev.md`](edge-tls-dev.md).
 - Không TLS trong guest; TLS chỉ ở edge dev preview (self-signed, host root thấy traffic/token).
 - Token ephemeral; host root/operator đọc được đĩa/bộ nhớ/deserialize; không chống rollback nếu mất
   anchor/head; anchor store chưa khóa đa tiến trình; verifier SHA-256 chain (không HMAC), TOFU.
-- Web: chưa gửi `Surrounding`; chèn/xoá tại con trỏ (KT-903) và vùng chọn (KT-904) đã hỗ trợ; draft lạc quan chỉ bị bỏ khi `Rejected` đúng
+- Web: chưa gửi `Surrounding`; chèn/xoá tại con trỏ (KT-903), vùng chọn (KT-904) và Tab/Shift+Tab giữa các ô TextField (KT-905) đã hỗ trợ; draft lạc quan chỉ bị bỏ khi `Rejected` đúng
   `action_id` SetValue của ô (KT-901); không có `TextField` native cho Password/URL/Number (chỉ service+host test);
   chưa có QEMU WS driver bấm phím TextField; app field chưa test QEMU.
 - Serial log của launcher (`$LOGDIR/serial.desktop.log`) chứa token Local plaintext một lần + head

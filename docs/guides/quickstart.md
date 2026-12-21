@@ -146,7 +146,7 @@ Nguồn: [`kt865b-ws-auth-20261220.md`](../../agent/JOURNAL/kt865b-ws-auth-20261
   **Chrome ngoài cây** (ví dụ ô token) vẫn compose bằng trình duyệt bình thường.
 - Gating `FieldKind`: Terminal/Editor/Text compose; Password/URL/Number/None không compose. v0.1
   **chưa có ô native** cho Password/URL/Number (chỉ chứng minh ở service + host test). Web chưa gửi
-  `Surrounding` (chèn/xoá tại con trỏ/vùng chọn Web đã hỗ trợ — KT-903/904); app field chưa test QEMU vì ảnh
+  `Surrounding` (chèn/xoá tại con trỏ/vùng chọn Web đã hỗ trợ — KT-903/904; Tab focus giữa các ô — KT-905); app field chưa test QEMU vì ảnh
   `app-rig-kt872` dùng stub IME ZST. Chi tiết: [`limits.md`](limits.md).
 - Bằng chứng IME: `kt880-ime.sh` **21/21** (nhánh KT-880; đo lại trên merge cycle5 theo commit
   `028cc157e`), `kt880b-textfield.sh` **14/14** (nhánh KT-880b; ngoài T2); host `text_field`

@@ -73,7 +73,8 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
   `text_field.rs` 5/5, `ime.rs` 11/11, `web_app.rs` 2/2, Node harness case O.
 - **Nợ IME công khai**: app TextField chưa test QEMU (ảnh `app-rig-kt872` dùng stub IME ZST); Web
   chưa gửi `Surrounding`; chèn/xoá tại con trỏ Web đã hỗ trợ (click, Arrow/Home/End, Backspace —
-  KT-903) và vùng chọn (Shift+Arrow/kéo chuột, Shift+End — KT-904); Replace trên Web vẫn fallback theo
+  KT-903), vùng chọn (Shift+Arrow/kéo chuột, Shift+End — KT-904) và Tab/Shift+Tab giữa các ô
+  TextField (KT-905); Replace trên Web vẫn fallback theo
   giá trị node); Password/URL/Number **chưa có ô native** (chỉ service + host test, không thêm UI
   giả); nhánh `Replace` chỉ test bằng engine giả; chưa lưu log đỏ-trước host KT-880; QEMU WS driver
   bấm phím TextField chưa có (boundary chứng minh bằng Node case O + host test); `desktop-sync`
@@ -90,7 +91,7 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
 | App bridge | 3 cap slot 49/50/51; `Frame` 4 KiB (`[0,3072)` req/resp, `[3072,4096)` event); subtree 16 node/4096 B/30 patch mỗi 12 s/pending 8/dedupe 16; 1 app sống; heartbeat timeout 50 tick; `STACK_PAGES=6` (24 KiB); app heap 96 KiB; compat `app-rig-kt872` root app=10 | `kt870`/`kt872` journals; `user/programs/termsrv_qemu/app_bridge.rs`; `028cc157e` |
 | WS | Tối đa **3** WS client (thứ 4 ⇒ 503); 1 listener trong guest (cổng 8080, hostfwd loopback); `MAX_SESSIONS=4`; `WS_HANDSHAKE_MAX=1024`; **`WS_TX_CAP = 1024` B mỗi slot** (`768 → 1024`, cycle5 `028cc157e`; `WS_RX_CAP = 14 + 512`); `WS_MAX_CLIENTS` | `user/uigw/src/ws_guest.rs`; `kt865b` journal; `guest-ws-direct.sh` |
 | Mạng | netsrv tối đa **2** listener, accept queue **2**, chưa có TX-data RTO/linger close (nợ KT-868) | `agent/STATE.md` nợ; `kt868` |
-| Web | `#token` chỉ bộ nhớ tab; không localStorage/cookie/URL; Tab/mũi tên trong ô Web chỉ gửi raw key + PassThrough, chưa chuyển focus cửa sổ/ô; chưa có Surrounding; chèn/xoá tại con trỏ và vùng chọn (Shift+Arrow/kéo chuột, Shift+End) đã hỗ trợ (KT-903/904); `Rejected` chỉ bỏ draft lạc quan của TextField khi đúng `action_id` SetValue (KT-901) | `kt880b` journal §4; `kt901` journal; `kt903` journal; `kt904` journal |
+| Web | `#token` chỉ bộ nhớ tab; không localStorage/cookie/URL; Tab/Shift+Tab chuyển focus giữa các ô TextField đã hỗ trợ nhưng chưa chuyển focus cửa sổ/panel; mũi tên điều khiển con trỏ/vùng chọn; chưa có Surrounding; chèn/xoá tại con trỏ và vùng chọn (Shift+Arrow/kéo chuột, Shift+End) đã hỗ trợ (KT-903/904), Tab focus (KT-905); `Rejected` chỉ bỏ draft lạc quan của TextField khi đúng `action_id` SetValue (KT-901) | `kt880b` journal §4; `kt901` journal; `kt903` journal; `kt904` journal; `kt905` journal |
 | Audit | `/audit.log` chỉ tệp gốc `/`, ẩn/chặn ở fssrv; hash-chain SHA-256; head qua serial (launcher ghi `$LOGDIR/serial.desktop.log`); `audit-verify` TOFU; chưa lock anchor đa tiến trình; không phát hiện cắt đuôi nếu thiếu anchor/head ngoài | `kt866b` journal; `docs/guides/security-model.md`; `tools/uigw-desktop.sh` |
 | Harness/QEMU | Chưa có harness QEMU `kt873-*` (E2E Files/Editor/Notes/Processes trên SDK mới); `editor.sh` **15/15**, `desktop.sh` **21/21** (T2 pass3, ảnh `product-desktop,app-rig`, LTO); `kt880b-textfield.sh` **14/14**; `kt872-sample-app.sh` **35/35** + `--fault` **31/31**; workflow demo đầy đủ 5/6 chặng một lượt (`roles` T-INFRA boot-hang, chẩn đoán riêng 6/6); T2 **118/118** (không thêm bước), nightly --core 3/3, soak 7/7, check PASS — log trong `agent/JOURNAL/kt880b-873-merge-20261221/` |
 
@@ -176,8 +177,8 @@ Log [`kt900-confirm-modal-render-20261222/`](../../agent/JOURNAL/kt900-confirm-m
    [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. `desktop-sync` từng flake serial mất
    phím khi chạy riêng; workflow demo `roles` boot-hang T-INFRA rồi chẩn đoán riêng 6/6.
 4. App TextField chưa test QEMU (stub IME); Web chưa gửi `Surrounding` (đã chèn/xoá tại con trỏ
-   bằng click/Arrow/Home/End/Backspace — KT-903; vùng chọn — KT-904); thao tác chuyển focus trong Web
-   ô TextField chưa hỗ trợ.
+   bằng click/Arrow/Home/End/Backspace — KT-903; vùng chọn — KT-904); Tab/Shift+Tab giữa các ô
+   TextField đã hỗ trợ (KT-905); chuyển focus cửa sổ/panel vẫn chưa.
 5. Password/URL/Number chưa có ô native; không lưu log đỏ-trước host KT-880; chưa lưu red-before
    ảnh base cũ KT-872.
 6. Kernel 2 MiB headroom ảnh app-rig (~17,4 KB còn lại) ⇒ LTO fat bắt buộc cho tới khi có biện pháp
