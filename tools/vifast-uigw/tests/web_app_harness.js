@@ -6,7 +6,8 @@
 // G/H (System/Processes/Ứng dụng vẽ generic), I/J (KT-822: File Manager guest — Mở thư mục/tệp,
 // Lên (..), tạo thư mục/tệp, đổi tên, lưu qua node ngữ nghĩa; Rejected::App hiện lỗi) và
 // L (KT-860: cửa sổ/ứng dụng mới tự hiện; mọi Role + action generic điều khiển được),
-// N (KT-883: cây fixture dùng chung Web/Native `test/fixtures/kt883-tree.tsv`).
+// N (KT-883: cây fixture dùng chung Web/Native `test/fixtures/kt883-tree.tsv`),
+// O (KT-880b: TextField IME guest), P (KT-901: Rejected chỉ bỏ draft đúng action_id).
 'use strict';
 
 const fs = require('fs');
@@ -1484,6 +1485,68 @@ function caseO() {
   assert.ok(!frames.some((f) => f.action.kind === 'SetValue'));
 }
 
+// **KT-901** — `Rejected` không được xoá draft lạc quan của TextField nếu action_id không khớp
+// SetValue đang chờ của ô đó; chỉ Rejected đúng action_id mới bỏ draft + hiển thị lại node.
+function caseP() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, {
+    kind: 'Snapshot',
+    seq: 20,
+    root: 1,
+    nodes: [
+      node(1, null, 'Root', null, null, [], [2], 0),
+      node(2, 1, 'Window', 'Text', null, [], [3], 0),
+      node(3, 2, 'TextField', 'note', { kind: 'Text', value: 'ViFastOs' }, ['set_value'], [], 0),
+    ],
+  });
+  const input = h.el('ui-field-3');
+  assert.ok(input, 'TextField node phải render input id=ui-field-3');
+  input.focus();
+  let before = ws.sent.length;
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Focus', session: 9, node: 3, field_kind: 3 },
+  });
+  assert.ok(ws.sent.length >= before, 'Focus qua Action::Focus');
+
+  before = ws.sent.length;
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Commit', session: 9, node: 3, text: 'tiếng' },
+  });
+  let frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1, 'Commit ⇒ đúng 1 SetValue');
+  assert.strictEqual(frames[0].action.kind, 'SetValue');
+  const aid = frames[0].action_id;
+  assert.strictEqual(h.el('ui-field-3').value, 'ViFastOstiếng', 'draft lạc quan phải hiển thị');
+
+  // Rejected của action khác (vd. Invoke delete/run) không được làm mất draft của ô đang focus.
+  deliverEvent(h, ws, {
+    kind: 'Rejected',
+    action_id: aid + 1000,
+    reason: { kind: 'NoWriteLease' },
+  });
+  assert.strictEqual(
+    h.el('ui-field-3').value,
+    'ViFastOstiếng',
+    'Rejected khác action_id không được xoá draft TextField',
+  );
+
+  // Rejected đúng action_id SetValue đang chờ ⇒ bỏ draft, hiển thị lại giá trị node.
+  deliverEvent(h, ws, {
+    kind: 'Rejected',
+    action_id: aid,
+    reason: { kind: 'VersionMismatch', current: 0 },
+  });
+  assert.strictEqual(
+    h.el('ui-field-3').value,
+    'ViFastOs',
+    'Rejected đúng action_id phải bỏ draft và hiển thị lại node',
+  );
+}
+
 function emitRawKey(input, code) {
   let pd = 0;
   input.onkeydown({ code, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, preventDefault: () => { pd++; } });
@@ -1507,6 +1570,7 @@ const cases = [
   ['M', caseM],
   ['N', caseN],
   ['O', caseO],
+  ['P', caseP],
 ];
 
 (async () => {
@@ -1524,5 +1588,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J K L M N O');
+  console.log('webapp-ok A B C D E F G H I J K L M N O P');
 })();
