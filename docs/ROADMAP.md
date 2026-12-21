@@ -111,10 +111,12 @@ DONE, 1 BLOCKED** `KT-732` ngoài v0.1); nhu cầu kernel: [`../agent/DEMAND.md`
   sha `259db6bc…`, M4 ≤148); ảnh `app-rig-kt872` compat **119/160** (385.544 B, sha `3025c661…`);
   bundle phát hành 8 tệp checksum 8/8 OK (ảnh 1.615.024 B sha `cfec66e0…`); log gốc
   [`../agent/JOURNAL/kt880b-873-merge-20261221/`](../agent/JOURNAL/kt880b-873-merge-20261221/).
-- **Nợ công khai**: flake `spawn caps` (tiền lệ KT-862/KT-892) chưa điều tra xong; `DEBT-1` tên
-  state; freelist KT-862; ảnh gộp IME + app chưa vừa heap termsrv 64 KiB; chưa có harness QEMU
-  `kt873-*`; Password/URL/Number chưa có ô native; Web chưa `Surrounding`; workflow demo `roles`
-  T-INFRA boot-hang rồi chẩn đoán riêng 6/6; serial log chứa token Local plaintext cần bảo vệ.
+- **Hậu v0.1.0**: `KT-893` (flake `spawn caps`), `KT-894` (flake `product-smp` TLB `timeouts=1`;
+  `IrqGuard` giữ `SIE=0` suốt drain IPI) và `KT-895` (Processes dùng tên state, trả `DEBT-1`)
+  DONE; nợ còn: `DEBT-14` `procsrv wait` mã cũ khi pid tái dùng, freelist KT-862, ảnh gộp
+  IME + app chưa vừa heap termsrv 64 KiB, chưa có harness QEMU `kt873-*`, Password/URL/Number
+  chưa có ô native, Web chưa `Surrounding`, workflow demo `roles` T-INFRA boot-hang rồi chẩn
+  đoán riêng 6/6, serial log chứa token Local plaintext cần bảo vệ.
   **Không** phải bản production; không mở game/canvas, hardware K5′, multiuser/installer/OTA,
   audio/USB, hay ViScript runtime trong guest.
 

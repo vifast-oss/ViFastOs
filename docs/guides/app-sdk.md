@@ -3,7 +3,7 @@
 **Phạm vi:** SDK Rust Elm-style (`lib/vifast-ui-elm`), gateway subtree (`KT-870`), app ngoài mẫu
 (`KT-872`), app in-tree `Files/Processes/Editor/Notes` trên SDK (`KT-873`). Số đo lấy từ journal/log
 trong repo. Mã tham chiếu: `main` sau merge `KT-880b` + `KT-873` và sửa cycle5 `028cc157e`/
-`83a08e1f9` (`WS_TX_CAP=1024`, compat `app-rig-kt872`, Processes nhãn mã state, IME Editor hoãn
+`83a08e1f9` (`WS_TX_CAP=1024`, compat `app-rig-kt872`, Processes nhãn tên state sau `KT-895`, IME Editor hoãn
 metadata). Số cổng cuối: T2 **118/118**, nightly --core **3/3**, soak **7/7**, `check` PASS, ELF
 merge **124/160**, ảnh `app-rig-kt872` merge **119/160**; nguồn/log trong
 [`../releases/v0.1.0.md`](../releases/v0.1.0.md) §8. Nền:
@@ -114,9 +114,8 @@ journal [`kt873-sdk-files-editor-20261220.md`](../../agent/JOURNAL/kt873-sdk-fil
   Label đồng bộ **sau** marker `ime:` (`sync_editor_meta_now`) ⇒ marker preedit/commit giữ
   `dseq=0`/`daudit=0`.
 - **Processes**: `refresh_processes` chuyển sang Elm (`Msg::Processes`); nhãn thực tế
-  `pid=<pid> state=<mã 0..=10>` (`format_proc_label`; cycle5 `028cc157e` giữ mã số để khớp harness
-  KT-872/KT-884). `format_proc_label_named`/`proc_state_name` (tên đầy đủ, DEBT-1) chỉ ở host-test,
-  **chưa** link vào ELF (ngân sách trang). Bảng tên state 0..10: xem
+  `pid=<pid> state=<tên>` (`format_proc_label`; `KT-895` trả `DEBT-1`), cùng bảng tên với shell
+  `ps`; `format_proc_label_named` là bí danh tương thích. Bảng tên state 0..10: xem
   [`kt884-processes-that-20261219.md`](../../agent/JOURNAL/kt884-processes-that-20261219.md) §3.
 - **Notes**: nằm trong cây `Text`/`TextField "note"` trên SDK (KT-873); giá trị commit qua gateway.
 

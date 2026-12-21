@@ -1,0 +1,43 @@
+# kt872-sample-app.sh logdir=/tmp/kt895-kt872-normal mode=relaunch features=product-desktop,app-rig-kt872
+# kt872-sample-app.sh: build riscv64gc-unknown-none-elf release features=product-desktop,app-rig-kt872 (TD=/tmp/kt895-kt872-target)
+# kt872-sample-app.sh: termsrv_desktop.elf size=385544 sha256=03ee6bd5cc0f78598d8bc1ed4a17362ba5a1ea896d124de31ca35e8e0b032072 pt_load=111 used=119/160 features=product-desktop,app-rig-kt872
+# kt872-sample-app.sh: image=/tmp/kt895-kt872-target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 sha256_16=620d568aa331f8cb
+# kt872-sample-app.sh: QEMU pid=20605 hostfwd=127.0.0.1:53625→guest:8080
+TAP version 13
+ok 1 - boot ảnh product-desktop,app-rig-kt872 lên shell>
+ok 2 - kernel in rig app CNode riêng slot 11 (caps_ok=1, check=1)
+ok 3 - copy 3 cap bridge sang cnode termsrv ô 49/50/51
+ok 4 - app mẫu in '# app872: up'
+ok 5 - app cô lập 19 ô cấm: present=0
+ok 6 - app không in leak
+ok 7 - app dùng được 4 cap được phép (req/evt/frame/vspace)
+ok 8 - transport map Frame 4 KiB bridge ok=1
+ok 9 - gateway Register (manifest strict, kênh 5, instance 3, root 30, windows=5)
+ok 10 - gateway Patch msg=1 ops=4 versions=5 windows=5 (app SDK render→patch)
+ok 11 - pid app=250 đọc từ dòng rig kernel
+ok 12 - heartbeat app→gateway nhận Ok (msg=2)
+ok 13 - app in latency register/patch (lat_ns)
+ok 14 - app in latency patch (lat_ns)
+# kt872-sample-app.sh: token Agent(2) mint qua Local (độ dài 68 B; không in token)
+ok 15 - gateway gỡ app (teardown ch=5 live=0), kernel/gateway không PANIC
+ok 16 - driver check 1: WS guest-direct Hello Agent(2) + Attach Ack; seq=32 windows=5
+ok 17 - driver check 2: app Window id=10 label=Sample children=4 [Count: 0, Go, Sleep, Note] TextField=ViFastOs; seq=32
+ok 18 - driver check 3: Processes (KT-884) hiển thị pid=250 state=Ready (pid app thật từ PS_REPLY)
+ok 19 - driver check 4: Invoke go ⇒ Ack + Upsert Label "Count: 1" + TextField "ViFastOs 1" (app update(Msg::Inc) → Patch); seq=35
+ok 20 - driver check 5: sleep ⇒ ngừng heartbeat ⇒ gateway timeout 50 tick: Rejected/App app_timeout + gỡ subtree (old root=10); seq=41
+ok 21 - driver check 6: relaunch (Register lại kênh mới) Window id=30≠10 Count: 0 + TextField ViFastOs + pid=250 state=Ready; seq=50
+ok 22 - Native: PPM P6 trước/sau teardown khác 104412 byte (cửa sổ app vẽ thật bởi renderer generic)
+ok 23 - Native cùng cây: register windows=5 / teardown windows=4
+ok 24 - Invoke go được app xử lý (invoke name=go)
+ok 25 - app ngủ (sleep start)
+ok 26 - app thấy kênh đóng sau timeout (channel-closed)
+ok 27 - app Register lại sau timeout: kênh 6 instance 2 windows=5
+ok 28 - relaunch: app in 'registered' lần 2 (n=2) + Patch lại
+ok 29 - relaunch: baseline patch lần 2 (ops=4 versions=5)
+ok 30 - không panic/fault U-mode ở app (relaunch)
+ok 31 - gateway không PANIC
+ok 32 - shell còn sống sau app (relaunch): echo after
+ok 33 - audit-head đã phát (sink bền fail-closed)
+ok 34 - halt sạch: shell_exit=0
+ok 35 - audit sạch (CRC + hash-chain + summary app; records=12 seqs=1..12 chain_bad=0 crc_bad=0 torn=0)
+# kt872-sample-app.sh: checks=35 fails=0 mode=relaunch logdir=/tmp/kt895-kt872-normal

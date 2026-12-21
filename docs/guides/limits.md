@@ -13,7 +13,7 @@
 > [`../../agent/JOURNAL/kt880b-873-merge-20261221/`](../../agent/JOURNAL/kt880b-873-merge-20261221/).
 > Số nhánh/merge trích nguyên văn từ journal/log (ghi nguồn); **không** dùng số nhánh (123/130)
 > làm số merge. Mã tham chiếu: merge `KT-880b` + `KT-873` + sửa cycle5 `028cc157e`/`83a08e1f9`
-> (`WS_TX_CAP=1024`, compat `app-rig-kt872`, `Proc label` mã state, IME Editor hoãn metadata) và
+> (`WS_TX_CAP=1024`, compat `app-rig-kt872`, `Proc label` tên state sau `KT-895`, IME Editor hoãn metadata) và
 > `KT-874` (docs/workflow demo) + `KT-875` (release tooling).
 
 ## 1. Trần ảnh & kernel
@@ -85,7 +85,7 @@ journal [`kt880-ime-terminal-editor-20261220.md`](../../agent/JOURNAL/kt880-ime-
 | Editor | `EDITOR_MAX = 4096` B `[TK]` (KT-873, nâng từ 512); buffer cấp trễ, tái dùng; `CLIP_MAX` 256 B (KT-842); **chưa có ca QEMU đo đúng biên 4096 B** — chỉ chu kỳ heap `36104/65536`; tệp lớn hơn bị chặn êm | `user/uigw/src/editor.rs`; `kt873` journal; `kt842` journal |
 | Tên tệp/thư mục Files | `NAME_MAX = 23` B `[TK]`; đường dẫn tương đối lồng nhau ≥2 đoạn (chặn `.`/`..`/`audit.log`); `ListItem` là con trực tiếp của `Window "Files"` (cycle5 `b9b7d5d9b`), `Window` mang `create`/`mkdir`/`up` | `user/uigw/src/elm_desktop.rs`; `kt873` journal; `b9b7d5d9b` |
 | SDK Elm | `APP_MAX_NODES = 16`, `APP_MAX_OPS_PER_PATCH = 16`; `ELM_BLOCK_IDS = 1024` id dự trữ. Ảnh sản phẩm/app-rig: `tree.reserve_id_block(1024)` + `with_host_root_from(IdBlock::new(root, extra+1024), first_child=5)` ⇒ node SDK cấp từ id thấp trong block [5, 1028]; **node host/gateway cấp thêm sau boot bắt đầu ≥ 1029** (vd app root). Riêng compat `app-rig-kt872` dựng cây trực tiếp 9 node, root=10, không reserve block | `lib/vifast-ui-elm/src/diff.rs`; `user/uigw/src/{elm_desktop.rs,backend.rs}`; `028cc157e`; `kt873` journal |
-| Processes | `PS_PANEL_MAX = 8`; nhãn `pid=<pid> state=<mã 0..=10>` (`format_proc_label`); bảng tên `proc_state_name`/`format_proc_label_named` chỉ host-test, **chưa** link vào ELF (DEBT-1, giữ mã số để khớp harness KT-872/KT-884 — cycle5 `028cc157e`) | `user/uigw/src/proc_panel.rs`; `kt884` journal |
+| Processes | `PS_PANEL_MAX = 8`; nhãn `pid=<pid> state=<tên>` (`format_proc_label` dùng `proc_state_name`; `format_proc_label_named` là bí danh — `KT-895` trả `DEBT-1`, cùng bảng shell `ps`); ELF vẫn **124/160**; host **77**, `kt884` **15/15**, `kt872` **35/35 + 31/31**; `kt861` còn check12 tồn tại nền cũ | `user/uigw/src/proc_panel.rs`; `kt895` journal; `kt884` journal |
 | App bridge | 3 cap slot 49/50/51; `Frame` 4 KiB (`[0,3072)` req/resp, `[3072,4096)` event); subtree 16 node/4096 B/30 patch mỗi 12 s/pending 8/dedupe 16; 1 app sống; heartbeat timeout 50 tick; `STACK_PAGES=6` (24 KiB); app heap 96 KiB; compat `app-rig-kt872` root app=10 | `kt870`/`kt872` journals; `user/programs/termsrv_qemu/app_bridge.rs`; `028cc157e` |
 | WS | Tối đa **3** WS client (thứ 4 ⇒ 503); 1 listener trong guest (cổng 8080, hostfwd loopback); `MAX_SESSIONS=4`; `WS_HANDSHAKE_MAX=1024`; **`WS_TX_CAP = 1024` B mỗi slot** (`768 → 1024`, cycle5 `028cc157e`; `WS_RX_CAP = 14 + 512`); `WS_MAX_CLIENTS` | `user/uigw/src/ws_guest.rs`; `kt865b` journal; `guest-ws-direct.sh` |
 | Mạng | netsrv tối đa **2** listener, accept queue **2**, chưa có TX-data RTO/linger close (nợ KT-868) | `agent/STATE.md` nợ; `kt868` |
@@ -115,6 +115,15 @@ nightly --soak **7/7** `@44e5f76c6` (164/372/501/503/9/6/10 s), check PASS — l
 [`kt894-tlb-drain-20261221/`](../../agent/JOURNAL/kt894-tlb-drain-20261221/) và
 [`kt894-tlb-drain-20261221.md`](../../agent/JOURNAL/kt894-tlb-drain-20261221.md).
 
+**Hậu v0.1.0 — `KT-895` DONE (2026-12-21):** trả `DEBT-1`: nhãn Processes chuyển từ mã
+`0..=10` sang tên đọc được (`format_proc_label` → `proc_state_name`; `format_proc_label_named`
+thành bí danh), test host và regex `kt861`/`kt872`/`kt884` cập nhật theo tên; đỏ-trước host
+`40 passed; 3 failed` → xanh **43 lib + 34 integration**; `kt884` **15/15**, `kt872`
+**35/35 + 31/31**; ELF không tăng trang (**124/160**, 406.024 B); 0 đổi ABI/`spec`/kernel.
+`kt861` còn check12 `static-host-off-ws-alive` đỏ — tái hiện y hệt trên base main `157dc9112`
+(không chứa KT-895), không thuộc phạm vi task; log
+[`kt895-process-states-20261221/`](../../agent/JOURNAL/kt895-process-states-20261221/).
+
 1. Ảnh gộp IME + app chưa vừa heap termsrv 64 KiB (stub IME ZST/self-test ở `app-rig-kt872*`;
    ảnh thường/app-rig giữ IME thật + cây Elm).
 2. `freelist` KT-862 phiên 2 (app dùng bump 96 KiB); `rt_freelist` chưa điều tra xong.
@@ -130,20 +139,18 @@ nightly --soak **7/7** `@44e5f76c6` (164/372/501/503/9/6/10 s), check PASS — l
 6. Kernel 2 MiB headroom ảnh app-rig (~17,4 KB còn lại) ⇒ LTO fat bắt buộc cho tới khi có biện pháp
    khác; ELF merge cuối **124/160** (406.024 B, sha `259db6bc…`), ảnh `app-rig-kt872` merge cuối
    **119/160** (385.544 B, sha `3025c661…`) — không dùng 123/130/118 làm số merge.
-7. Processes giữ nhãn `state=<mã>`; DEBT-1 tên state đầy đủ mới ở host-test, chưa vào ELF (ngân sách
-   trang + tương thích harness KT-872/KT-884).
-8. TLS chỉ dev preview ngoài guest; không TLS sản phẩm; anchor TOFU/không lock; SHA-256 chain không
+7. TLS chỉ dev preview ngoài guest; không TLS sản phẩm; anchor TOFU/không lock; SHA-256 chain không
    HMAC.
-9. Không có harness/check mới thêm vào T2 (`test/boot/expected.txt` giữ 118); `desktop-sync` từng
+8. Không có harness/check mới thêm vào T2 (`test/boot/expected.txt` giữ 118); `desktop-sync` từng
    flake serial mất phím khi chạy riêng, T2 pass3 **16/16** (log lưu); workflow demo `roles`
    boot-hang T-INFRA rồi chẩn đoán riêng **6/6**.
-10. Serial log của launcher (`$LOGDIR/serial.desktop.log`) chứa token Local plaintext một lần + head
+9. Serial log của launcher (`$LOGDIR/serial.desktop.log`) chứa token Local plaintext một lần + head
     marker; người dùng đọc thủ công, launcher không relay/parse; phải bảo vệ/xoá tệp log, không
     commit; `--display none` không có ghế Local để mint token.
-11. `procsrv wait <pid>` trả mã exit **cũ** nếu pid được cấp lại trước khi entry cũ bị xoá (harness
+10. `procsrv wait <pid>` trả mã exit **cũ** nếu pid được cấp lại trước khi entry cũ bị xoá (harness
     `spawn.sh` đã đồng bộ `spawn #8` chờ `proc: recv exit` mới rồi mới `wait`; sản phẩm chưa xoá
     entry cũ lúc spawn). Xem `agent/JOURNAL/kt893-spawn-caps-20261221.md` §5.
-12. Drain IPI/timer của `aarch64`/`x86_64` chưa được soi/đo sau `KT-894` (guard `SIE=0` chỉ áp cho
+11. Drain IPI/timer của `aarch64`/`x86_64` chưa được soi/đo sau `KT-894` (guard `SIE=0` chỉ áp cho
     đường `vifast-plat-riscv64::ipi::drain_hart_current`); flake TLB riscv64 đã đóng ở `KT-894`
     (đoạn trên). Nếu timeout TLB tái diễn trên nền khác cần mở task riêng.
 

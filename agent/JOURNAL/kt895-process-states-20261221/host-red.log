@@ -1,0 +1,91 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt895-states/lib/vifast-ui-proto)
+   Compiling arrayvec v0.7.8 (/Users/mps/dvchd/wt-kt895-states/vendor/arrayvec)
+   Compiling vi-syllable v0.1.3 (/Users/mps/dvchd/wt-kt895-states/lib/vifastkey/vi-syllable)
+   Compiling vifast-idl v0.1.0 (/Users/mps/dvchd/wt-kt895-states/lib/vifast-idl)
+   Compiling vifast-net v0.1.0 (/Users/mps/dvchd/wt-kt895-states/lib/vifast-net)
+   Compiling vifast-termsrv v0.1.0 (/Users/mps/dvchd/wt-kt895-states/user/termsrv)
+   Compiling vfk-core v0.1.3 (/Users/mps/dvchd/wt-kt895-states/lib/vifastkey/vfk-core)
+   Compiling vifast-ui-elm v0.1.0 (/Users/mps/dvchd/wt-kt895-states/lib/vifast-ui-elm)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt895-states/lib/vifast-gateway-core)
+   Compiling vifast-uigw-guest v0.1.0 (/Users/mps/dvchd/wt-kt895-states/user/uigw)
+    Finished `test` profile [optimized] target(s) in 8.01s
+     Running unittests src/lib.rs (user/target/debug/build/vifast-uigw-guest/91dbe84d9fa2e636/out/vifast_uigw_guest-91dbe84d9fa2e636)
+
+running 43 tests
+test audit_fs::tests::sync_error_keeps_seq_and_retry_overwrites_same_record ... ok
+test audit_fs::tests::empty_file_starts_seq_one_and_appends_durably ... ok
+test audit_fs::tests::write_error_counts_fail_and_keeps_seq ... ok
+test files_fs::tests::kt843_generation_doi_khi_ghi_de_cung_size ... ok
+test files_fs::tests::kt842_write_read_roundtrip_and_bounds ... ok
+test audit_fs::tests::torn_tail_is_reported_and_append_stays_at_eof ... ok
+test files_fs::tests::kt842_audit_log_blocked_on_every_path ... ok
+test audit_fs::tests::read_error_during_recover_yields_empty_recovery_not_panic ... ok
+test audit_fs::tests::reopen_recovers_next_seq_and_appends_without_gap ... ok
+test audit_fs::tests::tamper_middle_record_returns_tamper_on_open ... ok
+test files_fs::tests::kt843_list_root_into_tai_dung_bo_dem ... ok
+test audit_fs::tests::recovery_handles_files_larger_than_io_chunk ... ok
+test files_fs::tests::list_root_hides_system_and_oversized_entries ... ok
+test files_fs::tests::preview_reads_real_content ... ok
+test files_fs::tests::preview_truncates_large_file ... ok
+test files_fs::tests::remove_unlinks_real_file_and_protects_audit_log ... ok
+test tests::audit::aud09_scan_tinh_khong_con_ghi_truc_tiep_ngoai_cong ... ok
+test tests::audit::aud07_audit_read_only_chan_local_save_truoc_backend ... ok
+test tests::desktop::kt841b_pending_resize_xep_hang_nhieu_frame ... ok
+test tests::audit::aud08_sink_loi_runtime_khong_ack_va_chuyen_read_only ... ok
+test tests::audit::aud02_local_save_duoc_audit_va_khong_lo_noi_dung ... ok
+test tests::desktop::kt842_agent_save_requires_confirm_then_writes ... ok
+test tests::audit::aud26_agent_save_confirm_summary_khong_lo_noi_dung_va_key_khong_lo_secret ... ok
+test tests::audit::aud22_guest_confirm_het_ttl_khong_thuc_thi ... ok
+test tests::desktop::kt883_text_field_set_value_updates_node_with_bound ... ok
+test tests::backend::real_files_backend_lists_opens_and_deletes ... ok
+test tests::desktop::terminal_sync_updates_seq_and_delivers_delta ... ok
+test tests::desktop::kt883_product_tree_has_fourth_window_with_text_field_node ... ok
+test tests::editor::kt842_editor_copy_paste_and_browse_copy ... ok
+test tests::editor::kt842_editor_caps_at_512_without_splitting_utf8 ... ok
+test tests::desktop::kt841b_size_node_va_resize_qua_gateway ... ok
+test tests::editor::kt842_local_editor_open_edit_save_truncate_and_reject_bad_files ... ok
+test tests::editor::kt842_editor_ten_cycles_keep_capacity_and_pointer ... ok
+test tests::elm_desktop::kt873_files_refresh_keyed_stable_ids ... ok
+test tests::elm_desktop::kt873_editor_4k_open_save_audit_and_meta ... ok
+test tests::files_watch::kt843_editor_save_bao_missing_khi_tep_bi_xoa ... ok
+test tests::files_watch::kt843_poll_chi_refresh_khi_generation_doi ... ok
+test tests::proc_panel::kt884_ps_reply_giai_ma_pid_state_that ... FAILED
+test tests::proc_panel::kt884_refresh_processes_tao_node_that_va_cap_nhat ... FAILED
+test tests::elm_desktop::kt873_notes_processes_keyed_and_named_state ... FAILED
+test tests::elm_desktop::kt873_files_subfolder_create_rename_audit ... ok
+test tests::elm_desktop::kt873_file_prompt_create_and_rename ... ok
+test tests::long_lived::kt863_long_lived_terminal_sync_cycles_stay_bounded ... ok
+
+failures:
+
+---- tests::proc_panel::kt884_ps_reply_giai_ma_pid_state_that stdout ----
+
+thread 'tests::proc_panel::kt884_ps_reply_giai_ma_pid_state_that' (429504618) panicked at uigw/src/tests/proc_panel.rs:101:5:
+assertion `left == right` failed
+  left: "pid=49 state=4"
+ right: "pid=49 state=BlockedOnRecv"
+
+---- tests::proc_panel::kt884_refresh_processes_tao_node_that_va_cap_nhat stdout ----
+
+thread 'tests::proc_panel::kt884_refresh_processes_tao_node_that_va_cap_nhat' (429504619) panicked at uigw/src/tests/proc_panel.rs:148:5:
+assertion `left == right` failed
+  left: ["pid=49 state=4", "pid=51 state=5", "pid=53 state=0"]
+ right: ["pid=49 state=BlockedOnRecv", "pid=51 state=BlockedOnReply", "pid=53 state=Inactive"]
+
+---- tests::elm_desktop::kt873_notes_processes_keyed_and_named_state stdout ----
+
+thread 'tests::elm_desktop::kt873_notes_processes_keyed_and_named_state' (429504614) panicked at uigw/src/tests/elm_desktop.rs:536:5:
+assertion `left == right` failed
+  left: ["pid=49 state=4", "pid=51 state=5", "pid=53 state=0"]
+ right: ["pid=49 state=BlockedOnRecv", "pid=51 state=BlockedOnReply", "pid=53 state=Inactive"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::elm_desktop::kt873_notes_processes_keyed_and_named_state
+    tests::proc_panel::kt884_ps_reply_giai_ma_pid_state_that
+    tests::proc_panel::kt884_refresh_processes_tao_node_that_va_cap_nhat
+
+test result: FAILED. 40 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vifast-uigw-guest --lib`
