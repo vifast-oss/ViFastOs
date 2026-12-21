@@ -496,6 +496,18 @@ impl GuestDesktop {
         Some(item)
     }
 
+    /// **`KT-899`** — byte lệnh `Invoke run` Web/Agent đã qua gateway, chờ `termsrv` bơm vào
+    /// shell (`TermSrv::push_input`). Trả slice mượn; caller copy ra rồi gọi
+    /// [`Self::consume_terminal_run`] đúng số byte đã nhận.
+    pub fn pending_terminal_run(&self) -> &[u8] {
+        self.gw.backend().pending_run()
+    }
+
+    /// **`KT-899`** — bỏ `n` byte đầu lệnh `run` đã bơm vào shell khỏi hàng đợi gateway.
+    pub fn consume_terminal_run(&mut self, n: usize) {
+        self.gw.backend_mut().consume_run(n);
+    }
+
     /// **`KT-841b`** — `termsrv` đã gọi `TermSrv::resize`; nếu `status == 0` cập nhật nút
     /// `Label "size"` bằng fast path 1 client đích (tái dùng `String` capacity 16, 0 clone
     /// `Node`/0 `Delivery`) và phát `Upsert` cho remote. `status != 0` ⇒ không đổi cây.
