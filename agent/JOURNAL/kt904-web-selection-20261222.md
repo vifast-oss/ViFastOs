@@ -2,7 +2,7 @@
 # KT-904 — Web TextField: vùng chọn (Shift+Arrow/End, Commit thay vùng chọn, thu gọn)
 
 **Ngày:** 2026-12-22 (JST) · **Người ghi:** Lead · **Trạng thái:** **DONE** (merge
-`f31a3a561`; T1 PASS; **T2 pass2 118/118** @`f31a3a561`) · **Phạm vi:**
+`f31a3a561`; docs/evidence `b358d85b1`; T1 PASS; **T2 pass2 118/118** @`f31a3a561`) · **Phạm vi:**
 `tools/vifast-uigw/web/app.js`, `tools/vifast-uigw/tests/web_app_harness.js`,
 `tools/vifast-uigw/tests/web_app.rs`; **0 đổi** `spec/`/ABI/kernel/guest.
 
