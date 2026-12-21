@@ -54,6 +54,11 @@
 - `ELF` vẫn 124/160 (0 trang thêm); **`check`** trên cây staged branch: **PASS** (258.529 ms; log
   [`check-pass.log`](kt896-open-upsert-20261221/check-pass.log)); **`check`** trên main sau merge:
   **PASS** (194.058 ms; log [`check-pass-main.log`](kt896-open-upsert-20261221/check-pass-main.log)).
+- **T1 `gate --dev`** trên main sau merge: **PASS** — `gate-steps registered=119 ran=79 skipped=40
+  failed=0`, wall `640.889 ms`; **KHÔNG phải full gate** (T2); log
+  [`t1-gate-dev.log`](kt896-open-upsert-20261221/t1-gate-dev.log). Theo `D2-371`, thay đổi UI
+  Gateway thuần dùng T0/host + harness chuyên đề + T1; T2/nightly trên main giữ bằng chứng
+  gần nhất `@f8f2c9792` (kernel inputs không đổi).
 
 ## 5. Nợ / ghi chú
 
