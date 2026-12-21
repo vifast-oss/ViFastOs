@@ -20,7 +20,8 @@
 //      Upsert Terminal có `parity-ok`; sau đó A `Invoke run` (`KT-899`) `echo web-run-ok` ⇒
 //      Ack + Upsert Terminal cả 2 + shell chạy thật (cùng cây/seq).
 //   7  confirm-local-only: A `delete hello.txt` ⇒ NeedsConfirmation(ticket), marker
-//      `confirm=pending`; không `ConfirmRequest` tới Web, không Remove, hello.txt còn.
+//      `confirm=pending`; **modal native vẽ ngay** (`KT-900`: marker `desktop: confirm=open`
+//      không cần echo/`render_if_quiet`); không `ConfirmRequest` tới Web, không Remove, hello.txt còn.
 //   8  confirm-agent-forbidden: A gửi `Confirm` ⇒ Rejected Forbidden; phiếu còn, hello.txt còn.
 //   9  confirm-native-reject: Esc (native Local) ⇒ `confirm=rejected`; A nhận Rejected(Denied).
 //  10  confirm-native-approve: A `delete hello.txt` lần 2 (ticket mới) → Enter (native Local) ⇒
@@ -878,18 +879,8 @@ async function check7() {
   await waitTreeSame(a, b, 7000);
   const hello = fileNode(a, 'hello.txt');
   if (!hello) throw new Error('không thấy hello.txt');
-  // Chuẩn bị render thật: gõ echo (chưa có phiếu Confirm) rồi gửi delete trong cửa sổ im 3 s.
-  // `render_if_quiet` gọi `sync_confirm_from_gateway` ⇒ modal native hiện phiếu của Web.
-  const echoFrom = serialText().length;
-  const echoMark = a.events.length;
-  await mon.type('echo kt861-render-1');
-  await mon.sendkey('ret');
-  await waitSerial(/# shell: echo kt861-render-1\r?\n/, { from: echoFrom, timeoutMs: 10000, what: 'shell echo render-1' });
-  await waitPred(
-    a,
-    (ev) => ev.kind === 'Upsert' && ev.node.id === state.terminalId && textOf(ev.node).includes('kt861-render-1'),
-    { since: echoMark, timeoutMs: 10000, what: 'Upsert Terminal chứa kt861-render-1' }
-  );
+  // **`KT-900`** — không còn workaround echo: phiếu Web mở modal native phải vẽ ngay trong
+  // `after_ws_feed` (marker `desktop: confirm=open panel=Files index=…`, `KT-899`/`KT-900`).
   const from = serialText().length;
   const markA = a.events.length;
   const markB = b.events.length;
@@ -905,6 +896,11 @@ async function check7() {
     from,
     timeoutMs: 7000,
     what: `marker confirm=pending ticket=${ticket}`,
+  });
+  await waitSerial(/desktop: confirm=open panel=Files index=[0-9]+\r?\n/, {
+    from,
+    timeoutMs: 7000,
+    what: 'modal native vẽ ngay: desktop: confirm=open panel=Files',
   });
   if (a.events.some((e) => e.kind === 'ConfirmRequest') || b.events.some((e) => e.kind === 'ConfirmRequest')) {
     throw new Error('Web/Agent không được nhận ConfirmRequest');
@@ -926,7 +922,7 @@ async function check7() {
   state.helloId = hello.id;
   return (
     `Agent Invoke delete hello.txt (node=${hello.id}) ⇒ Rejected(NeedsConfirmation) ticket=${ticket}; ` +
-    `marker confirm=pending; không ConfirmRequest tới 2 Web client; không Remove; hello.txt còn`
+    `marker confirm=pending + native confirm=open ngay (không echo); không ConfirmRequest tới 2 Web client; không Remove; hello.txt còn`
   );
 }
 
