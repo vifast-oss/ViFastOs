@@ -45,10 +45,10 @@
 #     `DesktopBackend` xếp lệnh → `termsrv_qemu` `TermSrv::push_input`); check 6 chứng minh
 #     Web/Agent gõ lệnh vào shell thật (`echo web-run-ok`) và cả 2 Web client nhận Upsert.
 #     Shell chạy bằng phím native vẫn được kiểm trước đó; cây Terminal thật tới cả 2 client.
-#   * Confirm của Web (Agent) là **chỉ Local duyệt**. Native modal được sync khi có render
-#     (`render_if_quiet` sau output shell 3 s) — harness gõ `echo kt861-render-*` trước khi gửi
-#     delete để có render thật; không thêm byte guest. Ghi nợ: Web action không tự đánh dấu
-#     `render_dirty` nên modal native trễ tới lần render kế tiếp (cần sửa ở guest = KT-888).
+#   * Confirm của Web (Agent) là **chỉ Local duyệt**. **`KT-900`** đã đóng nợ modal trễ:
+#     `after_ws_feed` vẽ modal native ngay khi gateway mở phiếu (`render_now`, marker
+#     `desktop: confirm=open panel=Files index=…`); harness không còn gõ `echo kt861-render-*`
+#     để ép `render_if_quiet` và check7 chờ chính marker render đó.
 #   * Không chạy `spawn`/`kill` (product-desktop chạm `mappings=200/200` có sẵn — KT-884);
 #     nguồn Processes thật chứng minh bằng `PS_REPLY` + đối chiếu shell `ps` + refresh state.
 #   * Harness **ngoài T2** (0 thêm bước T2; không sửa `spec/`, không dependency, không nới hằng).

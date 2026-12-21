@@ -126,7 +126,22 @@ impl Desktop {
                 .push((cols, rows, status, size_cols(word), size_rows(word)));
         }
         self.sync_selection_from_gateway();
+        // **`KT-900`** — phiếu Confirm mới từ Web/Agent phải **vẽ modal native ngay** trong lượt
+        // WS feed, không chờ `render_if_quiet` (3 s) hay output shell. `sync_confirm_from_gateway`
+        // đặt `ui.confirm`; nếu nó vừa mở từ `None`, vẽ+flush ngay rồi log cùng tên sự kiện với
+        // modal local (`desktop: confirm=open …`) để harness/native thấy modal đã render.
+        let confirm_before = self.ui.confirm.is_some();
         self.sync_confirm_from_gateway();
+        if !confirm_before {
+            if let Some(c) = self.ui.confirm {
+                self.render_now();
+                term_line!(
+                    "desktop: confirm=open panel={} index={}",
+                    self.panel_label(c.panel),
+                    c.index
+                );
+            }
+        }
         self.flush_gateway_out();
     }
 
