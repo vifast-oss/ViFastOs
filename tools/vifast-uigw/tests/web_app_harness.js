@@ -9,7 +9,8 @@
 // N (KT-883: cây fixture dùng chung Web/Native `test/fixtures/kt883-tree.tsv`),
 // O (KT-880b: TextField IME guest), P (KT-901: Rejected chỉ bỏ draft đúng action_id),
 // Q (KT-903: TextField chèn/xoá tại con trỏ — click, Arrow/Home/End, Backspace),
-// R (KT-904: vùng chọn TextField — Shift+Arrow/Shift+End, Commit thay vùng chọn, thu gọn).
+// R (KT-904: vùng chọn TextField — Shift+Arrow/Shift+End, Commit thay vùng chọn, thu gọn),
+// S (KT-905: Tab/Shift+Tab chuyển focus giữa hai ô TextField, không gửi RawKey Tab).
 'use strict';
 
 const fs = require('fs');
@@ -1736,6 +1737,66 @@ function emitRawKey(input, code) {
   return pd;
 }
 
+// **KT-905** — Tab/Shift+Tab giữa hai ô TextField: chuyển focus thật (blur ô cũ + focus ô mới),
+// gửi Focus của ô đích và KHÔNG gửi RawKey Tab; vẫn preventDefault.
+function caseS() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, {
+    kind: 'Snapshot',
+    seq: 50,
+    root: 1,
+    nodes: [
+      node(1, null, 'Root', null, null, [], [2], 0),
+      node(2, 1, 'Window', 'Text', null, [], [3, 4], 0),
+      node(3, 2, 'TextField', 'a', { kind: 'Text', value: 'a' }, ['set_value'], [], 0),
+      node(4, 2, 'TextField', 'b', { kind: 'Text', value: 'b' }, ['set_value'], [], 0),
+    ],
+  });
+  let a = h.el('ui-field-3');
+  const b = h.el('ui-field-4');
+  a.focus();
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Focus', session: 9, node: 3, field_kind: 3 },
+  });
+
+  // (1) Tab từ ô 3 ⇒ focus ô 4; frame có Focus node 4, không RawKey Tab.
+  let before = ws.sent.length;
+  let pd = 0;
+  a.onkeydown({
+    code: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+    repeat: false, preventDefault: () => { pd++; },
+  });
+  assert.strictEqual(pd, 1, 'Tab chuyển ô phải preventDefault');
+  assert.strictEqual(h.sandbox.document.activeElement, b, 'Tab phải focus ô TextField kế');
+  let frames = ws.sent.slice(before).map((x) => h.P.decodeEnvelope(x).action);
+  assert.ok(frames.some((x) => x.kind === 'Focus' && x.node === 4), 'phải gửi Focus node 4');
+  assert.ok(frames.some((x) => x.kind === 'Input' && x.input && x.input.kind === 'Blur'),
+    'phải gửi Blur ô cũ');
+  assert.ok(!frames.some((x) => x.kind === 'Input' && x.input && x.input.kind === 'RawKey'),
+    'Tab chuyển ô không được gửi RawKey');
+
+  // (2) Shift+Tab từ ô 4 ⇒ quay lại ô 3; Focus node 3, không RawKey.
+  deliverEvent(h, ws, {
+    kind: 'Input',
+    input: { kind: 'Focus', session: 10, node: 4, field_kind: 3 },
+  });
+  before = ws.sent.length;
+  pd = 0;
+  b.onkeydown({
+    code: 'Tab', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false,
+    repeat: false, preventDefault: () => { pd++; },
+  });
+  assert.strictEqual(pd, 1, 'Shift+Tab chuyển ô phải preventDefault');
+  assert.strictEqual(h.sandbox.document.activeElement, h.el('ui-field-3'), 'Shift+Tab quay lại ô 3');
+  frames = ws.sent.slice(before).map((x) => h.P.decodeEnvelope(x).action);
+  assert.ok(frames.some((x) => x.kind === 'Focus' && x.node === 3), 'phải gửi Focus node 3');
+  assert.ok(!frames.some((x) => x.kind === 'Input' && x.input && x.input.kind === 'RawKey'),
+    'Shift+Tab chuyển ô không được gửi RawKey');
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
@@ -1755,6 +1816,7 @@ const cases = [
   ['P', caseP],
   ['Q', caseQ],
   ['R', caseR],
+  ['S', caseS],
 ];
 
 (async () => {
@@ -1772,5 +1834,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J K L M N O P Q R');
+  console.log('webapp-ok A B C D E F G H I J K L M N O P Q R S');
 })();
