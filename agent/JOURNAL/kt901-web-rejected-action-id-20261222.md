@@ -2,7 +2,7 @@
 # KT-901 — Web TextField: chỉ bỏ draft lạc quan khi `Rejected` đúng `action_id`
 
 **Ngày:** 2026-12-22 (JST) · **Người ghi:** Lead · **Trạng thái:** **DONE** (merge
-`c722ba3c4`; T1 PASS trên main; theo `D2-371` không cần T2 cho closure UI Gateway) · **Phạm
+`c722ba3c4`; docs/evidence `82a1278fe`; T1 PASS trên main; theo `D2-371` không cần T2 cho closure UI Gateway) · **Phạm
 vi:** `tools/vifast-uigw/web/app.js`, `tools/vifast-uigw/tests/web_app_harness.js`,
 `tools/vifast-uigw/tests/web_app.rs`; **0 đổi** `spec/`/ABI/kernel/guest ELF.
 
