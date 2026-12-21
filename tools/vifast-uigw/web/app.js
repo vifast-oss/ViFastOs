@@ -594,6 +594,25 @@
     }
   }
 
+  // **KT-905** — Tab/Shift+Tab chuyển focus giữa các ô TextField đang render trong cây; giữ
+  // nguyên hành vi cũ (gửi RawKey) khi chỉ có một ô. Không chuyển focus cửa sổ/panel.
+  function focusAdjacentTextField(nodeId, backwards) {
+    const fields = orderedNodes().filter((n) => roleName(n.role) === 'TextField');
+    if (fields.length < 2) return false;
+    const idx = fields.findIndex((n) => n.id === nodeId);
+    if (idx < 0) return false;
+    const dir = backwards ? -1 : 1;
+    for (let step = 1; step < fields.length; step++) {
+      const cand = fields[(((idx + dir * step) % fields.length) + fields.length) % fields.length];
+      const input = document.getElementById(`ui-field-${cand.id}`);
+      if (input && typeof input.focus === 'function') {
+        input.focus();
+        return true;
+      }
+    }
+    return false;
+  }
+
   function syncFieldDisplay() {
     if (fieldFocus.node === null) return;
     const pre = document.getElementById(`ui-preedit-${fieldFocus.node}`);
@@ -808,6 +827,13 @@
         // **KT-880b** — Alt+I: Off → Telex → VNI → Off (cùng vòng với native); guest compose.
         fieldFocus.mode = (fieldFocus.mode + 1) % 3;
         send({ kind: 'Input', input: { kind: 'ToggleIme', mode: fieldFocus.mode } });
+        return;
+      }
+      // **KT-905** — Tab/Shift+Tab chuyển ô TextField; chỉ khi có ô đích mới chặn browser và
+      // không gửi RawKey. Một ô duy nhất giữ đường RawKey/PassThrough như trước.
+      if (ev.code === 'Tab' && !ev.altKey && !ev.ctrlKey && !ev.metaKey
+        && focusAdjacentTextField(node.id, ev.shiftKey)) {
+        if (ev.preventDefault) ev.preventDefault();
         return;
       }
       const key = KEY_CODES[ev.code];
